@@ -2,7 +2,7 @@ Vendored from tokio-wireguard 0.1.3 (https://github.com/raftario/river), by Raph
 
 Local changes upgrade boringtun to 0.7.1 (current crypto dependencies) and add redacted preshared keys, handshake age reporting, initial handshakes, and IPv4 endpoint mapping for dual-stack UDP sockets. The library supplies the existing boringtun and smoltcp integration without OS adapters or administrator privileges.
 
-Additional fixes cover TCP handshake readiness (avoid treating SYN as closed), live socket registration, write wakers, fair polling, immediate polling after socket I/O, and safe Arc-backed wakers instead of transmute. TCP/DNS transfer and preshared-key authentication are exercised by lumen-net integration tests.
+Additional fixes cover TCP handshake readiness (avoid treating SYN as closed), live socket registration, write wakers, fair polling, immediate polling after socket I/O, and safe Arc-backed wakers instead of transmute. TCP/DNS transfer and preshared-key authentication are exercised by torrentplayer-net integration tests.
 
 Incoming packets and handshake timers take priority over immediate stack polls, so busy TCP
 connections cannot starve acknowledgements or concurrent DNS replies. A regression test closes

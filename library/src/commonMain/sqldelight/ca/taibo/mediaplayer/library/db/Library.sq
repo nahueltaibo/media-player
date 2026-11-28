@@ -1,0 +1,131 @@
+CREATE TABLE folder (
+    uri TEXT NOT NULL PRIMARY KEY
+);
+
+-- origin is 'user' for files in picked folders and 'download' for files the app saved.
+CREATE TABLE track (
+    uri TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    artist TEXT,
+    album TEXT,
+    genre TEXT,
+    duration_ms INTEGER,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    mbid TEXT,
+    isrc TEXT
+);
+
+CREATE INDEX track_artist ON track(artist);
+
+-- song_key is "<pluginId>:<songId>"; song_json keeps the song so history works after a plugin is gone.
+CREATE TABLE play (
+    song_key TEXT NOT NULL,
+    song_json TEXT NOT NULL,
+    played_at INTEGER NOT NULL
+);
+
+CREATE INDEX play_key ON play(song_key);
+CREATE INDEX play_time ON play(played_at);
+
+CREATE TABLE playlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE playlist_item (
+    playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    song_json TEXT NOT NULL
+);
+
+CREATE INDEX playlist_item_order ON playlist_item(playlist_id, position);
+
+folders:
+SELECT uri FROM folder ORDER BY uri;
+
+addFolder:
+INSERT OR IGNORE INTO folder(uri) VALUES (?);
+
+removeFolder:
+DELETE FROM folder WHERE uri = ?;
+
+upsertTrack:
+INSERT OR REPLACE INTO track(uri, title, artist, album, genre, duration_ms, size_bytes, origin, added_at, mbid, isrc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteUserTracks:
+DELETE FROM track WHERE origin = 'user';
+
+deleteTrack:
+DELETE FROM track WHERE uri = ?;
+
+addedAt:
+SELECT added_at FROM track WHERE uri = ?;
+
+allTracks:
+SELECT * FROM track ORDER BY lower(coalesce(artist, '')), lower(coalesce(album, '')), lower(title);
+
+searchTracks:
+SELECT * FROM track
+WHERE title LIKE :pattern OR artist LIKE :pattern OR album LIKE :pattern OR genre LIKE :pattern
+ORDER BY lower(title) LIMIT 200;
+
+searchByArtist:
+SELECT * FROM track WHERE artist LIKE ? ORDER BY lower(title) LIMIT 200;
+
+searchByTitle:
+SELECT * FROM track WHERE title LIKE ? ORDER BY lower(title) LIMIT 200;
+
+searchByGenre:
+SELECT * FROM track WHERE genre LIKE ? ORDER BY lower(title) LIMIT 200;
+
+tracksByArtist:
+SELECT * FROM track WHERE artist = ? ORDER BY lower(coalesce(album, '')), lower(title);
+
+tracksByAlbum:
+SELECT * FROM track WHERE album = ? AND coalesce(artist, '') = ? ORDER BY lower(title);
+
+downloads:
+SELECT t.uri, t.size_bytes, t.added_at, count(p.played_at) AS plays, max(p.played_at) AS last_played
+FROM track t LEFT JOIN play p ON p.song_key = 'local-files:' || t.uri
+WHERE t.origin = 'download'
+GROUP BY t.uri;
+
+recordPlay:
+INSERT INTO play(song_key, song_json, played_at) VALUES (?, ?, ?);
+
+recentlyPlayed:
+SELECT song_key, song_json, max(played_at) AS last FROM play
+GROUP BY song_key ORDER BY last DESC LIMIT ?;
+
+playCount:
+SELECT count(*) FROM play WHERE song_key = ?;
+
+playlists:
+SELECT p.id, p.name, count(i.position) AS songs FROM playlist p
+LEFT JOIN playlist_item i ON i.playlist_id = p.id
+GROUP BY p.id ORDER BY lower(p.name);
+
+createPlaylist:
+INSERT INTO playlist(name, created_at) VALUES (?, ?);
+
+lastId:
+SELECT last_insert_rowid();
+
+renamePlaylist:
+UPDATE playlist SET name = ? WHERE id = ?;
+
+deletePlaylist:
+DELETE FROM playlist WHERE id = ?;
+
+deletePlaylistItems:
+DELETE FROM playlist_item WHERE playlist_id = ?;
+
+playlistItems:
+SELECT song_json FROM playlist_item WHERE playlist_id = ? ORDER BY position;
+
+insertPlaylistItem:
+INSERT INTO playlist_item(playlist_id, position, song_json) VALUES (?, ?, ?);

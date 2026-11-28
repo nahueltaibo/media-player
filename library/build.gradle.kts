@@ -9,7 +9,7 @@ kotlin {
     jvmToolchain(17)
     android {
         namespace = "ca.taibo.mediaplayer.library"
-        compileSdk = 36
+        compileSdk = 37
         minSdk = 26
     }
     jvm("desktop")
@@ -24,16 +24,12 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.sqldelight.android)
         }
-        val desktopMain by getting {
-            dependencies {
-                implementation(libs.sqldelight.jvm)
-            }
+        getByName("desktopMain").dependencies {
+            implementation(libs.sqldelight.jvm)
         }
-        val desktopTest by getting {
-            dependencies {
-                implementation(libs.kotlin.test)
-                implementation(libs.sqldelight.jvm)
-            }
+        getByName("desktopTest").dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.sqldelight.jvm)
         }
     }
 }

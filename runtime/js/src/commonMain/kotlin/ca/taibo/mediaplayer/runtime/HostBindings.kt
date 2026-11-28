@@ -134,6 +134,7 @@ internal class HostBindings(
 private fun Array<Any?>.string(i: Int) = getOrNull(i) as? String ?: throw PluginException("Argument ${i + 1} must be text")
 private fun Array<Any?>.long(i: Int) = (getOrNull(i) as? Number)?.toLong() ?: throw PluginException("Argument ${i + 1} must be a number")
 private fun Array<Any?>.int(i: Int) = long(i).toInt()
+@OptIn(ExperimentalUnsignedTypes::class)
 private fun Array<Any?>.bytes(i: Int) = when (val v = getOrNull(i)) {
     is ByteArray -> v
     is UByteArray -> v.asByteArray()

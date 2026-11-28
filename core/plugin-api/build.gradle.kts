@@ -8,7 +8,7 @@ kotlin {
     jvmToolchain(17)
     android {
         namespace = "ca.taibo.mediaplayer.plugin.api"
-        compileSdk = 36
+        compileSdk = 37
         minSdk = 26
     }
     jvm("desktop")

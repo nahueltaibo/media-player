@@ -41,6 +41,10 @@ internal class HostBindings(
         function("reply") { args -> reply(args.string(0), args.string(1)) }
 
         asyncFunction("fetch") { args -> fetch(args.string(0), args.string(1)) }
+        asyncFunction("fetchBytes") { args ->
+            val response = send(args.string(0), args.string(1))
+            listOf(response.status, PluginJson.encodeToString(MapSerializer(String.serializer(), String.serializer()), response.headers), response.bytes)
+        }
         function("settings") { PluginJson.encodeToString(MapSerializer(String.serializer(), String.serializer()), services.settings(id)) }
         function("storageGet") { args -> services.storage(id).get(args.string(0)) }
         function("storageSet") { args -> services.storage(id).set(args.string(0), args.getOrNull(1) as String?) }
@@ -86,11 +90,15 @@ internal class HostBindings(
         datagrams.clear()
     }
 
-    private suspend fun fetch(url: String, optionsJson: String): String {
+    private suspend fun send(url: String, optionsJson: String): ca.taibo.mediaplayer.plugin.HttpResponse {
         val host = hostOf(url) ?: throw PluginException("Only http(s) URLs can be fetched: $url")
         if (!manifest.allowsHost(host)) throw PluginException("$id may not call $host. Add it to the manifest's hosts.")
         val options = PluginJson.decodeFromString(FetchOptions.serializer(), optionsJson)
-        val response = services.http.send(HttpRequest(url, options.method.uppercase(), options.headers, options.body))
+        return services.http.send(HttpRequest(url, options.method.uppercase(), options.headers, options.body))
+    }
+
+    private suspend fun fetch(url: String, optionsJson: String): String {
+        val response = send(url, optionsJson)
         return PluginJson.encodeToString(
             FetchResult.serializer(),
             FetchResult(response.status, response.status in 200..299, response.headers, response.body),

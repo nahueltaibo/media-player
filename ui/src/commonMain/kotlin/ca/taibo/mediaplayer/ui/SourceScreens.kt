@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.app.AppController
 import ca.taibo.mediaplayer.app.InstallReview
+import ca.taibo.mediaplayer.app.bundledPlugins
 import ca.taibo.mediaplayer.plugin.PluginKind
 import ca.taibo.mediaplayer.plugin.SettingType
 import ca.taibo.mediaplayer.storage.StorageMode
@@ -77,6 +78,20 @@ fun SourcesScreen(controller: AppController) {
                     colors = listColors(),
                 )
             }
+            val available = bundledPlugins.filter { b -> entries.none { it.manifest.id == b.manifest.id } }
+            if (available.isNotEmpty()) {
+                item { SectionTitle("Available to install") }
+                items(available, key = { "b" + it.manifest.id }) { b ->
+                    ListItem(
+                        modifier = Modifier.clickable { controller.installBundled(b.manifest.id) },
+                        headlineContent = { Text(b.manifest.name) },
+                        supportingContent = { Text(b.manifest.description, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = { TextButton(onClick = { controller.installBundled(b.manifest.id) }) { Text("Install") } },
+                        colors = listColors(),
+                    )
+                }
+            }
+            item { androidx.compose.foundation.layout.Spacer(Modifier.padding(40.dp)) }
         }
         ExtendedFloatingActionButton(
             onClick = { installing = true },

@@ -23,6 +23,13 @@ internal fun songUri(key: String): Uri = Uri.Builder().scheme(SONG_SCHEME).autho
 
 internal fun Uri.songKey(): String? = if (scheme == SONG_SCHEME) getQueryParameter("k") else null
 
+private const val PLAY_SUFFIX = "|play:"
+
+/** Each play() gets fresh media ids, so replaying a song resolves its sources again. */
+fun playId(songKey: String, generation: Int) = "$songKey$PLAY_SUFFIX$generation"
+
+fun songKeyOf(mediaId: String) = mediaId.substringBeforeLast(PLAY_SUFFIX)
+
 /**
  * Remembers how each queued song resolved, so seeking reopens the same stream
  * instead of asking the plugins again.
@@ -33,7 +40,7 @@ internal class ResolvedCache(private val graph: AppGraph) {
     @Synchronized
     fun get(key: String): ResolvedStream {
         resolved[key]?.let { return it }
-        val song = graph.queueSongs[key] ?: throw IOException("Unknown song $key")
+        val song = graph.queueSongs[songKeyOf(key)] ?: throw IOException("Unknown song $key")
         val stream = runBlocking { graph.resolver.resolve(song) }
         resolved[key] = stream
         return stream
@@ -58,6 +65,7 @@ internal class SongDataSource(
 ) : BaseDataSource(true) {
 
     private var delegate: DataSource? = null
+    private var started = false
 
     override fun open(dataSpec: DataSpec): Long {
         val key = dataSpec.uri.songKey() ?: throw IOException("Not a song URI: ${dataSpec.uri}")
@@ -79,7 +87,10 @@ internal class SongDataSource(
         }
         delegate = source
         transferInitializing(dataSpec)
-        return source.open(dataSpec.buildUpon().setUri(uri).build()).also { transferStarted(dataSpec) }
+        val length = source.open(dataSpec.buildUpon().setUri(uri).build())
+        started = true
+        transferStarted(dataSpec)
+        return length
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -95,7 +106,9 @@ internal class SongDataSource(
             delegate?.close()
         } finally {
             delegate = null
-            transferEnded()
+            // Media3 crashes if a transfer ends that never started.
+            if (started) transferEnded()
+            started = false
         }
     }
 

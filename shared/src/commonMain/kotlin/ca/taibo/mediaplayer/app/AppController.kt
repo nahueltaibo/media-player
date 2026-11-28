@@ -10,6 +10,7 @@ import ca.taibo.mediaplayer.runtime.PendingUpdate
 import ca.taibo.mediaplayer.runtime.InstalledPlugin
 import ca.taibo.mediaplayer.search.MergedSong
 import ca.taibo.mediaplayer.search.SearchOutcome
+import ca.taibo.mediaplayer.plugin.changesTo
 import ca.taibo.mediaplayer.storage.StorageMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -157,8 +158,13 @@ class AppController(val graph: AppGraph, val playback: Playback) {
         onDone(true)
     }
 
+    /** Opens the review for a plugin that ships with the app. */
+    fun installBundled(id: String) {
+        bundledPlugins.firstOrNull { it.manifest.id == id }?.let { _review.value = InstallReview(it) }
+    }
+
     fun checkUpdate(id: String) = launch("Couldn't check for updates") {
-        val update = graph.registry.checkUpdate(id)
+        val update = bundledUpdate(id) ?: graph.registry.checkUpdate(id)
         when {
             update == null -> notify("Already up to date")
             update.changes.needsApproval -> _review.value = InstallReview(update.next, update)
@@ -167,6 +173,14 @@ class AppController(val graph: AppGraph, val playback: Playback) {
                 notify("Updated to ${update.next.manifest.version}")
             }
         }
+    }
+
+    private fun bundledUpdate(id: String): PendingUpdate? {
+        val current = graph.registry.currentState().installed.firstOrNull { it.manifest.id == id } ?: return null
+        if (!current.manifestUrl.startsWith(BUNDLED_SCHEME)) return null
+        val next = bundledPlugins.firstOrNull { it.manifest.id == id } ?: return null
+        if (next.manifest.version == current.manifest.version && next.source == current.source) return null
+        return PendingUpdate(current, next, current.manifest.changesTo(next.manifest))
     }
 
     fun acceptReview() = launch("Couldn't install the plugin") {

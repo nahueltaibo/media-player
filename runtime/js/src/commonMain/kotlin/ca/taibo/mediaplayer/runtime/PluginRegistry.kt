@@ -172,6 +172,7 @@ class PluginRegistry(
     /** Downloads the latest version. Null when the version didn't change. */
     suspend fun checkUpdate(id: String): PendingUpdate? {
         val current = state.installed.firstOrNull { it.manifest.id == id } ?: return null
+        if (hostOf(current.manifestUrl) == null) return null
         val next = downloader.download(current.manifestUrl)
         if (next.manifest.id != id) throw PluginException("The plugin at that URL is now '${next.manifest.id}', not '$id'")
         if (next.manifest.version == current.manifest.version && next.source == current.source) return null

@@ -37,7 +37,11 @@ data class HttpRequest(
     val body: String? = null,
 )
 
-data class HttpResponse(val status: Int, val headers: Map<String, String>, val body: String)
+class HttpResponse(val status: Int, val headers: Map<String, String>, val bytes: ByteArray) {
+    constructor(status: Int, headers: Map<String, String>, body: String) : this(status, headers, body.encodeToByteArray())
+
+    val body: String get() = bytes.decodeToString()
+}
 
 fun interface HttpGateway {
     suspend fun send(request: HttpRequest): HttpResponse

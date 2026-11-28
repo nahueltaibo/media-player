@@ -56,8 +56,11 @@ class AndroidPlayback(context: Context, private val graph: AppGraph) : Playback 
         }
     }
 
+    private var generation = 0
+
     override fun play(queue: List<MergedSong>, start: Int) = withController { c ->
-        c.setMediaItems(queue.map { it.primary.toMediaItem() }, start, 0)
+        val gen = ++generation
+        c.setMediaItems(queue.map { it.primary.toMediaItem(playId(it.key, gen)) }, start, 0)
         c.prepare()
         c.play()
     }
@@ -75,7 +78,7 @@ class AndroidPlayback(context: Context, private val graph: AppGraph) : Playback 
         val c = controller ?: return
         val queue = (0 until c.mediaItemCount).map { i ->
             val item = c.getMediaItemAt(i)
-            graph.queueSongs[item.mediaId]?.primary ?: Song(
+            graph.queueSongs[songKeyOf(item.mediaId)]?.primary ?: Song(
                 id = item.mediaId,
                 title = item.mediaMetadata.title?.toString() ?: "Unknown",
                 artist = item.mediaMetadata.artist?.toString(),

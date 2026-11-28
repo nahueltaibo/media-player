@@ -35,13 +35,13 @@ import kotlin.time.Duration.Companion.seconds
 
 class FakeServices(
     var connectionNow: Connection = Connection.Wifi,
-    private val respond: suspend (String) -> HttpResponse = { HttpResponse(404, emptyMap(), "") },
+    private val respond: suspend (ca.taibo.mediaplayer.plugin.HttpRequest) -> HttpResponse = { HttpResponse(404, emptyMap(), "") },
 ) : HostServices {
     val fileData = mutableMapOf<String, ByteArray>()
     val logs = mutableListOf<String>()
     private val kv = mutableMapOf<String, String>()
 
-    override val http = HttpGateway { respond(it.url) }
+    override val http = HttpGateway { respond(it) }
     override val sockets = object : SocketFactory {
         override suspend fun tcp(host: String, port: Int): PluginSocket = throw PluginException("no network in tests")
         override suspend fun udp(): PluginDatagram = throw PluginException("no network in tests")
@@ -111,9 +111,9 @@ class JsPluginTest {
 
     @Test
     fun slowCallsDontBlockOthers() = runBlocking {
-        val services = FakeServices(respond = { url ->
-            if ("slow" in url) kotlinx.coroutines.delay(800)
-            HttpResponse(200, emptyMap(), url)
+        val services = FakeServices(respond = { r ->
+            if ("slow" in r.url) kotlinx.coroutines.delay(800)
+            HttpResponse(200, emptyMap(), r.url)
         })
         val plugin = JsPlugin(
             manifest(PluginKind.Catalog), """
@@ -200,6 +200,22 @@ class JsPluginTest {
         assertEquals("7,8,9|169,153", plugin.search(SearchQuery("ok")).songs.single().title)
         assertTrue("/data/test/a/b.bin" in services.fileData)
         assertFailsWith<PluginException> { plugin.search(SearchQuery("escape")) }
+        plugin.close()
+    }
+
+    @Test
+    fun typedArrayViewsCrossTheBridgeIntact() = runBlocking {
+        val plugin = JsPlugin(
+            manifest(PluginKind.Catalog), """
+            export default {
+              async search() {
+                const view = new Uint8Array([0, 97, 98, 99, 0]).subarray(1, 4);
+                return { songs: [{ id: "1", title: Array.from(host.crypto.sha1(view)).slice(0, 2).join(",") }] };
+              },
+            };
+            """.trimIndent(), FakeServices(),
+        )
+        assertEquals("169,153", plugin.search(SearchQuery("x")).songs.single().title)
         plugin.close()
     }
 

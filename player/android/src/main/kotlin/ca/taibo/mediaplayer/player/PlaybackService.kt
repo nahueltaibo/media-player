@@ -32,9 +32,9 @@ interface GraphOwner {
     val graph: AppGraph
 }
 
-fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
-    .setMediaId(key)
-    .setUri(songUri(key))
+fun Song.toMediaItem(mediaId: String = key): MediaItem = MediaItem.Builder()
+    .setMediaId(mediaId)
+    .setUri(songUri(mediaId))
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)
@@ -74,7 +74,7 @@ class PlaybackService : MediaLibraryService() {
                 val key = mediaItem?.mediaId ?: return
                 val keep = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                 cache.releaseAllExcept(keep - keysBefore(player))
-                graph.queueSongs[key]?.let { song -> scope.launch { runCatching { graph.library.recordPlay(song.primary) } } }
+                graph.queueSongs[songKeyOf(key)]?.let { song -> scope.launch { runCatching { graph.library.recordPlay(song.primary) } } }
             }
         })
         session = MediaLibrarySession.Builder(this, player, LibraryCallback()).build()

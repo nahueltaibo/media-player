@@ -11,17 +11,22 @@ import plugin from "plugin";
 const h = globalThis.__host;
 const json = (v) => JSON.stringify(v === undefined ? null : v);
 const u8 = (b) => (b instanceof Uint8Array ? b : new Uint8Array(b));
+// The bridge reads a typed array's whole buffer, so views must be copied out first.
+const raw = (b) => {
+  const v = b instanceof Uint8Array ? b : new Uint8Array(b);
+  return v.byteOffset === 0 && v.byteLength === v.buffer.byteLength ? v : v.slice();
+};
 
 class TcpSocket {
   constructor(id) { this.id = id; }
-  write(bytes) { return h.tcpWrite(this.id, bytes); }
+  write(bytes) { return h.tcpWrite(this.id, raw(bytes)); }
   async read(max) { return u8(await h.tcpRead(this.id, max ?? 65536)); }
   close() { return h.tcpClose(this.id); }
 }
 
 class UdpSocket {
   constructor(id) { this.id = id; }
-  send(address, port, bytes) { return h.udpSend(this.id, address, port, bytes); }
+  send(address, port, bytes) { return h.udpSend(this.id, address, port, raw(bytes)); }
   async receive() { const [address, port, bytes] = await h.udpReceive(this.id); return { address, port, bytes: u8(bytes) }; }
   close() { return h.udpClose(this.id); }
 }
@@ -30,6 +35,10 @@ globalThis.host = Object.freeze({
   async fetch(url, options) {
     return JSON.parse(await h.fetch(String(url), json(options ?? {})));
   },
+  async fetchBytes(url, options) {
+    const [status, headers, bytes] = await h.fetchBytes(String(url), json(options ?? {}));
+    return { status, ok: status >= 200 && status < 300, headers: JSON.parse(headers), bytes: u8(bytes) };
+  },
   settings: Object.freeze(JSON.parse(h.settings())),
   storage: Object.freeze({
     get: (key) => h.storageGet(String(key)),
@@ -37,13 +46,13 @@ globalThis.host = Object.freeze({
   }),
   log: (...parts) => h.log(parts.map(String).join(" ")),
   connection: () => h.connection(),
-  crypto: Object.freeze({ sha1: (bytes) => u8(h.sha1(bytes)) }),
+  crypto: Object.freeze({ sha1: (bytes) => u8(h.sha1(raw(bytes))) }),
   net: Object.freeze({
     tcp: async (address, port) => new TcpSocket(await h.tcpOpen(String(address), port)),
     udp: async () => new UdpSocket(await h.udpOpen()),
   }),
   files: Object.freeze({
-    write: (name, offset, bytes) => h.fileWrite(String(name), offset, bytes),
+    write: (name, offset, bytes) => h.fileWrite(String(name), offset, raw(bytes)),
     read: async (name, offset, length) => u8(await h.fileRead(String(name), offset, length)),
     size: (name) => h.fileSize(String(name)),
     remove: (name) => h.fileRemove(String(name)),

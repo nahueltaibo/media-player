@@ -18,7 +18,7 @@ enum class PluginKind {
 /** Capabilities beyond HTTP. Each one is shown to the user before install or update. */
 @Serializable
 enum class Permission(val description: String) {
-    @SerialName("sockets") Sockets("Open direct network connections to other computers"),
+    @SerialName("sockets") Sockets("Connect directly to any computer on the internet"),
     @SerialName("downloads") Downloads("Save files in its own download folder"),
 }
 
@@ -74,7 +74,8 @@ fun PluginManifest.validate() {
     if (settings.map { it.key }.toSet().size != settings.size) fail("repeats a setting key")
 }
 
-fun PluginManifest.allowsHost(host: String): Boolean =
+/** A plugin with the sockets permission can already reach any host, so HTTP isn't limited either. */
+fun PluginManifest.allowsHost(host: String): Boolean = Permission.Sockets in permissions ||
     hosts.any { host.equals(it, ignoreCase = true) || host.endsWith(".$it", ignoreCase = true) }
 
 /** What an update would add. Anything here needs the user's approval. */

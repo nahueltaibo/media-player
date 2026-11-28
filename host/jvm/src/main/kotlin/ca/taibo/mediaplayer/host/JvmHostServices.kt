@@ -15,7 +15,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.headers
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,7 +56,7 @@ class JvmHostServices(
         HttpResponse(
             status = response.status.value,
             headers = response.headers.entries().associate { it.key.lowercase() to it.value.joinToString(", ") },
-            body = response.bodyAsText(),
+            bytes = response.readRawBytes(),
         )
     }
 

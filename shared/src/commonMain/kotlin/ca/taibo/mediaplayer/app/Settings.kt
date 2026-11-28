@@ -20,6 +20,8 @@ data class AppSettings(
     /** Where downloads are saved. Null means the app's default folder. */
     val downloadDir: String? = null,
     val syncEnabled: Boolean = false,
+    /** When this device last synced. Kept local: it never travels in the synced document. */
+    val lastSyncedAt: Long = 0,
 )
 
 class SettingsStore(private val path: String) {

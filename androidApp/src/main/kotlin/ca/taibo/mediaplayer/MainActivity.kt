@@ -7,8 +7,11 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.gms.auth.api.identity.Identity
 import ca.taibo.mediaplayer.ui.App
 import ca.taibo.mediaplayer.ui.PlatformUi
 
@@ -25,12 +28,28 @@ class MainActivity : ComponentActivity() {
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    private val pendingConsent = PendingConsent()
+    private val driveConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val auth = runCatching {
+            Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data)
+        }.getOrNull()
+        pendingConsent.finish(auth)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The app is always dark, so system bar icons must be light.
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         val app = application as MediaPlayerApp
+        app.drive.consent = ConsentLauncher { intent ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val result = pendingConsent.start()
+                driveConsent.launch(IntentSenderRequest.Builder(intent).build())
+                result.await()
+            }
+        }
         val platform = PlatformUi(
             pickFolder = { onPicked ->
                 onFolderPicked = onPicked
@@ -40,5 +59,10 @@ class MainActivity : ComponentActivity() {
             folderLabel = ::folderLabel,
         )
         setContent { App(app.controller, platform) }
+    }
+
+    override fun onDestroy() {
+        (application as MediaPlayerApp).drive.consent = null
+        super.onDestroy()
     }
 }

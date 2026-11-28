@@ -36,4 +36,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.compose.material3)
     implementation(libs.ktor.client.okhttp)
+    implementation(libs.ktor.client.core)
+    implementation(libs.play.services.auth)
+    implementation(libs.coroutines.play.services)
 }

@@ -18,6 +18,8 @@ class MediaPlayerApp : Application(), GraphOwner {
     lateinit var services: JvmHostServices
         private set
 
+    val drive by lazy { DriveSyncBackend(this) }
+
     val controller: AppController by lazy { AppController(graph, AndroidPlayback(this, graph)) }
 
     override fun onCreate() {
@@ -36,6 +38,7 @@ class MediaPlayerApp : Application(), GraphOwner {
                 services = services,
                 fileDownloader = { url, headers, path -> downloadToFile(url, headers, path) },
                 now = System::currentTimeMillis,
+                sync = drive,
             ),
         )
     }

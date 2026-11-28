@@ -97,6 +97,8 @@ fun SourcesScreen(controller: AppController) {
             onClick = { installing = true },
             icon = { Icon(Icons.Filled.Add, null) },
             text = { Text("Install from URL") },
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
     }

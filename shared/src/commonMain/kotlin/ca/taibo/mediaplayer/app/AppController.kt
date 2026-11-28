@@ -18,6 +18,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -40,6 +42,7 @@ sealed interface Page {
 data class InstallReview(val plugin: InstalledPlugin, val update: PendingUpdate? = null)
 
 /** UI state and actions shared by every platform. */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class AppController(val graph: AppGraph, val playback: Playback) {
     private val scope = graph.scope
 
@@ -63,6 +66,19 @@ class AppController(val graph: AppGraph, val playback: Playback) {
     val settings get() = graph.settings
 
     private var searchJob: Job? = null
+
+    init {
+        // Push plugin changes as they happen, and pull once at start.
+        scope.launch {
+            graph.registry.entries.drop(1).debounce(SYNC_DEBOUNCE_MS).collect { autoSync() }
+        }
+        autoSync()
+    }
+
+    private fun autoSync() {
+        if (graph.sync == null || !graph.settings.state.value.syncEnabled) return
+        scope.launch { runCatching { graph.sync.sync(graph.platform.now()) } }
+    }
 
     fun rescan() = launch("Couldn't scan your folders") {
         _scanning.value = true
@@ -214,7 +230,7 @@ class AppController(val graph: AppGraph, val playback: Playback) {
 
     fun syncNow() = launch("Sync failed") {
         val sync = graph.sync ?: error("Sync isn't set up on this device")
-        sync.sync(lastSyncedAt = 0, now = graph.platform.now())
+        sync.sync(graph.platform.now())
         notify("Synced")
     }
 
@@ -249,5 +265,6 @@ class AppController(val graph: AppGraph, val playback: Playback) {
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L
+        const val SYNC_DEBOUNCE_MS = 2_000L
     }
 }

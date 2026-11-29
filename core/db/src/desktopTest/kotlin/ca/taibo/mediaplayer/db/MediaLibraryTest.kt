@@ -1,0 +1,108 @@
+package ca.taibo.mediaplayer.db
+
+import ca.taibo.mediaplayer.model.Album
+import ca.taibo.mediaplayer.model.Artist
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.Chapter
+import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaKind
+import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Show
+import ca.taibo.mediaplayer.model.Track
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class MediaLibraryTest {
+    private val library = openMediaLibrary(null)
+    private val beatles = Artist(MediaId("mb:beatles"), "The Beatles")
+    private val abbeyRoad = Album(MediaId("mb:abbey"), "Abbey Road", beatles.id, beatles.title, 1969)
+
+    private fun track(n: Int, title: String) =
+        Track(MediaId("mb:t$n"), title, beatles.id, beatles.title, abbeyRoad.id, abbeyRoad.title, trackNumber = n)
+
+    @Test
+    fun itemsRoundTripWithTheirChildrenInOrder() {
+        library.upsert(beatles, 1)
+        library.upsert(abbeyRoad, 1)
+        library.upsert(track(2, "Something"), 1)
+        library.upsert(track(1, "Come Together"), 1)
+
+        assertEquals(abbeyRoad, library.item(abbeyRoad.id))
+        assertEquals(listOf("Come Together", "Something"), library.children(abbeyRoad.id).map { it.title })
+    }
+
+    @Test
+    fun searchMatchesWordPrefixesAndFollowsRenames() {
+        library.upsert(beatles, 1)
+        library.upsert(track(1, "Come Together"), 1)
+        library.upsert(Movie(MediaId("tmdb:movie:1"), "Together Again"), 1)
+
+        assertEquals(listOf("Come Together"), library.search("beat tog", setOf(MediaKind.Music)).map { it.title })
+        assertEquals(2, library.search("together").size)
+
+        library.upsert(track(1, "Here Comes the Sun"), 2)
+        assertTrue(library.search("come together", setOf(MediaKind.Music)).isEmpty())
+        assertEquals(1, library.search("sun").size)
+    }
+
+    @Test
+    fun searchIgnoresFtsSyntax() {
+        library.upsert(beatles, 1)
+        assertEquals(listOf(beatles), library.search("\"Beat* ("))
+        assertTrue(library.search("  -*- ").isEmpty())
+        assertTrue(library.search("beatles OR NEAR").isEmpty())
+    }
+
+    @Test
+    fun removedItemsLeaveSearch() {
+        library.upsert(beatles, 1)
+        library.remove(beatles.id)
+        assertNull(library.item(beatles.id))
+        assertTrue(library.search("beatles").isEmpty())
+    }
+
+    @Test
+    fun showsAndBooksKeepTheirStructure() {
+        val show = Show(MediaId("tmdb:tv:1"), "Severance", 2022)
+        library.upsert(show, 1)
+        library.upsert(Episode(MediaId("tmdb:ep:2"), "Half Loop", show.id, 1, 2), 1)
+        library.upsert(Episode(MediaId("tmdb:ep:1"), "Good News About Hell", show.id, 1, 1), 1)
+        val book = Book(MediaId("ol:dune"), "Dune", "Frank Herbert", listOf(Chapter("One", 0), Chapter("Two", 60_000)))
+        library.upsert(book, 1)
+
+        assertEquals(listOf(1, 2), library.children(show.id).map { (it as Episode).episodeNumber })
+        assertEquals(book, library.item(book.id))
+        assertEquals(listOf(book), library.search("herbert", setOf(MediaKind.Audiobook)))
+    }
+
+    @Test
+    fun progressHistoryAndSources() {
+        val movie = Movie(MediaId("tmdb:movie:1"), "Sintel")
+        val song = track(1, "Come Together")
+        library.upsert(movie, 1)
+        library.upsert(song, 1)
+        library.saveProgress(movie.id, PlaybackProgress(60_000, 888_000, played = false, updatedAtMs = 10))
+        library.recordPlay(movie.id, 10)
+        library.recordPlay(song.id, 20)
+
+        assertEquals(PlaybackProgress(60_000, 888_000, false, 10), library.progress(movie.id))
+        assertEquals(listOf(movie), library.inProgress())
+        assertEquals(listOf(song.id, movie.id), library.recentlyPlayed().map { it.id })
+
+        val torrent = StoredSource(MediaSource.TorrentFile("08ada5a7", 3), 1_000, pinned = false, addedAtMs = 5)
+        library.addSource(movie.id, torrent)
+        assertEquals(listOf(torrent), library.sources(movie.id))
+        library.removeSource(movie.id, torrent.source)
+        assertTrue(library.sources(movie.id).isEmpty())
+    }
+
+    @Test
+    fun leadingArticlesDontDecideTheSortOrder() {
+        assertEquals("beatles", MediaLibrary.sortTitle("The Beatles"))
+        assertEquals("the", MediaLibrary.sortTitle("The"))
+    }
+}

@@ -1,0 +1,96 @@
+-- Every catalog entry, whatever its kind, so search, history and home rows read one table.
+-- kind is the CatalogItem class: artist, album, track, movie, show, season, episode, podcast,
+-- podcast_episode or book. parent_id points up: track to album, album to artist, season and
+-- episode to show, podcast_episode to podcast.
+CREATE TABLE item (
+    id TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    subtitle_id TEXT,
+    parent_id TEXT,
+    parent_title TEXT,
+    sort_title TEXT NOT NULL,
+    number INTEGER,
+    disc_number INTEGER,
+    season_number INTEGER,
+    year INTEGER,
+    genre TEXT,
+    duration_ms INTEGER,
+    artwork_url TEXT,
+    overview TEXT,
+    feed_url TEXT,
+    enclosure_url TEXT,
+    published_at INTEGER,
+    added_at INTEGER NOT NULL
+);
+
+CREATE INDEX item_parent ON item(parent_id, disc_number, season_number, number);
+CREATE INDEX item_kind ON item(kind, sort_title);
+
+CREATE TABLE chapter (
+    book_id TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    PRIMARY KEY (book_id, start_ms)
+);
+
+-- Search over titles and the artist, show or author line. Its rowid is the item's rowid.
+CREATE VIRTUAL TABLE item_search USING fts4(title, subtitle, tokenize=unicode61);
+
+CREATE TRIGGER item_search_insert AFTER INSERT ON item BEGIN
+    INSERT INTO item_search(rowid, title, subtitle) VALUES (new.rowid, new.title, new.subtitle);
+END;
+
+CREATE TRIGGER item_search_update AFTER UPDATE OF title, subtitle ON item BEGIN
+    DELETE FROM item_search WHERE rowid = old.rowid;
+    INSERT INTO item_search(rowid, title, subtitle) VALUES (new.rowid, new.title, new.subtitle);
+END;
+
+CREATE TRIGGER item_search_delete AFTER DELETE ON item BEGIN
+    DELETE FROM item_search WHERE rowid = old.rowid;
+END;
+
+-- Updates in place rather than INSERT OR REPLACE, which would give the row a new rowid and
+-- leave its search entry behind.
+updateItem:
+UPDATE item SET kind = :kind, title = :title, subtitle = :subtitle, subtitle_id = :subtitle_id,
+    parent_id = :parent_id, parent_title = :parent_title, sort_title = :sort_title,
+    number = :number, disc_number = :disc_number, season_number = :season_number, year = :year,
+    genre = :genre, duration_ms = :duration_ms, artwork_url = :artwork_url, overview = :overview,
+    feed_url = :feed_url, enclosure_url = :enclosure_url, published_at = :published_at
+WHERE id = :id;
+
+insertItem:
+INSERT INTO item(id, kind, title, subtitle, subtitle_id, parent_id, parent_title, sort_title,
+    number, disc_number, season_number, year, genre, duration_ms, artwork_url, overview,
+    feed_url, enclosure_url, published_at, added_at)
+VALUES ?;
+
+item:
+SELECT * FROM item WHERE id = ?;
+
+children:
+SELECT * FROM item WHERE parent_id = ?
+ORDER BY coalesce(disc_number, 0), coalesce(season_number, 0), coalesce(number, 0), sort_title;
+
+itemsOfKind:
+SELECT * FROM item WHERE kind = ? ORDER BY sort_title LIMIT :limit;
+
+deleteItem:
+DELETE FROM item WHERE id = ?;
+
+search:
+SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
+WHERE item_search MATCH :query AND item.kind IN :kinds
+ORDER BY item.sort_title
+LIMIT :limit;
+
+chapters:
+SELECT * FROM chapter WHERE book_id = ? ORDER BY start_ms;
+
+insertChapter:
+INSERT INTO chapter(book_id, start_ms, title) VALUES (?, ?, ?);
+
+deleteChapters:
+DELETE FROM chapter WHERE book_id = ?;

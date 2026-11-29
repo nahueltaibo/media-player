@@ -1,0 +1,62 @@
+-- Where an item's bytes are. kind is user, cache, torrent or remote; location is a path, an info
+-- hash or a URL. Cache rows carry what the size limit needs to evict least recently played first.
+CREATE TABLE source (
+    item_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    location TEXT NOT NULL,
+    file_index INTEGER,
+    size_bytes INTEGER,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, kind, location)
+);
+
+CREATE INDEX source_kind ON source(kind);
+
+CREATE TABLE progress (
+    item_id TEXT NOT NULL PRIMARY KEY,
+    position_ms INTEGER NOT NULL,
+    duration_ms INTEGER,
+    played INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE play (
+    item_id TEXT NOT NULL,
+    played_at INTEGER NOT NULL
+);
+
+CREATE INDEX play_item ON play(item_id, played_at);
+CREATE INDEX play_time ON play(played_at);
+
+addSource:
+INSERT OR REPLACE INTO source(item_id, kind, location, file_index, size_bytes, pinned, added_at)
+VALUES ?;
+
+sources:
+SELECT * FROM source WHERE item_id = ?;
+
+removeSource:
+DELETE FROM source WHERE item_id = ? AND kind = ? AND location = ?;
+
+saveProgress:
+INSERT OR REPLACE INTO progress(item_id, position_ms, duration_ms, played, updated_at) VALUES ?;
+
+progress:
+SELECT * FROM progress WHERE item_id = ?;
+
+recordPlay:
+INSERT INTO play(item_id, played_at) VALUES (?, ?);
+
+recentlyPlayed:
+SELECT item.* FROM item
+JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p ON p.item_id = item.id
+ORDER BY p.last DESC
+LIMIT :limit;
+
+-- Unfinished items with a resumable position, newest first: the "Continue" row.
+inProgress:
+SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
+WHERE progress.played = 0 AND progress.position_ms > 0
+ORDER BY progress.updated_at DESC
+LIMIT :limit;

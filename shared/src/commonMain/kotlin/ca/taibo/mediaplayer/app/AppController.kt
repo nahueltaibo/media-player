@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -87,6 +89,7 @@ class AppController(val graph: AppGraph, val playback: Playback) {
     val settings get() = graph.settings
     val sources get() = graph.resolver.sources
     val openTransports get() = graph.sessions.perPlugin
+    val likedKeys: StateFlow<Set<String>> = graph.library.likedKeys.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     private var searchJob: Job? = null
 
@@ -304,6 +307,7 @@ class AppController(val graph: AppGraph, val playback: Playback) {
 
     fun setTheme(theme: ThemeMode) = graph.settings.update { it.copy(theme = theme) }
     fun setStorageMode(mode: StorageMode) = graph.settings.update { it.copy(storage = mode) }
+    fun setDownloadDir(path: String?) = graph.settings.update { it.copy(downloadDir = path) }
     fun setAllowMobileData(allow: Boolean) = graph.settings.update { it.copy(allowMobileData = allow) }
     fun setSyncEnabled(enabled: Boolean) {
         graph.settings.update { it.copy(syncEnabled = enabled) }

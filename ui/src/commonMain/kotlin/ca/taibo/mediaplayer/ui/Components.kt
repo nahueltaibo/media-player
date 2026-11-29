@@ -2,11 +2,13 @@ package ca.taibo.mediaplayer.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,18 +16,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -40,11 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.library.key
 import ca.taibo.mediaplayer.model.Song
 import ca.taibo.mediaplayer.search.MergedSong
 
@@ -59,43 +60,73 @@ fun Artwork(size: Dp, icon: ImageVector = Icons.Filled.MusicNote, round: Boolean
     }
 }
 
+/** A screen title. Top-level screens get the display style; pages with [onBack] a smaller one. */
 @Composable
 fun Header(text: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        Text(
-            text,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = if (onBack == null) 8.dp else 0.dp),
-        )
-        actions()
+    if (onBack == null) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = AppTheme.type.display, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+            Text(
+                text,
+                style = AppTheme.type.display.copy(fontSize = 22.sp, letterSpacing = 0.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 4.dp),
+            )
+            actions()
+        }
     }
 }
 
 @Composable
-fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-    )
+fun SectionTitle(text: String, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = AppTheme.type.section, modifier = Modifier.weight(1f))
+        trailing()
+    }
 }
 
 @Composable
 fun Empty(text: String) {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = AppTheme.type.small, color = AppTheme.colors.muted)
+    }
+}
+
+/** A tappable row: art on the left, a title and a muted line, and optional trailing content. */
+@Composable
+fun MediaRow(
+    title: String,
+    onClick: () -> Unit,
+    art: @Composable () -> Unit,
+    subtitle: @Composable () -> Unit = {},
+    height: Dp = 64.dp,
+    trailing: @Composable () -> Unit = {},
+) {
+    Row(
+        Modifier.fillMaxWidth().height(height).clickable(onClick = onClick).padding(start = 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        art()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = AppTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            subtitle()
+        }
+        trailing()
     }
 }
 
 @Composable
-fun listColors() = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+fun MutedLine(text: String) =
+    Text(text, style = AppTheme.type.small, color = AppTheme.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
-/** A song row with a menu for playlists, downloads and its artist and album pages. */
+/** A song row with source badges and a menu for playlists, likes, downloads and its artist and album pages. */
 @Composable
 fun SongRow(
     song: MergedSong,
@@ -105,49 +136,47 @@ fun SongRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    val liked by controller.likedKeys.collectAsState()
     val s = song.primary
-    ListItem(
-        modifier = Modifier.clickable(onClick = onPlay),
-        leadingContent = { Artwork(48.dp) },
-        headlineContent = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Text(
-                listOfNotNull(s.artist, s.album, sourceLabel(song)).joinToString(" · "),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    MediaRow(
+        title = s.title,
+        onClick = onPlay,
+        height = 60.dp,
+        art = { Artwork(48.dp) },
+        subtitle = {
+            BadgedLine(controller.badges(song), listOfNotNull(s.artist, s.album, s.durationMs?.let(::formatTime)).joinToString(" · "))
         },
-        trailingContent = {
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; picking = true })
-                    if (song.variants.none { it.pluginId == controller.graph.localFiles.manifest.id }) {
-                        DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; controller.download(song) })
-                    }
-                    s.artistId?.let { id ->
-                        DropdownMenuItem(text = { Text("Go to artist") }, onClick = {
-                            menu = false
-                            controller.openArtist(s.pluginId, id, s.artist ?: id)
-                        })
-                    }
-                    s.albumId?.let { id ->
-                        DropdownMenuItem(text = { Text("Go to album") }, onClick = {
-                            menu = false
-                            controller.openAlbum(s.pluginId, id, s.album ?: id)
-                        })
-                    }
-                    extraMenu { menu = false }
+    ) {
+        Box {
+            RoundIconButton(Icons.Rounded.MoreVert, "More for ${s.title}", { menu = true }, tint = AppTheme.colors.muted, iconSize = 20.dp)
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val isLiked = s.key in liked
+                DropdownMenuItem(text = { Text(if (isLiked) "Remove from liked songs" else "Add to liked songs") }, onClick = {
+                    menu = false
+                    controller.setLiked(s, !isLiked)
+                })
+                DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; picking = true })
+                if (song.variants.none { it.pluginId == controller.graph.localFiles.manifest.id }) {
+                    DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; controller.download(song) })
                 }
+                s.artistId?.let { id ->
+                    DropdownMenuItem(text = { Text("Go to artist") }, onClick = {
+                        menu = false
+                        controller.openArtist(s.pluginId, id, s.artist ?: id)
+                    })
+                }
+                s.albumId?.let { id ->
+                    DropdownMenuItem(text = { Text("Go to album") }, onClick = {
+                        menu = false
+                        controller.openAlbum(s.pluginId, id, s.album ?: id)
+                    })
+                }
+                extraMenu { menu = false }
             }
-        },
-        colors = listColors(),
-    )
+        }
+    }
     if (picking) PlaylistPicker(controller, s) { picking = false }
 }
-
-private fun sourceLabel(song: MergedSong): String? =
-    if (song.variants.size > 1) "${song.variants.size} sources" else null
 
 @Composable
 fun PlaylistPicker(controller: AppController, song: Song, onDismiss: () -> Unit) {
@@ -181,24 +210,14 @@ fun PlaylistPicker(controller: AppController, song: Song, onDismiss: () -> Unit)
 }
 
 @Composable
-fun ArtistRow(name: String, onClick: () -> Unit) = ListItem(
-    modifier = Modifier.clickable(onClick = onClick),
-    leadingContent = { Artwork(48.dp, Icons.Filled.Person, round = true) },
-    headlineContent = { Text(name) },
-    supportingContent = { Text("Artist") },
-    colors = listColors(),
-)
+fun ArtistRow(name: String, subtitle: String = "Artist", onClick: () -> Unit) =
+    MediaRow(name, onClick, art = { Artwork(56.dp, Icons.Filled.Person, round = true) }, subtitle = { MutedLine(subtitle) })
 
 @Composable
-fun AlbumRow(title: String, artist: String?, onClick: () -> Unit) = ListItem(
-    modifier = Modifier.clickable(onClick = onClick),
-    leadingContent = { Artwork(48.dp, Icons.Filled.Album) },
-    headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-    supportingContent = { Text(listOfNotNull("Album", artist).joinToString(" · ")) },
-    colors = listColors(),
-)
+fun AlbumRow(title: String, artist: String?, onClick: () -> Unit) =
+    MediaRow(title, onClick, art = { Artwork(56.dp, Icons.Filled.Album) }, subtitle = { MutedLine(listOfNotNull("Album", artist).joinToString(" · ")) })
 
 @Composable
 fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    androidx.compose.material3.CircularProgressIndicator()
+    androidx.compose.material3.CircularProgressIndicator(color = AppTheme.colors.accent)
 }

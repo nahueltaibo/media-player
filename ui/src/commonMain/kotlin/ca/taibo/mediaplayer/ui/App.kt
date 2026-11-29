@@ -5,18 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,13 +34,17 @@ class PlatformUi(
     val folderLabel: (String) -> String = { it },
     /** Lets the platform match system bar icons to the app theme. */
     val onDarkTheme: (Boolean) -> Unit = {},
+    val version: String = "dev",
+    val hourOfDay: () -> Int = { 12 },
+    /** Picks a folder downloads can be written to as a plain path. Null where only the default folder works. */
+    val pickDownloadFolder: ((onPicked: (String) -> Unit) -> Unit)? = null,
 )
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Filled.Home),
-    Search("Search", Icons.Filled.Search),
-    Library("Library", Icons.Filled.LibraryMusic),
-    Sources("Sources", Icons.Filled.Extension),
+    Home("Home", Icons.Rounded.Home),
+    Search("Search", Icons.Rounded.Search),
+    Library("Library", Icons.Rounded.LibraryMusic),
+    Sources("Sources", Icons.Rounded.Extension),
 }
 
 @Composable
@@ -63,35 +62,31 @@ fun App(controller: AppController, platform: PlatformUi) {
         val pages by controller.pages.collectAsState()
         val review by controller.review.collectAsState()
 
-        LaunchedEffect(Unit) { controller.rescan() }
+        LaunchedEffect(Unit) {
+            controller.rescan()
+            controller.checkUpdatesQuietly()
+        }
         LaunchedEffect(message) {
             message?.let {
                 snackbar.showSnackbar(it)
                 controller.consumeMessage()
             }
         }
+        fun go(to: Tab) {
+            tab = to
+            controller.closePages()
+            settingsOpen = false
+        }
 
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = AppTheme.colors.bg,
+                contentColor = AppTheme.colors.text,
                 bottomBar = {
                     Column {
                         if (playback.current != null) MiniPlayer(playback, controller) { nowPlaying = true }
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                            Tab.entries.forEach {
-                                NavigationBarItem(
-                                    selected = tab == it,
-                                    onClick = {
-                                        tab = it
-                                        controller.closePages()
-                                        settingsOpen = false
-                                    },
-                                    icon = { Icon(it.icon, contentDescription = null) },
-                                    label = { Text(it.label) },
-                                )
-                            }
-                        }
+                        BottomNav(Tab.entries.map { it.label to it.icon }, tab.ordinal) { go(Tab.entries[it]) }
                     }
                 },
             ) { padding ->
@@ -102,15 +97,16 @@ fun App(controller: AppController, platform: PlatformUi) {
                         page is Page.ArtistPg -> ArtistScreen(page, controller)
                         page is Page.AlbumPg -> AlbumScreen(page, controller)
                         page is Page.PlaylistPg -> PlaylistScreen(page, controller)
+                        page is Page.SongsPg -> SongsScreen(page, controller)
                         page is Page.PluginPg -> PluginScreen(page.pluginId, controller, platform)
-                        tab == Tab.Home -> HomeScreen(controller, onSettings = { settingsOpen = true })
+                        tab == Tab.Home -> HomeScreen(controller, platform, onSettings = { settingsOpen = true })
                         tab == Tab.Search -> SearchScreen(controller)
-                        tab == Tab.Library -> LibraryScreen(controller, platform)
+                        tab == Tab.Library -> LibraryScreen(controller, platform, onSearch = { go(Tab.Search) }, onSettings = { settingsOpen = true })
                         tab == Tab.Sources -> SourcesScreen(controller)
                     }
                 }
             }
-            if (nowPlaying && playback.current != null) NowPlayingScreen(playback, controller) { nowPlaying = false }
+            if (nowPlaying && playback.current != null) NowPlayingScreen(playback, controller, platform) { nowPlaying = false }
             review?.let { ReviewDialog(it, controller) }
         }
     }

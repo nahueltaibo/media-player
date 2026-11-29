@@ -55,12 +55,16 @@ fun main() {
         ),
     )
     val controller = AppController(graph, UnsupportedPlayback("Playback on Windows comes in a later version"))
+    val pick: ((String) -> Unit) -> Unit = { onPicked ->
+        val chooser = JFileChooser().apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY }
+        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) onPicked(chooser.selectedFile.absolutePath)
+    }
     val platform = PlatformUi(
-        pickFolder = { onPicked ->
-            val chooser = JFileChooser().apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) onPicked(chooser.selectedFile.absolutePath)
-        },
+        pickFolder = pick,
         pluginLogs = services.logs,
+        version = System.getenv("BUILD_NUMBER")?.let { "0.1.$it" } ?: "dev",
+        hourOfDay = { java.time.LocalTime.now().hour },
+        pickDownloadFolder = pick,
     )
     application {
         Window(onCloseRequest = ::exitApplication, title = "Media Player", state = rememberWindowState(width = 480.dp, height = 880.dp)) {

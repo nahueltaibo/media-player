@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
             pluginLogs = app.services.logs,
             folderLabel = ::folderLabel,
             onDarkTheme = ::matchSystemBars,
+            version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?",
+            hourOfDay = { java.time.LocalTime.now().hour },
         )
         setContent { App(app.controller, platform) }
     }

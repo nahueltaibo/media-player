@@ -83,6 +83,7 @@ data class SongSources(
     val active: Int,
     /** The open transport session, when [active] is a transported source. */
     val sessionId: String? = null,
+    val sizeBytes: Long? = null,
 )
 
 /** Songs the player knows about, by key, so a resolver can find them from a media id. */
@@ -176,7 +177,7 @@ class StreamResolver(
                     try {
                         val session = transport.open(source)
                         val id = sessions.add(session, song.primary, transport.manifest.id)
-                        remember(key, SongSources(options, i, id))
+                        remember(key, SongSources(options, i, id, session.sizeBytes))
                         return ResolvedStream.Transport(id, session.path, session.sizeBytes)
                     } catch (e: CancellationException) {
                         throw e

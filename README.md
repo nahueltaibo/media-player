@@ -24,6 +24,15 @@ Run the tests:
 
 The desktop app (`.\gradlew.bat :desktopApp:run`) browses, searches and manages plugins, but can't play yet.
 
+## Using it
+
+- **Theme:** System, Light or Dark, in Settings › Appearance. It syncs with your other settings.
+- **Music folders:** add, remove and rescan them in Settings › Music folders.
+- **Liked songs:** tap the heart on Now playing, or use a song's menu. They live in Library.
+- **Sources:** Now playing lists every copy of the song it found. Tap another one to switch mid-song at the same position. For torrents you see peers and how much has downloaded.
+- **Plugin updates** that ask for new sites, permissions or kinds wait as a card in Sources until you approve them. The app checks for updates when it starts.
+- **Download folder:** the desktop app can change it. Android always saves into the app's own music folder.
+
 ## Releases
 
 CI runs the tests and builds the APK on every pull request. Each push to `main` also publishes a GitHub release, `v0.1.<run number>`, with the APK attached.

@@ -8,6 +8,9 @@ import ca.taibo.mediaplayer.model.Song
 import ca.taibo.mediaplayer.model.Source
 import ca.taibo.mediaplayer.model.SourceSerializer
 import ca.taibo.mediaplayer.model.StreamCandidate
+import ca.taibo.mediaplayer.plugin.ArtworkImage
+import ca.taibo.mediaplayer.plugin.ArtworkProvider
+import ca.taibo.mediaplayer.plugin.ArtworkRequest
 import ca.taibo.mediaplayer.plugin.CatalogProvider
 import ca.taibo.mediaplayer.plugin.HostServices
 import ca.taibo.mediaplayer.plugin.MetadataProvider
@@ -20,6 +23,7 @@ import ca.taibo.mediaplayer.plugin.TransportSession
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -37,7 +41,7 @@ class JsPlugin(
     services: HostServices,
     private val callTimeout: Duration = 20.seconds,
     private val openTimeout: Duration = 90.seconds,
-) : CatalogProvider, StreamProvider, MetadataProvider, TransportProvider {
+) : CatalogProvider, StreamProvider, MetadataProvider, TransportProvider, ArtworkProvider {
 
     private val instance = JsInstance(manifest, source, services)
     private val downloadDir = services.downloadDir(manifest.id)
@@ -71,6 +75,13 @@ class JsPlugin(
 
     override suspend fun enrich(song: Song): Song =
         call("enrich", Song.serializer(), encode(Song.serializer(), song)).copy(id = song.id, pluginId = song.pluginId)
+
+    /** The app fetches the image, so its URL must be on a declared host like any `host.fetch`. */
+    override suspend fun artwork(request: ArtworkRequest): ArtworkImage? {
+        val image = call("artwork", ArtworkImage.serializer().nullable, encode(ArtworkRequest.serializer(), request)) ?: return null
+        if (!manifest.mayFetch(image.url)) throw PluginException("${manifest.name} returned artwork from a host it didn't declare: ${image.url}")
+        return image
+    }
 
     override suspend fun open(source: Source.Transported): TransportSession {
         val opened = call("open", OpenedSession.serializer(), encode(SourceSerializer, source), timeout = openTimeout)

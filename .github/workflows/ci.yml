@@ -25,7 +25,10 @@ jobs:
           java-version: 17
 
       # The self-hosted image has no Android SDK.
+      # Its default package list includes `tools`, which no longer exists. Gradle fetches the platform.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - uses: gradle/actions/setup-gradle@v5
 

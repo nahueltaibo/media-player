@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.gms.auth.api.identity.Identity
 import ca.taibo.mediaplayer.ui.App
 import ca.taibo.mediaplayer.ui.PlatformUi
+import ca.taibo.mediaplayer.ui.ProvideArtwork
 
 class MainActivity : ComponentActivity() {
 
@@ -60,7 +61,7 @@ class MainActivity : ComponentActivity() {
             version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?",
             hourOfDay = { java.time.LocalTime.now().hour },
         )
-        setContent { App(app.controller, platform) }
+        setContent { ProvideArtwork(app.graph.artwork) { App(app.controller, platform) } }
     }
 
     /** The app's theme can differ from the phone's, so bar icons follow the app. */

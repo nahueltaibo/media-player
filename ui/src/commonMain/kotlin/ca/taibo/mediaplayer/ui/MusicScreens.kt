@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.app.Page
 import ca.taibo.mediaplayer.library.LOCAL_PLUGIN_ID
 import ca.taibo.mediaplayer.library.PlayContext
@@ -105,8 +106,8 @@ private fun ContextArt(context: PlayContext, size: androidx.compose.ui.unit.Dp) 
         "liked" -> LikedArt(size)
         "downloaded" -> DownloadedArt(size)
         "folder" -> FolderArt(size)
-        "artist" -> Artwork(size, Icons.Filled.Person, round = true)
-        "album" -> Artwork(size, Icons.Filled.Album)
+        "artist" -> Artwork(size, Icons.Filled.Person, round = true, art = ArtworkRef.artist(context.title))
+        "album" -> Artwork(size, Icons.Filled.Album, art = ArtworkRef.album(context.title, context.key.orEmpty().substringAfter('\u0000', "").ifEmpty { null }))
         else -> Artwork(size, Icons.AutoMirrored.Filled.QueueMusic)
     }
 }
@@ -142,7 +143,7 @@ fun HomeScreen(controller: AppController, platform: PlatformUi, onSettings: () -
         }
         else -> recent.filter { filter == HomeFilter.All || isLocal(it) }.take(6).map { item ->
             when (item) {
-                is RecentItem.Played -> Entry("s" + item.song.pluginId + item.song.id, item.song.title, "", { Artwork(it) }) {
+                is RecentItem.Played -> Entry("s" + item.song.pluginId + item.song.id, item.song.title, "", { Artwork(it, art = ArtworkRef.of(item.song)) }) {
                     controller.playSongs(listOf(item.song), 0, RecentContext)
                 }
                 is RecentItem.From -> Entry(item.context.key!!, item.context.title, "", { ContextArt(item.context, it) }) {
@@ -180,7 +181,7 @@ fun HomeScreen(controller: AppController, platform: PlatformUi, onSettings: () -
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(mostPlayed, key = { _, s -> s.pluginId + s.id }) { i, song ->
                         Column(Modifier.width(140.dp).clip(RoundedCornerShape(8.dp)).clickable { controller.playSongs(mostPlayed, i, MostPlayedContext) }) {
-                            Box(Modifier.clip(RoundedCornerShape(8.dp))) { Artwork(140.dp) }
+                            Box(Modifier.clip(RoundedCornerShape(8.dp))) { Artwork(140.dp, art = ArtworkRef.of(song)) }
                             Text(song.title, style = AppTheme.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
                             Text(
                                 listOfNotNull(song.artist, sourceName(controller, song)).joinToString(" · "),
@@ -281,7 +282,7 @@ fun SearchScreen(controller: AppController) {
                 val sources = theirs.flatMap { s -> s.variants.map { it.pluginId } }.distinct().size
                 val line = if (theirs.isEmpty()) "Artist" else "Artist · ${theirs.size} ${if (theirs.size == 1) "song" else "songs"} across $sources ${if (sources == 1) "source" else "sources"}"
                 MediaRow(topArtist.name, { controller.openArtist(topArtist.pluginId, topArtist.id, topArtist.name) }, height = 72.dp,
-                    art = { Artwork(64.dp, Icons.Filled.Person, round = true) }, subtitle = { MutedLine(line) })
+                    art = { Artwork(64.dp, Icons.Filled.Person, round = true, art = ArtworkRef.of(topArtist)) }, subtitle = { MutedLine(line) })
             }
         }
         if (outcome.songs.isNotEmpty() && filter in setOf(ResultFilter.All, ResultFilter.Songs)) {
@@ -294,14 +295,14 @@ fun SearchScreen(controller: AppController) {
         if (outcome.albums.isNotEmpty() && filter in setOf(ResultFilter.All, ResultFilter.Albums)) {
             item { Text("Albums", style = AppTheme.type.heading, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp)) }
             items(if (filter == ResultFilter.All) outcome.albums.take(10) else outcome.albums, key = { "l" + it.pluginId + it.id }) { a ->
-                AlbumRow(a.title, a.artist) { controller.openAlbum(a.pluginId, a.id, a.title) }
+                AlbumRow(a.title, a.artist, ArtworkRef.of(a)) { controller.openAlbum(a.pluginId, a.id, a.title) }
             }
         }
         val otherArtists = outcome.artists.filter { it != topArtist }
         if (otherArtists.isNotEmpty() && filter in setOf(ResultFilter.All, ResultFilter.Artists)) {
             item { Text("Artists", style = AppTheme.type.heading, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp)) }
             items(if (filter == ResultFilter.All) otherArtists.take(10) else otherArtists, key = { "a" + it.pluginId + it.id }) { a ->
-                ArtistRow(a.name) { controller.openArtist(a.pluginId, a.id, a.name) }
+                ArtistRow(a.name, ArtworkRef.of(a)) { controller.openArtist(a.pluginId, a.id, a.name) }
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -333,7 +334,7 @@ fun ArtistScreen(page: Page.ArtistPg, controller: AppController) {
         }
         if (content.albums.isNotEmpty()) {
             item { SectionTitle("Albums") }
-            items(content.albums, key = { it.id }) { a -> AlbumRow(a.title, a.year?.toString()) { controller.openAlbum(a.pluginId, a.id, a.title) } }
+            items(content.albums, key = { it.id }) { a -> AlbumRow(a.title, a.year?.toString(), ArtworkRef.of(a)) { controller.openAlbum(a.pluginId, a.id, a.title) } }
         }
     }
 }

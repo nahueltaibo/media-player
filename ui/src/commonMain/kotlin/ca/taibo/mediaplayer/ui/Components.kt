@@ -45,18 +45,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.library.key
 import ca.taibo.mediaplayer.model.Song
 import ca.taibo.mediaplayer.search.MergedSong
 
 @Composable
-fun Artwork(size: Dp, icon: ImageVector = Icons.Filled.MusicNote, round: Boolean = false) {
+fun Artwork(size: Dp, icon: ImageVector = Icons.Filled.MusicNote, round: Boolean = false, art: ArtworkRef? = null) {
     Box(
         Modifier.size(size).clip(if (round) CircleShape else RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(size / 2), MaterialTheme.colorScheme.onSurfaceVariant)
+        ArtworkContent(art, icon, iconSize = size / 2, imageSize = size)
     }
 }
 
@@ -142,7 +143,7 @@ fun SongRow(
         title = s.title,
         onClick = onPlay,
         height = 60.dp,
-        art = { Artwork(48.dp) },
+        art = { Artwork(48.dp, art = ArtworkRef.of(s)) },
         subtitle = {
             BadgedLine(controller.badges(song), listOfNotNull(s.artist, s.album, s.durationMs?.let(::formatTime)).joinToString(" · "))
         },
@@ -210,12 +211,12 @@ fun PlaylistPicker(controller: AppController, song: Song, onDismiss: () -> Unit)
 }
 
 @Composable
-fun ArtistRow(name: String, subtitle: String = "Artist", onClick: () -> Unit) =
-    MediaRow(name, onClick, art = { Artwork(56.dp, Icons.Filled.Person, round = true) }, subtitle = { MutedLine(subtitle) })
+fun ArtistRow(name: String, art: ArtworkRef = ArtworkRef.artist(name), subtitle: String = "Artist", onClick: () -> Unit) =
+    MediaRow(name, onClick, art = { Artwork(56.dp, Icons.Filled.Person, round = true, art = art) }, subtitle = { MutedLine(subtitle) })
 
 @Composable
-fun AlbumRow(title: String, artist: String?, onClick: () -> Unit) =
-    MediaRow(title, onClick, art = { Artwork(56.dp, Icons.Filled.Album) }, subtitle = { MutedLine(listOfNotNull("Album", artist).joinToString(" · ")) })
+fun AlbumRow(title: String, artist: String?, art: ArtworkRef = ArtworkRef.album(title, artist), onClick: () -> Unit) =
+    MediaRow(title, onClick, art = { Artwork(56.dp, Icons.Filled.Album, art = art) }, subtitle = { MutedLine(listOfNotNull("Album", artist).joinToString(" · ")) })
 
 @Composable
 fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

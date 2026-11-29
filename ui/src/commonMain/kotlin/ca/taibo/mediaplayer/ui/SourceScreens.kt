@@ -71,8 +71,9 @@ import ca.taibo.mediaplayer.storage.StorageMode
 private val PluginKind.label get() = when (this) {
     PluginKind.Catalog -> "Search"
     PluginKind.Stream -> "Streams"
-    PluginKind.Metadata -> "Artwork and tags"
+    PluginKind.Metadata -> "Tags"
     PluginKind.Transport -> "Plays sources"
+    PluginKind.Artwork -> "Artwork"
 }
 
 private val PluginKind.detail get() = when (this) {
@@ -80,6 +81,7 @@ private val PluginKind.detail get() = when (this) {
     PluginKind.Stream -> "streams"
     PluginKind.Metadata -> "song details"
     PluginKind.Transport -> "playback of new kinds of sources"
+    PluginKind.Artwork -> "artwork"
 }
 
 /** "Transport · sockets, downloads" or "Catalog, stream · archive.org". */

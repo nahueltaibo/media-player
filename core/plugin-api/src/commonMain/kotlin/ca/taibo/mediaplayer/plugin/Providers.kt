@@ -31,6 +31,31 @@ interface MetadataProvider : Plugin {
     suspend fun enrich(song: Song): Song
 }
 
+interface ArtworkProvider : Plugin {
+    /** An image for the album, artist or song, or null when the plugin has none. */
+    suspend fun artwork(request: ArtworkRequest): ArtworkImage?
+}
+
+@Serializable
+enum class ArtworkType {
+    @SerialName("album") Album,
+    @SerialName("artist") Artist,
+    @SerialName("song") Song,
+}
+
+/** What to find a picture of. [mbid] is the MusicBrainz id of the song, album or artist, when known. */
+@Serializable
+data class ArtworkRequest(
+    val type: ArtworkType,
+    val artist: String? = null,
+    val album: String? = null,
+    val title: String? = null,
+    val mbid: String? = null,
+)
+
+@Serializable
+data class ArtworkImage(val url: String)
+
 interface TransportProvider : Plugin {
     suspend fun open(source: Source.Transported): TransportSession
 }

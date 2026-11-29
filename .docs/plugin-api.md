@@ -2,7 +2,7 @@
 
 A plugin is a `manifest.json` and one JavaScript file next to it. People install it by typing the manifest's URL. The app shows what the plugin may do and installs it only if they accept.
 
-The two plugins in [`plugins/`](../plugins) are complete examples: `internet-archive` is a source, `torrent` is a transport.
+The plugins in [`plugins/`](../plugins) are complete examples: `internet-archive` is a source, `torrent` is a transport and `cover-art` provides artwork.
 
 ## The manifest
 
@@ -24,7 +24,7 @@ The two plugins in [`plugins/`](../plugins) are complete examples: `internet-arc
 
 - **`id`**: lowercase letters, digits, dots and dashes. It must stay the same across versions.
 - **`apiVersion`**: `1`. The app refuses any other value.
-- **`provides`**: one or more of `catalog`, `stream`, `metadata`, `transport`.
+- **`provides`**: one or more of `catalog`, `stream`, `metadata`, `transport`, `artwork`. Builds from before `artwork` existed refuse manifests that list it; the API version stays 1 because nothing else changed.
 - **`hosts`**: the only hosts `host.fetch` may call. Subdomains are included.
 - **`permissions`**: `sockets` (raw TCP/UDP, and HTTP to any host) and `downloads` (files in the plugin's own folder). Only ask for what you use. Users see each one.
 - **`transports`**: for transport plugins, the source kinds you open, such as `torrent`.
@@ -43,6 +43,7 @@ export default {
   async album(id) {},            // catalog
   async streams(song) {},        // stream
   async enrich(song) {},         // metadata
+  async artwork(request) {},     // artwork
   async open(source) {},         // transport
   async available(session, offset) {},
   async status(session) {},      // transport, optional
@@ -57,6 +58,7 @@ export default {
 | `album` | an album id you returned | `{ album, songs }` |
 | `streams` | a song, possibly from another plugin | a list of `{ source, quality?, sizeBytes? }` |
 | `enrich` | a song | the same song with fields filled in |
+| `artwork` | `{ type, artist?, album?, title?, mbid? }`, where `type` is `album`, `artist` or `song` | `{ url }` of an image, or `null` |
 | `open` | a source of a kind you declared | `{ session, file, size }` |
 | `available` | a session and a byte offset | how many contiguous bytes are ready there |
 | `status` | a session | `{ peers?, downloaded?, readPos?, ready?, sharing? }`, shown on the Now playing screen |
@@ -71,6 +73,15 @@ A source is one of:
 - Any other kind, such as `{ kind: "torrent", infoHash | magnet | torrentUrl, fileIndex?, fileName? }`. A transport plugin that declares that kind opens it.
 
 `streams` gets songs from every catalog, not just yours. Return an empty list for songs you can't find.
+
+## Artwork
+
+The app downloads the `url` you return, so it must be on one of your `hosts`. It caches images on disk, up to 64 MB, and remembers a `null` for a week before asking again. A few rules keep that cache honest:
+
+- Return `null` only when there's really no picture. Throw on rate limits and outages: the app retries after ten minutes instead of caching a miss.
+- Calls run one at a time, at least a second apart, which matches what MusicBrainz allows.
+- A picture in a local file's tags wins, then the `artworkUrl` its catalog gave. Artwork plugins only fill the gaps.
+- `mbid` is the MusicBrainz id of whatever `type` names, when the app knows it. For songs that's the recording id.
 
 ## The host object
 

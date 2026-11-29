@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.app.PlaybackState
 import ca.taibo.mediaplayer.app.RepeatMode
 import ca.taibo.mediaplayer.app.SongSources
@@ -90,7 +91,7 @@ fun MiniPlayer(state: PlaybackState, controller: AppController, onOpen: () -> Un
             .semantics { contentDescription = "Open ${song.title}, now playing" },
     ) {
         Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.clip(RoundedCornerShape(6.dp))) { Artwork(44.dp) }
+            Box(Modifier.clip(RoundedCornerShape(6.dp))) { Artwork(44.dp, art = ArtworkRef.of(song)) }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(song.title, style = AppTheme.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 when {
@@ -205,7 +206,7 @@ fun NowPlayingScreen(state: PlaybackState, controller: AppController, platform: 
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val side = maxWidth
-            Box(Modifier.clip(RoundedCornerShape(12.dp))) { Artwork(side) }
+            Box(Modifier.clip(RoundedCornerShape(12.dp))) { Artwork(side, art = ArtworkRef.of(song)) }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -36,6 +36,7 @@ class Platform(
     val fileDownloader: FileDownloader,
     val now: () -> Long,
     val sync: SyncBackend? = null,
+    val embeddedArtwork: EmbeddedArtwork = TagArtworkReader,
 )
 
 /** The app's object graph, built once per process. The player is attached after. */
@@ -70,4 +71,15 @@ class AppGraph(val platform: Platform) {
     val sessions = TransportSessions(storage, scope)
     val resolver = StreamResolver(search, registry, sessions)
     val sync = platform.sync?.let { SyncService(it, registry, settings) }
+
+    val artwork = ArtworkService(
+        cache = ArtworkCache("${platform.dataDir}/artwork", now = platform.now),
+        http = platform.services.http,
+        embedded = platform.embeddedArtwork,
+        providers = { registry.artwork },
+        manifestOf = { id -> registry.entries.value.firstOrNull { it.manifest.id == id }?.manifest },
+        localFileOf = { album, artist -> library.byAlbum(album, artist).firstOrNull()?.id },
+        scope = scope,
+        now = platform.now,
+    )
 }

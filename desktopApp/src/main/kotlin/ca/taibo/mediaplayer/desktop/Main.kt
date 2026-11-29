@@ -17,6 +17,7 @@ import ca.taibo.mediaplayer.plugin.Connection
 import ca.taibo.mediaplayer.plugin.ConnectionMonitor
 import ca.taibo.mediaplayer.ui.App
 import ca.taibo.mediaplayer.ui.PlatformUi
+import ca.taibo.mediaplayer.ui.ProvideArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -68,7 +69,7 @@ fun main() {
     )
     application {
         Window(onCloseRequest = ::exitApplication, title = "Media Player", state = rememberWindowState(width = 480.dp, height = 880.dp)) {
-            App(controller, platform)
+            ProvideArtwork(graph.artwork) { App(controller, platform) }
         }
     }
 }

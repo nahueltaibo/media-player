@@ -39,8 +39,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The app is always dark, so system bar icons must be light.
-        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        matchSystemBars(dark = true)
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         val app = application as MediaPlayerApp
@@ -58,8 +57,18 @@ class MainActivity : ComponentActivity() {
             },
             pluginLogs = app.services.logs,
             folderLabel = ::folderLabel,
+            onDarkTheme = ::matchSystemBars,
+            version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?",
+            hourOfDay = { java.time.LocalTime.now().hour },
         )
         setContent { ProvideArtwork(app.graph.artwork) { App(app.controller, platform) } }
+    }
+
+    /** The app's theme can differ from the phone's, so bar icons follow the app. */
+    private fun matchSystemBars(dark: Boolean) {
+        val clear = android.graphics.Color.TRANSPARENT
+        val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+        enableEdgeToEdge(style, style)
     }
 
     override fun onDestroy() {

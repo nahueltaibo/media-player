@@ -20,14 +20,23 @@ CREATE TABLE track (
 CREATE INDEX track_artist ON track(artist);
 
 -- song_key is "<pluginId>:<songId>"; song_json keeps the song so history works after a plugin is gone.
+-- context_key reopens what the play started from, such as "playlist:3"; null for a song played on its own.
 CREATE TABLE play (
     song_key TEXT NOT NULL,
     song_json TEXT NOT NULL,
-    played_at INTEGER NOT NULL
+    played_at INTEGER NOT NULL,
+    context_key TEXT,
+    context_title TEXT
 );
 
 CREATE INDEX play_key ON play(song_key);
 CREATE INDEX play_time ON play(played_at);
+
+CREATE TABLE liked (
+    song_key TEXT NOT NULL PRIMARY KEY,
+    song_json TEXT NOT NULL,
+    liked_at INTEGER NOT NULL
+);
 
 CREATE TABLE playlist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,7 +104,7 @@ WHERE t.origin = 'download'
 GROUP BY t.uri;
 
 recordPlay:
-INSERT INTO play(song_key, song_json, played_at) VALUES (?, ?, ?);
+INSERT INTO play(song_key, song_json, played_at, context_key, context_title) VALUES (?, ?, ?, ?, ?);
 
 recentlyPlayed:
 SELECT song_key, song_json, max(played_at) AS last FROM play
@@ -129,3 +138,30 @@ SELECT song_json FROM playlist_item WHERE playlist_id = ? ORDER BY position;
 
 insertPlaylistItem:
 INSERT INTO playlist_item(playlist_id, position, song_json) VALUES (?, ?, ?);
+
+mostPlayed:
+SELECT song_key, song_json, count(*) AS plays, max(played_at) AS last FROM play
+GROUP BY song_key ORDER BY plays DESC, last DESC LIMIT ?;
+
+-- Songs played on their own, and the playlists, artists and albums plays started from.
+recentItems:
+SELECT coalesce(context_key, 'song:' || song_key) AS item, song_json, context_key, context_title, max(played_at) AS last
+FROM play GROUP BY item ORDER BY last DESC LIMIT ?;
+
+likeSong:
+INSERT OR REPLACE INTO liked(song_key, song_json, liked_at) VALUES (?, ?, ?);
+
+unlikeSong:
+DELETE FROM liked WHERE song_key = ?;
+
+likedSongs:
+SELECT song_json FROM liked ORDER BY liked_at DESC;
+
+likedKeys:
+SELECT song_key FROM liked;
+
+downloadedTracks:
+SELECT * FROM track WHERE origin = 'download' ORDER BY added_at DESC;
+
+downloadedBytes:
+SELECT coalesce(sum(size_bytes), 0) FROM track WHERE origin = 'download';

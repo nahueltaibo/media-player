@@ -1,7 +1,7 @@
 {
   "id": "torrent",
   "name": "Torrent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "description": "Plays torrent sources while they download. Fetches only the song you play, and shares pieces only while downloading on Wi-Fi.",
   "provides": ["transport"],

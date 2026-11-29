@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.library
 
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOne
 import app.cash.sqldelight.db.SqlDriver
 import ca.taibo.mediaplayer.library.db.LibraryDb
 import ca.taibo.mediaplayer.library.db.Track
@@ -58,6 +59,29 @@ class Library(
     fun recentlyPlayed(limit: Long = 30): Flow<List<Song>> =
         q.recentlyPlayed(limit).asFlow().mapToList(io).map { rows -> rows.mapNotNull { decode(it.song_json) } }
 
+    /** Most played first; ties go to the one played last. */
+    fun mostPlayed(limit: Long = 20): Flow<List<PlayedSong>> =
+        q.mostPlayed(limit).asFlow().mapToList(io).map { rows -> rows.mapNotNull { r -> decode(r.song_json)?.let { PlayedSong(it, r.plays) } } }
+
+    fun recentItems(limit: Long = 30): Flow<List<RecentItem>> = q.recentItems(limit).asFlow().mapToList(io).map { rows ->
+        rows.mapNotNull { r ->
+            val song = decode(r.song_json)
+            val key = r.context_key
+            if (key != null) RecentItem.From(PlayContext(r.context_title ?: key, key), song) else song?.let(RecentItem::Played)
+        }
+    }
+
+    val likedSongs: Flow<List<Song>> = q.likedSongs().asFlow().mapToList(io).map { rows -> rows.mapNotNull(::decode) }
+    val likedKeys: Flow<Set<String>> = q.likedKeys().asFlow().mapToList(io).map { it.toSet() }
+
+    suspend fun setLiked(song: Song, liked: Boolean) = withContext(io) {
+        if (liked) q.likeSong(song.key, PluginJson.encodeToString(Song.serializer(), song), now()) else q.unlikeSong(song.key)
+    }
+
+    /** Songs the app saved, newest first. */
+    val downloadedSongs: Flow<List<Song>> = q.downloadedTracks().asFlow().mapToList(io).map { rows -> rows.map { it.toSong() } }
+    val downloadedBytes: Flow<Long> = q.downloadedBytes().asFlow().mapToOne(io)
+
     fun playlistSongs(id: Long): Flow<List<Song>> =
         q.playlistItems(id).asFlow().mapToList(io).map { rows -> rows.mapNotNull(::decode) }
 
@@ -94,8 +118,8 @@ class Library(
     suspend fun byAlbum(album: String, artist: String?): List<Song> =
         withContext(io) { q.tracksByAlbum(album, artist.orEmpty()).executeAsList().map { it.toSong() } }
 
-    suspend fun recordPlay(song: Song) = withContext(io) {
-        q.recordPlay(song.key, PluginJson.encodeToString(Song.serializer(), song), now())
+    suspend fun recordPlay(song: Song, context: PlayContext? = null) = withContext(io) {
+        q.recordPlay(song.key, PluginJson.encodeToString(Song.serializer(), song), now(), context?.key, context?.key?.let { context.title })
     }
 
     suspend fun playCount(song: Song): Long = withContext(io) { q.playCount(song.key).executeAsOne() }

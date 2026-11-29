@@ -62,7 +62,7 @@ class SyncServiceTest {
 
         phone.registry.install(InstalledPlugin("https://x/manifest.json", manifest, "export default {};"))
         phone.registry.setSettings("radio", mapOf("key" to "s3cret", "region" to "CA"))
-        phone.settings.update { it.copy(storage = StorageMode.FitCap(5_000_000_000), downloadDir = "/phone/music") }
+        phone.settings.update { it.copy(storage = StorageMode.FitCap(5_000_000_000), downloadDir = "/phone/music", theme = ThemeMode.Light) }
         phone.sync.sync(now = 100)
 
         laptop.settings.update { it.copy(downloadDir = "/laptop/music") }
@@ -72,6 +72,7 @@ class SyncServiceTest {
         assertEquals(mapOf("region" to "CA"), laptop.registry.settings("radio"))
         assertEquals(StorageMode.FitCap(5_000_000_000), laptop.settings.state.value.storage)
         assertEquals("/laptop/music", laptop.settings.state.value.downloadDir)
+        assertEquals(ThemeMode.Light, laptop.settings.state.value.theme)
         assertFalse("s3cret" in backend.document.orEmpty())
     }
 

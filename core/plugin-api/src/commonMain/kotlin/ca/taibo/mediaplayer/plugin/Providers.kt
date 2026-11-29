@@ -75,7 +75,22 @@ interface TransportSession {
      */
     suspend fun available(offset: Long): Long
 
+    /** What the plugin can tell about the transfer. Plugins without `status()` report nothing. */
+    suspend fun status(): TransportStatus = TransportStatus()
+
     suspend fun close()
 }
+
+@Serializable
+data class TransportStatus(
+    val peers: Int? = null,
+    /** Bytes of the file fetched so far, in any order. */
+    @SerialName("downloaded") val downloadedBytes: Long? = null,
+    /** Where the player last read, and the contiguous bytes ready from there. */
+    @SerialName("readPos") val readPosition: Long? = null,
+    @SerialName("ready") val readyBytes: Long? = null,
+    /** Whether pieces are being shared with peers right now. */
+    val sharing: Boolean? = null,
+)
 
 val Plugin.id get() = manifest.id

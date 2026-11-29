@@ -417,12 +417,38 @@ class Session {
 
   available(offset) {
     this.readPos = offset;
+    return this.readyAt(offset);
+  }
+
+  readyAt(offset) {
     if (offset >= this.file.length) return 0;
     const pl = this.meta.pieceLength;
     let p = Math.floor((this.file.offset + offset) / pl);
     if (!this.have[p]) return 0;
     while (p + 1 <= this.last && this.have[p + 1]) p++;
     return Math.min((p + 1) * pl, this.file.offset + this.file.length) - (this.file.offset + offset);
+  }
+
+  /** Bytes of this file already fetched, counting only verified pieces. */
+  downloaded() {
+    const pl = this.meta.pieceLength;
+    const start = this.file.offset;
+    const end = start + this.file.length;
+    let total = 0;
+    for (let p = this.first; p <= this.last; p++) {
+      if (this.have[p]) total += Math.min((p + 1) * pl, end) - Math.max(p * pl, start);
+    }
+    return total;
+  }
+
+  status() {
+    return {
+      peers: this.peers.filter((p) => p.alive).length,
+      downloaded: this.downloaded(),
+      readPos: this.readPos,
+      ready: this.readyAt(this.readPos),
+      sharing: this.mayShare(),
+    };
   }
 
   stop() {
@@ -681,6 +707,12 @@ export default {
     const session = sessions[id];
     if (!session) throw new Error("Unknown session " + id);
     return session.available(offset);
+  },
+
+  async status(id) {
+    const session = sessions[id];
+    if (!session) throw new Error("Unknown session " + id);
+    return session.status();
   },
 
   async close(id) {

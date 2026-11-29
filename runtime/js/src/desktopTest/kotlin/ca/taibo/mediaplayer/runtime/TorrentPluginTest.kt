@@ -97,6 +97,10 @@ class TorrentPluginTest {
         }
         assertContentEquals(song, services.fileData.getValue(session.path))
         assertEquals(1000L, session.available(song.size - 1000L))
+        val status = session.status()
+        assertEquals(song.size.toLong(), status.downloadedBytes)
+        // A finished download stops, so it no longer shares.
+        assertEquals(false, status.sharing)
         assert(rangeRequests > 0)
         session.close()
         plugin.close()

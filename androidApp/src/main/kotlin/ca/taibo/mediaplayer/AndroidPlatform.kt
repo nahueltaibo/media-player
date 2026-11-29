@@ -90,9 +90,11 @@ class AndroidConnectionMonitor(context: Context, private val allowMobile: () -> 
     override fun allowSocketsOnMobile() = allowMobile()
 }
 
-/** A readable name for a folder the system picker returned. */
+/** A readable path for a folder the system picker returned, or a file inside one. */
 fun folderLabel(uri: String): String = runCatching {
-    Uri.decode(DocumentsContract.getTreeDocumentId(Uri.parse(uri))).replace("primary:", "Internal storage/")
+    val parsed = Uri.parse(uri)
+    val id = if ("document" in parsed.pathSegments) DocumentsContract.getDocumentId(parsed) else DocumentsContract.getTreeDocumentId(parsed)
+    Uri.decode(id).replace("primary:", "Internal storage/")
 }.getOrDefault(uri)
 
 /** Embedded pictures through the platform's tag reader, which also covers MP4 and Ogg files. */

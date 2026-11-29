@@ -1,0 +1,8 @@
+ALTER TABLE play ADD COLUMN context_key TEXT;
+ALTER TABLE play ADD COLUMN context_title TEXT;
+
+CREATE TABLE liked (
+    song_key TEXT NOT NULL PRIMARY KEY,
+    song_json TEXT NOT NULL,
+    liked_at INTEGER NOT NULL
+);

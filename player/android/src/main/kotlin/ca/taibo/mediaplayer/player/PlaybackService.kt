@@ -87,16 +87,30 @@ class PlaybackService : MediaLibraryService() {
             .build()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val key = mediaItem?.mediaId ?: return
-                val keep = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
-                cache.releaseAllExcept(keep - keysBefore(player))
-                graph.queueSongs[songKeyOf(key)]?.let { song ->
-                    scope.launch { runCatching { graph.library.recordPlay(song.primary) } }
-                    attachArtwork(player, key, song.primary)
+                releaseUnused(player)
+                val id = mediaItem?.mediaId ?: return
+                // Attaching artwork or switching a song's source replaces its item; neither is a new play.
+                val replaced = id == lastRecorded || id == graph.queueSongs.switchedTo.value
+                if (replaced && reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+                lastRecorded = id
+                val context = graph.queueSongs.context.value
+                graph.queueSongs[songKeyOf(id)]?.let { song ->
+                    scope.launch { runCatching { graph.library.recordPlay(song.primary, context) } }
+                    attachArtwork(player, id, song.primary)
                 }
             }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = releaseUnused(player)
         })
         session = MediaLibrarySession.Builder(this, player, LibraryCallback()).build()
+    }
+
+    private var lastRecorded: String? = null
+
+    /** Releases sources of items no longer queued or already played. */
+    private fun releaseUnused(player: Player) {
+        val keep = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
+        cache.releaseAllExcept(keep - keysBefore(player))
     }
 
     /**

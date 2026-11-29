@@ -13,7 +13,12 @@ import kotlinx.io.writeString
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class ThemeMode { System, Light, Dark }
+
+@Serializable
 data class AppSettings(
+    /** System follows the phone's dark mode. */
+    val theme: ThemeMode = ThemeMode.System,
     val storage: StorageMode = StorageMode.KeepAll,
     /** Plugins may use sockets (torrents) on mobile data. */
     val allowMobileData: Boolean = false,

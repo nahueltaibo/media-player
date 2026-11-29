@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.model.Source
 import ca.taibo.mediaplayer.plugin.Connection
 import ca.taibo.mediaplayer.plugin.ConnectionMonitor
 import ca.taibo.mediaplayer.plugin.FileAccess
+import ca.taibo.mediaplayer.plugin.TransportStatus
 import ca.taibo.mediaplayer.plugin.HostServices
 import ca.taibo.mediaplayer.plugin.HttpGateway
 import ca.taibo.mediaplayer.plugin.HttpResponse
@@ -235,6 +236,7 @@ class JsPluginTest {
         assertEquals("/data/test/abc.mp3", session.path)
         assertEquals(10000, session.sizeBytes)
         assertEquals(1096, session.available(3000))
+        assertEquals(TransportStatus(), session.status(), "a plugin without status() reports nothing")
         session.close()
         plugin.close()
     }

@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # The homelab-p1 runner when CI_RUNNER is set; GitHub-hosted otherwise.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -22,6 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      # The self-hosted image has no Android SDK.
+      - uses: android-actions/setup-android@v3
 
       - uses: gradle/actions/setup-gradle@v5
 
@@ -49,15 +53,19 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: ./gradlew :androidApp:assembleRelease
 
-      - name: Publish release
+      - name: Name the APK
         if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: v0.1.${{ github.run_number }}
-        run: |
-          cp androidApp/build/outputs/apk/release/androidApp-release.apk "media-player-$TAG.apk"
-          gh release create "$TAG" "media-player-$TAG.apk" \
-            --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        run: cp androidApp/build/outputs/apk/release/androidApp-release.apk "media-player-v0.1.${{ github.run_number }}.apk"
+
+      # The self-hosted image has no gh CLI.
+      - name: Create release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          files: media-player-v0.1.${{ github.run_number }}.apk
+          generate_release_notes: true
 
       - name: Keep the PR build's APK
         if: github.event_name == 'pull_request'

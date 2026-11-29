@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.runtime
 
+import ca.taibo.mediaplayer.plugin.ArtworkProvider
 import ca.taibo.mediaplayer.plugin.CatalogProvider
 import ca.taibo.mediaplayer.plugin.HostServices
 import ca.taibo.mediaplayer.plugin.HttpGateway
@@ -136,6 +137,7 @@ class PluginRegistry(
     val catalogs get() = enabled<CatalogProvider>(PluginKind.Catalog)
     val streams get() = enabled<StreamProvider>(PluginKind.Stream)
     val metadata get() = enabled<MetadataProvider>(PluginKind.Metadata)
+    val artwork get() = enabled<ArtworkProvider>(PluginKind.Artwork)
 
     fun catalog(id: String) = catalogs.firstOrNull { it.manifest.id == id }
 

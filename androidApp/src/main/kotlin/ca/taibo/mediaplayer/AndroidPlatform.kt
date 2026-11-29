@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.provider.DocumentsContract
+import ca.taibo.mediaplayer.app.EmbeddedArtwork
 import ca.taibo.mediaplayer.library.MediaScanner
 import ca.taibo.mediaplayer.library.ScannedFile
 import ca.taibo.mediaplayer.plugin.Connection
@@ -93,3 +94,18 @@ class AndroidConnectionMonitor(context: Context, private val allowMobile: () -> 
 fun folderLabel(uri: String): String = runCatching {
     Uri.decode(DocumentsContract.getTreeDocumentId(Uri.parse(uri))).replace("primary:", "Internal storage/")
 }.getOrDefault(uri)
+
+/** Embedded pictures through the platform's tag reader, which also covers MP4 and Ogg files. */
+class RetrieverArtwork(private val context: Context) : EmbeddedArtwork {
+    override suspend fun read(uri: String): ByteArray? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (uri.contains("://")) retriever.setDataSource(context, Uri.parse(uri)) else retriever.setDataSource(uri)
+            retriever.embeddedPicture
+        } catch (e: Exception) {
+            null
+        } finally {
+            retriever.release()
+        }
+    }
+}

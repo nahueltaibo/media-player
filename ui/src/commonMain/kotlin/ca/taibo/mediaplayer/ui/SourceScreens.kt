@@ -50,8 +50,9 @@ import ca.taibo.mediaplayer.storage.StorageMode
 private val PluginKind.label get() = when (this) {
     PluginKind.Catalog -> "Search"
     PluginKind.Stream -> "Streams"
-    PluginKind.Metadata -> "Artwork and tags"
+    PluginKind.Metadata -> "Tags"
     PluginKind.Transport -> "Plays sources"
+    PluginKind.Artwork -> "Artwork"
 }
 
 @Composable

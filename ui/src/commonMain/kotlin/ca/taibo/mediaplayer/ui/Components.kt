@@ -45,17 +45,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.model.Song
 import ca.taibo.mediaplayer.search.MergedSong
 
+/** A square cover, or a round photo for artists. [art] says what to load; the icon shows until it arrives. */
 @Composable
-fun Artwork(size: Dp, icon: ImageVector = Icons.Filled.MusicNote, round: Boolean = false) {
+fun Artwork(size: Dp, icon: ImageVector = Icons.Filled.MusicNote, round: Boolean = false, art: ArtworkRef? = null) {
     Box(
         Modifier.size(size).clip(if (round) CircleShape else RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(size / 2), MaterialTheme.colorScheme.onSurfaceVariant)
+        ArtworkContent(art, icon, iconSize = size / 2, imageSize = size)
     }
 }
 
@@ -108,7 +110,7 @@ fun SongRow(
     val s = song.primary
     ListItem(
         modifier = Modifier.clickable(onClick = onPlay),
-        leadingContent = { Artwork(48.dp) },
+        leadingContent = { Artwork(48.dp, art = ArtworkRef.of(s)) },
         headlineContent = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(
@@ -181,18 +183,18 @@ fun PlaylistPicker(controller: AppController, song: Song, onDismiss: () -> Unit)
 }
 
 @Composable
-fun ArtistRow(name: String, onClick: () -> Unit) = ListItem(
+fun ArtistRow(name: String, art: ArtworkRef = ArtworkRef.artist(name), onClick: () -> Unit) = ListItem(
     modifier = Modifier.clickable(onClick = onClick),
-    leadingContent = { Artwork(48.dp, Icons.Filled.Person, round = true) },
+    leadingContent = { Artwork(48.dp, Icons.Filled.Person, round = true, art = art) },
     headlineContent = { Text(name) },
     supportingContent = { Text("Artist") },
     colors = listColors(),
 )
 
 @Composable
-fun AlbumRow(title: String, artist: String?, onClick: () -> Unit) = ListItem(
+fun AlbumRow(title: String, artist: String?, art: ArtworkRef = ArtworkRef.album(title, artist), onClick: () -> Unit) = ListItem(
     modifier = Modifier.clickable(onClick = onClick),
-    leadingContent = { Artwork(48.dp, Icons.Filled.Album) },
+    leadingContent = { Artwork(48.dp, Icons.Filled.Album, art = art) },
     headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     supportingContent = { Text(listOfNotNull("Album", artist).joinToString(" · ")) },
     colors = listColors(),

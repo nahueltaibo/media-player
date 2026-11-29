@@ -3,7 +3,7 @@ package ca.taibo.mediaplayer.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.app.PlaybackState
 
 @Composable
@@ -50,7 +51,7 @@ fun MiniPlayer(state: PlaybackState, controller: AppController, onOpen: () -> Un
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
         Column {
             Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(40.dp)
+                Artwork(40.dp, art = ArtworkRef.of(song))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     Text(
@@ -90,10 +91,10 @@ fun NowPlayingScreen(state: PlaybackState, controller: AppController, onClose: (
                 )
             }
             Spacer(Modifier.height(24.dp))
-            Box(
+            BoxWithConstraints(
                 Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.MusicNote, null, Modifier.size(96.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+            ) { ArtworkContent(ArtworkRef.of(song), Icons.Filled.MusicNote, iconSize = 96.dp, imageSize = maxWidth) }
             Spacer(Modifier.height(32.dp))
             Column(Modifier.fillMaxWidth()) {
                 Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2)

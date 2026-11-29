@@ -12,7 +12,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import ca.taibo.mediaplayer.app.AppGraph
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.library.key
 import ca.taibo.mediaplayer.model.Song
 import ca.taibo.mediaplayer.search.MergedSong
@@ -26,6 +29,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 /** Implemented by the Application so the service shares the app's graph. */
 interface GraphOwner {
@@ -47,6 +52,17 @@ fun Song.toMediaItem(mediaId: String = key): MediaItem = MediaItem.Builder()
             .build(),
     )
     .build()
+
+/** Session metadata crosses Binder, which caps transactions near 1 MB, so covers go as small JPEGs. */
+private fun sessionSized(bytes: ByteArray, maxPx: Int = 512): ByteArray? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+}
 
 /**
  * Background playback, the lock screen and notification controls, and the
@@ -74,10 +90,28 @@ class PlaybackService : MediaLibraryService() {
                 val key = mediaItem?.mediaId ?: return
                 val keep = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                 cache.releaseAllExcept(keep - keysBefore(player))
-                graph.queueSongs[songKeyOf(key)]?.let { song -> scope.launch { runCatching { graph.library.recordPlay(song.primary) } } }
+                graph.queueSongs[songKeyOf(key)]?.let { song ->
+                    scope.launch { runCatching { graph.library.recordPlay(song.primary) } }
+                    attachArtwork(player, key, song.primary)
+                }
             }
         })
         session = MediaLibrarySession.Builder(this, player, LibraryCallback()).build()
+    }
+
+    /**
+     * Puts the cover into the current item's metadata, so the lock screen, notification and
+     * Android Auto show it. Only metadata changes, so playback isn't interrupted.
+     */
+    private fun attachArtwork(player: Player, mediaId: String, song: Song) {
+        if (player.currentMediaItem?.mediaMetadata?.artworkData != null) return
+        scope.launch {
+            val bytes = withContext(Dispatchers.Default) { graph.artwork.load(ArtworkRef.of(song))?.let(::sessionSized) } ?: return@launch
+            val index = player.currentMediaItemIndex
+            val item = player.currentMediaItem?.takeIf { it.mediaId == mediaId } ?: return@launch
+            val metadata = item.mediaMetadata.buildUpon().setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
+            player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(metadata).build())
+        }
     }
 
     /** Items already played are released, so finished torrents can be kept. */

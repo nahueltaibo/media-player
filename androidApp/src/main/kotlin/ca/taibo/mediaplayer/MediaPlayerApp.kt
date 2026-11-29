@@ -39,6 +39,7 @@ class MediaPlayerApp : Application(), GraphOwner {
                 fileDownloader = { url, headers, path -> downloadToFile(url, headers, path) },
                 now = System::currentTimeMillis,
                 sync = drive,
+                embeddedArtwork = RetrieverArtwork(this),
             ),
         )
     }

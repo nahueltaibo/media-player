@@ -13,6 +13,7 @@ enum class PluginKind {
     @SerialName("stream") Stream,
     @SerialName("metadata") Metadata,
     @SerialName("transport") Transport,
+    @SerialName("artwork") Artwork,
 }
 
 /** Capabilities beyond HTTP. Each one is shown to the user before install or update. */

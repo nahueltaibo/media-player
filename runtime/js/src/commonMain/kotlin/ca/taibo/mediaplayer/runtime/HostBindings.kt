@@ -167,3 +167,6 @@ internal fun confinedPath(root: String, name: String): String {
     if (bad) throw PluginException("File names must stay inside the plugin's folder: $name")
     return root.trimEnd('/', '\\') + "/" + name
 }
+
+/** Whether a URL a plugin hands back, such as an image, is http(s) on one of its declared hosts. */
+fun PluginManifest.mayFetch(url: String): Boolean = hostOf(url)?.let { allowsHost(it) } == true

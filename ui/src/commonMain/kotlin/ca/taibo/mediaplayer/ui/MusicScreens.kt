@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.app.AppController
+import ca.taibo.mediaplayer.app.ArtworkRef
 import ca.taibo.mediaplayer.app.Page
 import ca.taibo.mediaplayer.model.SearchField
 import ca.taibo.mediaplayer.search.MergedSong
@@ -73,7 +74,7 @@ fun HomeScreen(controller: AppController, onSettings: () -> Unit) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(recent) { i, song ->
                         Column(Modifier.width(140.dp).clickable { controller.play(recent.merged(), i) }) {
-                            Artwork(140.dp)
+                            Artwork(140.dp, art = ArtworkRef.of(song))
                             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 8.dp))
                             Text(song.artist.orEmpty(), maxLines = 1, style = MaterialTheme.typography.bodySmall,
@@ -158,7 +159,7 @@ fun SearchScreen(controller: AppController) {
             item {
                 when (top) {
                     is TopResult.SongResult -> SongRow(top.song, controller) { controller.play(listOf(top.song), 0) }
-                    is TopResult.ArtistResult -> ArtistRow(top.artist.name) {
+                    is TopResult.ArtistResult -> ArtistRow(top.artist.name, ArtworkRef.of(top.artist)) {
                         controller.openArtist(top.artist.pluginId, top.artist.id, top.artist.name)
                     }
                 }
@@ -173,13 +174,13 @@ fun SearchScreen(controller: AppController) {
         if (outcome.artists.isNotEmpty()) {
             item { SectionTitle("Artists") }
             items(outcome.artists.take(10), key = { "a" + it.pluginId + it.id }) { a ->
-                ArtistRow(a.name) { controller.openArtist(a.pluginId, a.id, a.name) }
+                ArtistRow(a.name, ArtworkRef.of(a)) { controller.openArtist(a.pluginId, a.id, a.name) }
             }
         }
         if (outcome.albums.isNotEmpty()) {
             item { SectionTitle("Albums") }
             items(outcome.albums.take(10), key = { "l" + it.pluginId + it.id }) { a ->
-                AlbumRow(a.title, a.artist) { controller.openAlbum(a.pluginId, a.id, a.title) }
+                AlbumRow(a.title, a.artist, ArtworkRef.of(a)) { controller.openAlbum(a.pluginId, a.id, a.title) }
             }
         }
     }
@@ -201,7 +202,7 @@ fun ArtistScreen(page: Page.ArtistPg, controller: AppController) {
         }
         if (content.albums.isNotEmpty()) {
             item { SectionTitle("Albums") }
-            items(content.albums, key = { it.id }) { a -> AlbumRow(a.title, a.year?.toString()) { controller.openAlbum(a.pluginId, a.id, a.title) } }
+            items(content.albums, key = { it.id }) { a -> AlbumRow(a.title, a.year?.toString(), ArtworkRef.of(a)) { controller.openAlbum(a.pluginId, a.id, a.title) } }
         }
     }
 }

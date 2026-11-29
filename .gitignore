@@ -8,3 +8,6 @@ local.properties
 .DS_Store
 captures/
 .playwright-mcp/
+
+# Rust build output
+engine/target/

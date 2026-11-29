@@ -1,12 +1,20 @@
 # Media Player
 
-A Spotify-style music player for Android, shared with family and friends as a sideloaded APK. Music comes from local folders and from JavaScript plugins you install from a URL, including a torrent plugin that streams while it downloads.
+One app for music, video, podcasts and audiobooks, shared with family as a sideloaded APK. It plays from your folders or streams from torrents, and torrents stay out of sight: you browse artists, shows and books, and the second play comes from the local cache.
 
-Built with Kotlin Multiplatform and Compose Multiplatform. Windows and iPhone come later. The shared code is already split so they only need their own player and file access.
+This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M0 (the foundation) is done: the app opens to its three tabs, but doesn't play anything yet.
 
 ## Build and run
 
-You need JDK 17 and the Android SDK (platform 37).
+You need JDK 17, the Android SDK (platform 37) with NDK 27.1.12297006, Rust (`rust-toolchain.toml` pins the version) and cargo-ndk.
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
+```powershell
+cargo install cargo-ndk --locked
+```
 
 ```powershell
 .\gradlew.bat :androidApp:assembleDebug
@@ -16,63 +24,44 @@ You need JDK 17 and the Android SDK (platform 37).
 adb install -r androidApp\build\outputs\apk\debug\androidApp-debug.apk
 ```
 
+Gradle builds the Rust engine itself. The first build takes a few minutes per ABI; set `rustAbis=arm64-v8a` in `~/.gradle/gradle.properties` to build only the one your phone needs.
+
 Run the tests:
 
 ```powershell
-.\gradlew.bat :core:model:desktopTest :runtime:js:desktopTest :search:desktopTest :storage:desktopTest :library:desktopTest :shared:desktopTest
+.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest
 ```
 
-The desktop app (`.\gradlew.bat :desktopApp:run`) browses, searches and manages plugins, but can't play yet.
+```powershell
+cargo test --workspace --manifest-path engine\Cargo.toml
+```
 
-## Using it
-
-- **Theme:** System, Light or Dark, in Settings › Appearance. It syncs with your other settings.
-- **Music folders:** add, remove and rescan them in Settings › Music folders.
-- **Liked songs:** tap the heart on Now playing, or use a song's menu. They live in Library.
-- **Sources:** Now playing lists every copy of the song it found. Tap another one to switch mid-song at the same position. For torrents you see peers and how much has downloaded.
-- **Plugin updates** that ask for new sites, permissions or kinds wait as a card in Sources until you approve them. The app checks for updates when it starts.
-- **Download folder:** the desktop app can change it. Android always saves into the app's own music folder.
-
-## Releases
-
-CI runs the tests and builds the APK on every pull request. Each push to `main` also publishes a GitHub release, `v0.1.<run number>`, with the APK attached.
-
-Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_PASSWORD` secrets (alias `release`). Without them, each release gets a different throwaway key, so it won't install over the previous one.
+The desktop app (`.\gradlew.bat :desktopApp:run`) shows the same screens.
 
 ## How it fits together
 
 ```mermaid
 graph TD
-    UI[ui: Compose screens] --> Shared[shared: controller, sync, playback contract]
-    Shared --> Search[search: merge and rank]
-    Shared --> Library[library: SQLDelight]
-    Shared --> Storage[storage: downloads, size cap]
-    Shared --> Runtime[runtime:js: QuickJS sandbox]
-    Runtime --> API[core:plugin-api]
-    Search --> API
-    API --> Model[core:model]
-    Player[player:android: Media3 service] --> Shared
-    App[androidApp / desktopApp] --> UI
-    App --> Player
-    App --> Host[host:jvm: sockets, files, HTTP]
+    Apps[androidApp / desktopApp] --> UI[ui:app: tabs and settings]
+    UI --> Design[ui:design: theme, cards, shelves, mini player]
+    Apps --> DB[core:db: SQLDelight library and search]
+    Apps --> Engine[core:engine: Kotlin API over the engine]
+    DB --> Model[core:model: media kinds and playback profiles]
+    Engine -->|UniFFI + JNA| FFI[engine/crates/mediaplayer-ffi]
+    FFI --> Crates[engine/crates: torrent streaming engine]
 ```
 
-- Plugins only see what [`HostBindings`](runtime/js/src/commonMain/kotlin/ca/taibo/mediaplayer/runtime/HostBindings.kt) hands them, and every permission check happens there, in Kotlin.
-- Plugins in [`plugins/`](plugins) ship inside the app as optional installs, and appear under Sources.
-- Writing a plugin: [.docs/plugin-api.md](.docs/plugin-api.md).
+- **`engine/`** is the Rust streaming engine, moved here from torrentplayer with its history. Its docs are in [`engine/docs`](engine/docs).
+- **`mediaplayer-ffi`** is the only crate the app links. Everything it exports becomes Kotlin through UniFFI, generated at build time from the compiled library.
+- **`buildSrc/RustTasks.kt`** holds the Gradle tasks that run Cargo, cargo-ndk and the binding generator.
+- **Playback profiles** in `core:model` decide how the player behaves for each kind of media: resume, skip lengths, speeds, what plays next.
 
-## Google Drive sync
+## Releases
 
-Sync needs an Android OAuth client before it works:
+CI checks and tests the engine and the app on every pull request, and builds the APK. Each push to `main` also publishes a release, `v0.2.<run number>`, with the APK attached.
 
-1. In Google Cloud, create a project and enable the Google Drive API.
-2. Add an OAuth client of type Android, with package `ca.taibo.mediaplayer` and the SHA-1 of the key that signs your APK (`keytool -list -v -keystore <keystore>`; debug builds use `~/.android/debug.keystore`).
-3. Add your family's Google accounts as test users on the consent screen.
+Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_PASSWORD` secrets (alias `release`). Without them, each release gets a different throwaway key, so it won't install over the previous one.
 
-The app stores one file in Drive's app data folder. It holds installed plugins, their settings without secrets, and app settings.
+## Licenses
 
-## What's not done yet
-
-- Playback on Windows and the iPhone app.
-- Folder scanning reads every file's tags on each rescan, so very large libraries scan slowly.
-- Downloads go to the app's own music folder, not into a picked folder.
+The app is private. The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.

@@ -11,8 +11,9 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":ui"))
-    implementation(project(":host:jvm"))
+    implementation(project(":ui:app"))
+    implementation(project(":core:engine"))
+    implementation(project(":core:db"))
     implementation(compose.desktop.currentOs)
     implementation(libs.coroutines.swing)
 }
@@ -23,7 +24,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "MediaPlayer"
-            packageVersion = "0.1.0"
+            packageVersion = "0.2.0"
         }
     }
 }

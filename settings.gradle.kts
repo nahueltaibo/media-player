@@ -18,15 +18,10 @@ rootProject.name = "media-player"
 
 include(
     ":core:model",
-    ":core:plugin-api",
-    ":runtime:js",
-    ":host:jvm",
-    ":search",
-    ":library",
-    ":storage",
-    ":shared",
-    ":ui",
-    ":player:android",
+    ":core:db",
+    ":core:engine",
+    ":ui:design",
+    ":ui:app",
     ":androidApp",
     ":desktopApp",
 )

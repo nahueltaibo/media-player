@@ -12,31 +12,66 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
 jobs:
   build:
     # The homelab-p1 runner when CI_RUNNER is set; GitHub-hosted otherwise.
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+
+      # Rust needs a C compiler and linker for the host build; the self-hosted image may lack one.
+      - name: Install a C toolchain
+        run: |
+          if ! command -v cc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
 
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
-      # The self-hosted image has no Android SDK.
-      # Its default package list includes `tools`, which no longer exists. Gradle fetches the platform.
+      # The self-hosted image has no Android SDK. Its default package list includes `tools`,
+      # which no longer exists. Gradle fetches the platform; the NDK must match libs.versions.toml.
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: platform-tools ndk;27.1.12297006
+
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Engine format
+        working-directory: engine
+        run: cargo fmt --all -- --check
+
+      - name: Engine lint
+        working-directory: engine
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Engine tests
+        working-directory: engine
+        run: cargo test --workspace --all-features --locked
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: Test
-        run: >
-          ./gradlew
-          :core:model:desktopTest :runtime:js:desktopTest :search:desktopTest
-          :storage:desktopTest :library:desktopTest :shared:desktopTest
+      - name: App tests
+        run: ./gradlew :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest
 
       - name: Decode signing key
         if: github.event_name == 'push'
@@ -58,16 +93,16 @@ jobs:
 
       - name: Name the APK
         if: github.event_name == 'push'
-        run: cp androidApp/build/outputs/apk/release/androidApp-release.apk "media-player-v0.1.${{ github.run_number }}.apk"
+        run: cp androidApp/build/outputs/apk/release/androidApp-release.apk "media-player-v0.2.${{ github.run_number }}.apk"
 
       # The self-hosted image has no gh CLI.
       - name: Create release
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.${{ github.run_number }}
+          tag_name: v0.2.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          files: media-player-v0.1.${{ github.run_number }}.apk
+          files: media-player-v0.2.${{ github.run_number }}.apk
           generate_release_notes: true
 
       - name: Keep the PR build's APK

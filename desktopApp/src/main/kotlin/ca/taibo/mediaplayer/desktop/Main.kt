@@ -1,75 +1,41 @@
 package ca.taibo.mediaplayer.desktop
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import ca.taibo.mediaplayer.app.AppController
-import ca.taibo.mediaplayer.app.AppGraph
-import ca.taibo.mediaplayer.app.Platform
-import ca.taibo.mediaplayer.app.UnsupportedPlayback
-import ca.taibo.mediaplayer.host.JvmHostServices
-import ca.taibo.mediaplayer.host.downloadToFile
-import ca.taibo.mediaplayer.library.MediaScanner
-import ca.taibo.mediaplayer.library.ScannedFile
-import ca.taibo.mediaplayer.library.desktopLibraryDriver
-import ca.taibo.mediaplayer.plugin.Connection
-import ca.taibo.mediaplayer.plugin.ConnectionMonitor
-import ca.taibo.mediaplayer.ui.App
-import ca.taibo.mediaplayer.ui.PlatformUi
-import ca.taibo.mediaplayer.ui.ProvideArtwork
+import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.loadStreamingEngine
+import ca.taibo.mediaplayer.ui.app.App
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import javax.swing.JFileChooser
 
-private val audioExtensions = setOf("mp3", "flac", "ogg", "opus", "m4a", "aac", "wav")
-
-/** Reads tags from the Artist/Album/Track folder layout until a tag reader is added. */
-private val folderScanner = MediaScanner { folders ->
-    withContext(Dispatchers.IO) {
-        folders.map(::File).filter { it.isDirectory }.flatMap { root ->
-            root.walkTopDown().filter { it.isFile && it.extension.lowercase() in audioExtensions }.map { file ->
-                val album = file.parentFile?.takeIf { it != root }
-                val artist = album?.parentFile?.takeIf { it != root && it.startsWith(root) }
-                ScannedFile(file.absolutePath, file.nameWithoutExtension, artist?.name, album?.name, null, null, file.length())
-            }.toList()
+fun main() = application {
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "Media Player",
+        state = rememberWindowState(width = 420.dp, height = 820.dp),
+    ) {
+        var about by remember { mutableStateOf(listOf("Checking the engine and library…")) }
+        LaunchedEffect(Unit) {
+            about = withContext(Dispatchers.IO) { checkBuild() }
         }
+        App(about)
     }
 }
 
-fun main() {
-    val home = File(System.getProperty("user.home"), ".media-player")
-    val services = JvmHostServices(home, object : ConnectionMonitor {
-        override fun current() = Connection.Wifi
-        override fun allowSocketsOnMobile() = true
-    })
-    val graph = AppGraph(
-        Platform(
-            dataDir = home.absolutePath,
-            defaultDownloadDir = File(System.getProperty("user.home"), "Music/Media Player").absolutePath,
-            libraryDriver = desktopLibraryDriver(File(home, "library.db")),
-            scanner = folderScanner,
-            services = services,
-            fileDownloader = { url, headers, path -> downloadToFile(url, headers, path) },
-            now = System::currentTimeMillis,
-        ),
-    )
-    val controller = AppController(graph, UnsupportedPlayback("Playback on Windows comes in a later version"))
-    val pick: ((String) -> Unit) -> Unit = { onPicked ->
-        val chooser = JFileChooser().apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY }
-        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) onPicked(chooser.selectedFile.absolutePath)
-    }
-    val platform = PlatformUi(
-        pickFolder = pick,
-        pluginLogs = services.logs,
-        version = System.getenv("BUILD_NUMBER")?.let { "0.1.$it" } ?: "dev",
-        hourOfDay = { java.time.LocalTime.now().hour },
-        pickDownloadFolder = pick,
-    )
-    application {
-        Window(onCloseRequest = ::exitApplication, title = "Media Player", state = rememberWindowState(width = 480.dp, height = 880.dp)) {
-            ProvideArtwork(graph.artwork) { App(controller, platform) }
-        }
-    }
+// Loads the engine and runs one search so a broken native library or database shows in Settings.
+private fun checkBuild(): List<String> {
+    val engine = runCatching { "Streaming engine ${loadStreamingEngine().version}" }
+        .getOrElse { "Streaming engine didn't load: ${it.cause?.message ?: it.message}" }
+    val dataDir = File(System.getProperty("user.home"), ".media-player")
+    val library = runCatching { openMediaLibrary(File(dataDir, "media.db")).search("test"); "Library ready" }
+        .getOrElse { "Library didn't open: ${it.message}" }
+    return listOf(engine, library)
 }

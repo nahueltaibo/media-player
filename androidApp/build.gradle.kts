@@ -3,18 +3,23 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+val minSdkVersion = 26
+
 android {
     namespace = "ca.taibo.mediaplayer"
     compileSdk = 37
+    ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
         applicationId = "ca.taibo.mediaplayer"
-        minSdk = 26
+        minSdk = minSdkVersion
         targetSdk = 36
         // CI passes the run number so every release installs over the last one.
         val build = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 1
         versionCode = build
-        versionName = "0.1.$build"
+        versionName = "0.2.$build"
+        // Only ABIs the engine is built for; JNA alone would add more that can't load it.
+        ndk { abiFilters += providers.gradleProperty("rustAbis").get().split(",").map(String::trim) }
     }
 
     signingConfigs {
@@ -48,20 +53,28 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
 
-    packaging {
-        resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/io.netty.versions.properties", "META-INF/DEPENDENCIES")
+val cargoBuildAndroid = tasks.register<CargoAndroidBuild>("cargoBuildAndroid") {
+    description = "Cross-compiles the engine library for the app's Android ABIs."
+    workspace.set(rootProject.layout.projectDirectory.dir("engine"))
+    ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
+    sources.from(engineSources())
+    profile.set(providers.gradleProperty("rustProfile"))
+    abis.set(providers.gradleProperty("rustAbis").map { it.split(",").map(String::trim) })
+    minSdk.set(minSdkVersion)
+    outputDir.set(layout.buildDirectory.dir("generated/rust/jniLibs"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuildAndroid, CargoAndroidBuild::outputDir)
     }
 }
 
 dependencies {
-    implementation(project(":ui"))
-    implementation(project(":player:android"))
-    implementation(project(":host:jvm"))
+    implementation(project(":ui:app"))
+    implementation(project(":core:engine"))
+    implementation(project(":core:db"))
     implementation(libs.activity.compose)
-    implementation(libs.compose.material3)
-    implementation(libs.ktor.client.okhttp)
-    implementation(libs.ktor.client.core)
-    implementation(libs.play.services.auth)
-    implementation(libs.coroutines.play.services)
 }

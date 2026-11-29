@@ -65,6 +65,5 @@ The app stores one file in Drive's app data folder. It holds installed plugins, 
 ## What's not done yet
 
 - Playback on Windows and the iPhone app.
-- Artwork isn't loaded yet; songs show a placeholder.
 - Folder scanning reads every file's tags on each rescan, so very large libraries scan slowly.
 - Downloads go to the app's own music folder, not into a picked folder.

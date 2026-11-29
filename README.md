@@ -24,6 +24,12 @@ Run the tests:
 
 The desktop app (`.\gradlew.bat :desktopApp:run`) browses, searches and manages plugins, but can't play yet.
 
+## Releases
+
+CI runs the tests and builds the APK on every pull request. Each push to `main` also publishes a GitHub release, `v0.1.<run number>`, with the APK attached.
+
+Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_PASSWORD` secrets (alias `release`). Without them, each release gets a different throwaway key, so it won't install over the previous one.
+
 ## How it fits together
 
 ```mermaid

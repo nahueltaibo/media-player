@@ -221,6 +221,7 @@ class AppController(val graph: AppGraph, val playback: Playback) {
         notify("Saved")
     }
 
+    fun setTheme(theme: ThemeMode) = graph.settings.update { it.copy(theme = theme) }
     fun setStorageMode(mode: StorageMode) = graph.settings.update { it.copy(storage = mode) }
     fun setAllowMobileData(allow: Boolean) = graph.settings.update { it.copy(allowMobileData = allow) }
     fun setSyncEnabled(enabled: Boolean) {

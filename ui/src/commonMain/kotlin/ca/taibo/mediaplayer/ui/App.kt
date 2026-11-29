@@ -17,7 +17,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,7 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import ca.taibo.mediaplayer.app.AppController
 import ca.taibo.mediaplayer.app.Page
@@ -39,6 +37,8 @@ class PlatformUi(
     val pickFolder: ((onPicked: (String) -> Unit) -> Unit)?,
     val pluginLogs: StateFlow<Map<String, List<String>>>,
     val folderLabel: (String) -> String = { it },
+    /** Lets the platform match system bar icons to the app theme. */
+    val onDarkTheme: (Boolean) -> Unit = {},
 )
 
 private enum class Tab(val label: String, val icon: ImageVector) {
@@ -48,23 +48,12 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     Sources("Sources", Icons.Filled.Extension),
 }
 
-internal val Green = Color(0xFF1ED760)
-
-private val colors = darkColorScheme(
-    primary = Green,
-    onPrimary = Color(0xFF04210F),
-    secondaryContainer = Color(0xFF2A2A2A),
-    onSecondaryContainer = Color.White,
-    background = Color(0xFF121212),
-    surface = Color(0xFF121212),
-    surfaceVariant = Color(0xFF282828),
-    surfaceContainer = Color(0xFF181818),
-    surfaceContainerHigh = Color(0xFF242424),
-)
-
 @Composable
 fun App(controller: AppController, platform: PlatformUi) {
-    MaterialTheme(colorScheme = colors) {
+    val settings by controller.settings.state.collectAsState()
+    val dark = isDark(settings.theme)
+    LaunchedEffect(dark) { platform.onDarkTheme(dark) }
+    AppTheme(dark) {
         var tab by rememberSaveable { mutableStateOf(Tab.Home) }
         var nowPlaying by remember { mutableStateOf(false) }
         var settingsOpen by remember { mutableStateOf(false) }

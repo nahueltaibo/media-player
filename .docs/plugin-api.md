@@ -45,6 +45,7 @@ export default {
   async enrich(song) {},         // metadata
   async open(source) {},         // transport
   async available(session, offset) {},
+  async status(session) {},      // transport, optional
   async close(session) {},
 };
 ```
@@ -58,6 +59,7 @@ export default {
 | `enrich` | a song | the same song with fields filled in |
 | `open` | a source of a kind you declared | `{ session, file, size }` |
 | `available` | a session and a byte offset | how many contiguous bytes are ready there |
+| `status` | a session | `{ peers?, downloaded?, readPos?, ready?, sharing? }`, shown on the Now playing screen |
 | `close` | a session | nothing |
 
 A song is `{ id, title, artist?, artistId?, album?, albumId?, genre?, durationMs?, artworkUrl?, mbid?, isrc? }`. Your `id` only has to be unique within your plugin. Fill in `mbid` (MusicBrainz) or `isrc` when you know them: the app uses them to merge the same song across plugins, and falls back to artist, title and duration.

@@ -9,6 +9,8 @@ import androidx.media3.session.SessionToken
 import ca.taibo.mediaplayer.app.AppGraph
 import ca.taibo.mediaplayer.app.Playback
 import ca.taibo.mediaplayer.app.PlaybackState
+import ca.taibo.mediaplayer.app.RepeatMode
+import ca.taibo.mediaplayer.library.PlayContext
 import ca.taibo.mediaplayer.model.Song
 import ca.taibo.mediaplayer.search.MergedSong
 import com.google.common.util.concurrent.MoreExecutors
@@ -58,7 +60,12 @@ class AndroidPlayback(context: Context, private val graph: AppGraph) : Playback 
 
     private var generation = 0
 
-    override fun play(queue: List<MergedSong>, start: Int) = withController { c ->
+    override fun play(queue: List<MergedSong>, start: Int, context: PlayContext?) {
+        graph.queueSongs.context.value = context
+        withController { c -> load(c, queue, start) }
+    }
+
+    private fun load(c: MediaController, queue: List<MergedSong>, start: Int) {
         val gen = ++generation
         c.setMediaItems(queue.map { it.primary.toMediaItem(playId(it.key, gen)) }, start, 0)
         c.prepare()
@@ -69,6 +76,27 @@ class AndroidPlayback(context: Context, private val graph: AppGraph) : Playback 
     override fun next() = withController { it.seekToNextMediaItem() }
     override fun previous() = withController { it.seekToPrevious() }
     override fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }
+    override fun setShuffle(enabled: Boolean) = withController { it.shuffleModeEnabled = enabled }
+    override fun setRepeat(mode: RepeatMode) = withController {
+        it.repeatMode = when (mode) {
+            RepeatMode.Off -> Player.REPEAT_MODE_OFF
+            RepeatMode.All -> Player.REPEAT_MODE_ALL
+            RepeatMode.One -> Player.REPEAT_MODE_ONE
+        }
+    }
+
+    override fun switchSource(option: Int) = withController { c ->
+        val item = c.currentMediaItem ?: return@withController
+        val index = c.currentMediaItemIndex
+        val key = songKeyOf(item.mediaId)
+        val position = c.currentPosition
+        graph.resolver.prefer(key, option)
+        // A fresh media id makes the player resolve the song again, now with the chosen source.
+        val id = playId(key, ++generation)
+        graph.queueSongs.switchedTo.value = id
+        c.replaceMediaItem(index, item.buildUpon().setMediaId(id).setUri(songUri(id)).build())
+        c.seekTo(index, position)
+    }
 
     private fun withController(action: (MediaController) -> Unit) {
         controller?.let(action) ?: pending.add(action)
@@ -91,7 +119,15 @@ class AndroidPlayback(context: Context, private val graph: AppGraph) : Playback 
             isPlaying = c.isPlaying,
             isBuffering = c.playbackState == Player.STATE_BUFFERING,
             positionMs = c.currentPosition,
+            bufferedMs = c.bufferedPosition,
             durationMs = c.duration.takeIf { it > 0 } ?: queue.getOrNull(c.currentMediaItemIndex)?.durationMs ?: 0,
+            shuffle = c.shuffleModeEnabled,
+            repeat = when (c.repeatMode) {
+                Player.REPEAT_MODE_ALL -> RepeatMode.All
+                Player.REPEAT_MODE_ONE -> RepeatMode.One
+                else -> RepeatMode.Off
+            },
+            context = graph.queueSongs.context.value,
             error = c.playerError?.let { it.cause?.message ?: it.message },
         )
     }

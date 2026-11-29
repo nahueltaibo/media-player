@@ -71,13 +71,24 @@ class PlaybackService : MediaLibraryService() {
             .build()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val key = mediaItem?.mediaId ?: return
-                val keep = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
-                cache.releaseAllExcept(keep - keysBefore(player))
-                graph.queueSongs[songKeyOf(key)]?.let { song -> scope.launch { runCatching { graph.library.recordPlay(song.primary) } } }
+                releaseUnused(player)
+                val id = mediaItem?.mediaId ?: return
+                // Switching a song's source replaces its item; that isn't a new play.
+                if (id == graph.queueSongs.switchedTo.value) return
+                val key = songKeyOf(id)
+                val context = graph.queueSongs.context.value
+                graph.queueSongs[key]?.let { song -> scope.launch { runCatching { graph.library.recordPlay(song.primary, context) } } }
             }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = releaseUnused(player)
         })
         session = MediaLibrarySession.Builder(this, player, LibraryCallback()).build()
+    }
+
+    /** Releases sources of items no longer queued or already played. */
+    private fun releaseUnused(player: Player) {
+        val keep = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
+        cache.releaseAllExcept(keep - keysBefore(player))
     }
 
     /** Items already played are released, so finished torrents can be kept. */

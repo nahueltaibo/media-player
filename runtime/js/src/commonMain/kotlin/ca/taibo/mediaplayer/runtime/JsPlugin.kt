@@ -17,6 +17,7 @@ import ca.taibo.mediaplayer.plugin.PluginManifest
 import ca.taibo.mediaplayer.plugin.StreamProvider
 import ca.taibo.mediaplayer.plugin.TransportProvider
 import ca.taibo.mediaplayer.plugin.TransportSession
+import ca.taibo.mediaplayer.plugin.TransportStatus
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -81,6 +82,9 @@ class JsPlugin(
 
             override suspend fun available(offset: Long): Long =
                 call("available", Long.serializer(), encode(String.serializer(), opened.session), encode(Long.serializer(), offset))
+
+            override suspend fun status(): TransportStatus =
+                runCatching { call("status", TransportStatus.serializer(), encode(String.serializer(), opened.session)) }.getOrDefault(TransportStatus())
 
             override suspend fun close() {
                 runCatching { call("close", JsonElement.serializer(), encode(String.serializer(), opened.session)) }

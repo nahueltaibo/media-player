@@ -129,28 +129,25 @@ private fun InstallDialog(controller: AppController, onDismiss: () -> Unit) {
     )
 }
 
-/** Shows what a plugin, or an update, may do before the user accepts it. */
+/** Shows what a plugin may do before the user installs it. */
 @Composable
 fun ReviewDialog(review: InstallReview, controller: AppController) {
     val m = review.plugin.manifest
-    val changes = review.update?.changes
     AlertDialog(
         onDismissRequest = controller::dismissReview,
-        title = { Text(if (review.update == null) "Install ${m.name}?" else "Update ${m.name} to ${m.version}?") },
+        title = { Text("Install ${m.name}?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (m.description.isNotBlank()) Text(m.description, modifier = Modifier.padding(bottom = 12.dp))
                 Text("Version ${m.version} from ${review.plugin.manifestUrl}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ReviewSection("It adds", (changes?.newKinds ?: m.provides).map { it.label })
-                ReviewSection("It can contact", changes?.newHosts ?: m.hosts)
-                ReviewSection("It can", (changes?.newPermissions ?: m.permissions).map { it.description })
-                ReviewSection("It plays", (changes?.newTransports ?: m.transports).map { "$it sources" })
-                if (changes != null) Text("Only what's new in this update is listed.", style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 12.dp))
+                ReviewSection("It adds", m.provides.map { it.label })
+                ReviewSection("It can contact", m.hosts)
+                ReviewSection("It can", m.permissions.map { it.description })
+                ReviewSection("It plays", m.transports.map { "$it sources" })
             }
         },
-        confirmButton = { Button(onClick = controller::acceptReview) { Text(if (review.update == null) "Install" else "Update") } },
+        confirmButton = { Button(onClick = controller::acceptReview) { Text("Install") } },
         dismissButton = { TextButton(onClick = controller::dismissReview) { Text("Cancel") } },
     )
 }

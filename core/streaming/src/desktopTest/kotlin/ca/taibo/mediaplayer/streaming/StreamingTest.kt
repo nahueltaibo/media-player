@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -114,6 +115,9 @@ private class FakeStreaming : Streaming {
     }
 }
 
+/** One for the album, one for the artist. */
+private const val SEARCHES_PER_RESOLVE = 2
+
 private class FakeFiles : CacheFiles {
     val files = mutableMapOf<String, Long>()
 
@@ -138,7 +142,8 @@ class StreamingTest {
     private val files = FakeFiles()
     private var clock = 1_000L
     private val sources = SourceResolver(library, engine, files) { clock }
-    private val resolver = AlbumResolver(library, engine, sources, { clock })
+    // The fake engine isn't thread-safe, so torrents open one at a time here.
+    private val resolver = AlbumResolver(library, engine, sources, { clock }, opening = EmptyCoroutineContext)
 
     private val detail = CatalogAlbumDetail(
         id = "g1", title = "Moonlight Serenade", artistId = "a1", artistName = "Glenn Miller", year = 1994,
@@ -282,7 +287,7 @@ class StreamingTest {
         engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
         clock += 60 * 60_000
         resolver.resolve(album, tracks)
-        assertEquals(1, engine.searches)
+        assertEquals(SEARCHES_PER_RESOLVE, engine.searches)
 
         val result = assertIs<AlbumAvailability.Known>(resolver.retry(album, tracks))
         assertTrue(result.tracks.values.all { it == TrackAvailability.ReadyToStream })
@@ -297,16 +302,75 @@ class StreamingTest {
 
         clock += 5 * 60_000
         resolver.resolve(album, tracks)
-        assertEquals(1, engine.searches)
+        assertEquals(SEARCHES_PER_RESOLVE, engine.searches)
         clock += 6 * 60_000
         engine.searchFails = false
         resolver.resolve(album, tracks)
-        assertEquals(2, engine.searches)
+        assertEquals(2 * SEARCHES_PER_RESOLVE, engine.searches)
         // A search that worked but found nothing waits a day.
         assertFalse(library.finding(album.id)!!.searchFailed)
         clock += 60 * 60_000
         resolver.resolve(album, tracks)
-        assertEquals(2, engine.searches)
+        assertEquals(2 * SEARCHES_PER_RESOLVE, engine.searches)
+    }
+
+    private val discography = TorrentInfo(
+        "disco", "Glenn Miller - Discography",
+        listOf(
+            TorrentFileInfo(0, "Live/Moonlight Serenade (En Vivo)/01 Moonlight Serenade.mp3", 100, audio = true, video = false),
+            TorrentFileInfo(1, "Live/Moonlight Serenade (En Vivo)/02 In the Mood.mp3", 100, audio = true, video = false),
+            TorrentFileInfo(2, "Albums/1994. Moonlight Serenade/01. Moonlight Serenade.mp3", 100, audio = true, video = false),
+            TorrentFileInfo(3, "Albums/1994. Moonlight Serenade/02. In the Mood.mp3", 100, audio = true, video = false),
+            TorrentFileInfo(4, "Albums/1994. Moonlight Serenade/03. Pennsylvania 6-5000.mp3", 100, audio = true, video = false),
+            TorrentFileInfo(5, "Albums/1996. Pennsylvania 6-5000/01. Pennsylvania 6-5000.mp3", 100, audio = true, video = false),
+            TorrentFileInfo(6, "Albums/1996. Pennsylvania 6-5000/02. Tuxedo Junction.mp3", 100, audio = true, video = false),
+        ),
+    )
+
+    @Test
+    fun aDiscographyFillsAnAlbumWithNoTorrentOfItsOwnAndIsRememberedForTheArtist() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.torrentsByLink["magnet:rar"] = torrent.copy(infoHash = "rar", files = listOf(TorrentFileInfo(0, "Moonlight Serenade.rar", 100, audio = false, video = false)))
+        engine.torrentsByLink["magnet:disco"] = discography
+        engine.hits = listOf(
+            hit("Glenn Miller - Moonlight Serenade [rar]", "magnet:rar"),
+            hit("Glenn Miller - Discography", "magnet:disco", seeders = 0),
+        )
+
+        resolver.resolve(album, tracks)
+
+        // The studio album's folder, not the live one listed first.
+        assertEquals(listOf(2, 3, 4), tracks.map { (sources.playable(it.id) as Playable.Stream).file })
+
+        val other = detail.copy(
+            id = "g2", title = "Pennsylvania 6-5000",
+            tracks = listOf(CatalogTrack("r5", "Pennsylvania 6-5000", 1, 1, null, "Glenn Miller"), CatalogTrack("r6", "Tuxedo Junction", 1, 2, null, "Glenn Miller")),
+        )
+        val (album2, tracks2) = library.saveCatalogAlbum(other, clock)
+        engine.hits = emptyList()
+        resolver.resolve(album2, tracks2)
+        assertEquals(listOf(5, 6), tracks2.map { (sources.playable(it.id) as Playable.Stream).file })
+    }
+
+    @Test
+    fun discographiesSpanningTheAlbumsYearOpenFirstAndUnseededAlbumsStillCount() {
+        val album = library.saveCatalogAlbum(detail, clock).first
+        val hits = listOf(
+            hit("Glenn Miller Moonlight Serenade", "unseeded", seeders = 0),
+            hit("Glenn Miller - Complete Collection", "disco", seeders = 4),
+            hit("Glenn Miller Moonlight Serenade", "seeded", seeders = 2),
+            hit("Glenn Gould - Complete Collection", "other artist", seeders = 9),
+            hit("Glenn Miller - Discografia", "old disco", seeders = 0),
+            hit("Glenn Miller - Collection 1939-1999", "disco to 1999", seeders = 0),
+            hit("Glenn Miller - Discography 1935-1942", "too early", seeders = 30),
+            hit("Glenn Miller feat Someone - In the Mood (complete)", "single", seeders = 20),
+        )
+        // The album is from 1994: a collection spanning it opens first, and one ending in 1942
+        // can't hold it.
+        assertEquals(
+            listOf("seeded", "disco to 1999", "disco", "old disco", "unseeded"),
+            resolver.candidates(hits, album).map { it.link },
+        )
     }
 
     @Test

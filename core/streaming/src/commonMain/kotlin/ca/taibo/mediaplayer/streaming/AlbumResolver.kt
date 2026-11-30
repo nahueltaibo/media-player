@@ -16,9 +16,15 @@ import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 
 /**
@@ -95,10 +101,12 @@ fun interface StreamFallback {
 }
 
 /**
- * Finds a torrent for a catalog album and the file of each track in it. Searches, then adds
- * the best few results in turn and keeps the first in which most tracks are found and data
+ * Finds a torrent for a catalog album and the file of each track in it. Searches for the album
+ * and for the artist, whose discographies often hold albums no torrent of their own does. Adds
+ * the best results a few at a time and keeps the first in which most tracks are found and data
  * arrives fast, else the fastest of those that fit. Every result considered is remembered, so
  * a stalled stream can move to the next one, and later plays use the choice without searching.
+ * A discography that fits is remembered for the artist's other albums.
  */
 class AlbumResolver(
     private val library: MediaLibrary,
@@ -106,6 +114,7 @@ class AlbumResolver(
     private val sources: SourceResolver,
     private val now: () -> Long,
     private val wait: suspend (Long) -> Unit = { delay(it) },
+    private val opening: CoroutineContext = Dispatchers.IO,
 ) : StreamFallback {
     private val lock = Mutex()
 
@@ -177,10 +186,13 @@ class AlbumResolver(
     private fun local(id: MediaId) = sources.playable(id) is Playable.Local
 
     private suspend fun search(album: Album, tracks: List<Track>) {
-        val query = listOfNotNull(album.artistName, album.title).joinToString(" ")
-        val hits = runCatching { streaming.search(query, music = true) }.getOrNull()
+        // An album query alone misses albums that only come inside a discography.
+        val queries = listOfNotNull(listOfNotNull(album.artistName, album.title).joinToString(" "), album.artistName).distinct()
+        val answers = queries.map { q -> runCatching { streaming.search(q, music = true) }.getOrNull() }
+        val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.flatten()?.distinctBy { it.link }
         val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }
-        val found = candidates(hits.orEmpty(), album)
+        val remembered = rememberedCollection(album)
+        val found = listOfNotNull(remembered) + candidates(hits.orEmpty(), album).filter { it.link != remembered?.link }
         val ranked = found.mapIndexed { i, hit ->
             TorrentCandidate(hit.link, hit.title, hit.seeders, hit.webSeed, hit.sizeBytes, i, CandidateState.Untried, hit.infoHash)
         }
@@ -195,36 +207,44 @@ class AlbumResolver(
 
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val matched: Map<MediaId, Int>, val bps: Long)
 
-    /** Tries up to [MAX_TRIES] of [candidates] in order and uses the first fast fit, else the fastest fit. */
+    /**
+     * Tries up to [MAX_TRIES] of [candidates], opening [PARALLEL_OPENS] at a time since most
+     * never answer, and uses the first fast fit in order, else the fastest fit.
+     */
     private suspend fun tryCandidates(album: Album, tracks: List<Track>, candidates: List<TorrentCandidate>): TorrentCandidate? {
         val wanted = tracks.filterNot { local(it.id) }
         var slowest: Fit? = null
-        for (c in candidates.take(MAX_TRIES)) {
-            val info = open(c.link)
-            if (info == null) {
-                library.saveCandidate(album.id, c.copy(state = CandidateState.Unreachable))
-                continue
-            }
-            val matched = match(info, wanted)
-            if (matched.size < needed(wanted.size)) {
-                library.saveCandidate(album.id, c.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = matched.size))
-                drop(info.infoHash)
-                continue
-            }
-            val health = probe(info.infoHash, matched.values.first(), c.webSeed)
-            val tried = c.copy(infoHash = info.infoHash, matched = matched.size, peers = health.peers)
-            if (health.fast) {
-                slowest?.let { drop(it.info.infoHash) }
-                save(album, wanted, info, matched, tried)
-                return tried
-            }
-            library.saveCandidate(album.id, tried.copy(state = CandidateState.Fits))
-            val best = slowest
-            if (best == null || health.bps > best.bps) {
-                best?.let { drop(it.info.infoHash) }
-                slowest = Fit(tried, info, matched, health.bps)
-            } else {
-                drop(info.infoHash)
+        for (batch in candidates.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
+            val opened = coroutineScope { batch.map { c -> async(opening) { open(c.link) } }.awaitAll() }
+            for ((i, c) in batch.withIndex()) {
+                val info = opened[i]
+                if (info == null) {
+                    library.saveCandidate(album.id, c.copy(state = CandidateState.Unreachable))
+                    continue
+                }
+                val matched = match(info, wanted)
+                if (matched.size < needed(wanted.size)) {
+                    library.saveCandidate(album.id, c.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = matched.size))
+                    drop(info.infoHash)
+                    continue
+                }
+                val health = probe(info.infoHash, matched.values.first(), c.webSeed)
+                val tried = c.copy(infoHash = info.infoHash, matched = matched.size, peers = health.peers)
+                if (health.fast) {
+                    val keep = info.infoHash
+                    (listOfNotNull(slowest?.info) + opened.drop(i + 1).filterNotNull())
+                        .map { it.infoHash }.filter { it != keep }.forEach(::drop)
+                    save(album, wanted, info, matched, tried)
+                    return tried
+                }
+                library.saveCandidate(album.id, tried.copy(state = CandidateState.Fits))
+                val best = slowest
+                if (best == null || health.bps > best.bps) {
+                    best?.let { if (it.info.infoHash != info.infoHash) drop(it.info.infoHash) }
+                    slowest = Fit(tried, info, matched, health.bps)
+                } else if (info.infoHash != best.info.infoHash) {
+                    drop(info.infoHash)
+                }
             }
         }
         val fit = slowest ?: return null
@@ -269,6 +289,10 @@ class AlbumResolver(
             library.candidates(album.id).filter { it.state == CandidateState.Chosen && it.link != chosen.link }
                 .forEach { library.saveCandidate(album.id, it.copy(state = CandidateState.Fits)) }
             library.saveCandidate(album.id, chosen.copy(state = CandidateState.Chosen))
+            val artist = album.artistId
+            if (artist != null && isCollection(chosen.title, album)) {
+                library.saveSetting(collectionKey(artist), "${chosen.link}\n${chosen.title}")
+            }
             for (track in tracks) {
                 library.sources(track.id).map { it.source }.filterIsInstance<MediaSource.TorrentFile>()
                     .forEach { library.removeSource(track.id, it) }
@@ -282,9 +306,19 @@ class AlbumResolver(
         }
     }
 
-    /** Each track's file: by title first, then by the track number at the start of a file name. */
+    /** The discography that last fit one of this artist's albums, to try first. */
+    private fun rememberedCollection(album: Album): TorrentHit? {
+        val saved = album.artistId?.let { library.setting(collectionKey(it)) } ?: return null
+        val link = saved.substringBefore('\n')
+        return TorrentHit(saved.substringAfter('\n', link), link, null, null, null, false, 0)
+    }
+
+    /**
+     * Each track's file: by title first, then by the track number at the start of a file name.
+     * In a torrent of many albums, only the album's own folder counts.
+     */
     fun match(info: TorrentInfo, tracks: List<Track>): Map<MediaId, Int> {
-        val audio = info.files.filter { it.audio }
+        val audio = albumFiles(info.files.filter { it.audio }, tracks.firstOrNull()?.albumTitle)
         val taken = mutableSetOf<Int>()
         val matched = mutableMapOf<MediaId, Int>()
         val multiDisc = tracks.mapNotNull { it.discNumber }.toSet().size > 1
@@ -313,41 +347,103 @@ class AlbumResolver(
     }
 
     /**
-     * The results worth adding: titled like the album, with peers or a web seed. Web seeds
-     * (server speed whatever the swarm) alternate with the most seeded, since an archive item
-     * is often another selection of the same songs.
+     * The results worth adding, in the order to try them:
+     * - Titled like the album, with peers or a web seed. Web seeds (server speed whatever the
+     *   swarm) alternate with the most seeded, since an archive item is often another
+     *   selection of the same songs.
+     * - The artist's discographies. Those whose years span the album's come first, since
+     *   seeder counts are often stale; then those with peers, most seeded first. The best one
+     *   joins the first [PARALLEL_OPENS].
+     * - Album results with no seeders listed.
      */
     fun candidates(hits: List<TorrentHit>, album: Album): List<TorrentHit> {
         val titleWords = words(album.title)
         val artistWords = album.artistName?.let(::words).orEmpty()
-        val fitting = hits
-            .filter { (it.seeders ?: 0) > 0 || it.webSeed }
-            .filter { hit ->
-                val have = words(hit.title)
-                titleWords.all { it in have } && (artistWords.isEmpty() || artistWords.any { it in have })
-            }
-        val seeded = fitting.filterNot { it.webSeed }.sortedByDescending { it.seeders ?: 0 }
-        val webSeeds = fitting.filter { it.webSeed }
-        return (0 until maxOf(seeded.size, webSeeds.size))
+        val albums = hits.filter { hit ->
+            val have = words(hit.title)
+            titleWords.all { it in have } && (artistWords.isEmpty() || artistWords.any { it in have })
+        }
+        fun alive(hit: TorrentHit) = (hit.seeders ?: 0) > 0 || hit.webSeed
+        val collections = hits.filter { isCollection(it.title, album) && !endsBefore(it.title, album.year) }
+            .sortedWith(
+                compareByDescending<TorrentHit> { spans(it.title, album.year) }
+                    .thenByDescending { alive(it) }
+                    .thenByDescending { it.seeders ?: 0 },
+            )
+        val seeded = albums.filter { alive(it) && !it.webSeed }.sortedByDescending { it.seeders ?: 0 }
+        val webSeeds = albums.filter { it.webSeed }
+        val interleaved = (0 until maxOf(seeded.size, webSeeds.size))
             .flatMap { listOfNotNull(webSeeds.getOrNull(it), seeded.getOrNull(it)) }
+        // The album's own torrents are often archives or dead, so a discography opens with them.
+        val first = interleaved.take(PARALLEL_OPENS - 1) + collections.take(1)
+        return (first + interleaved.drop(PARALLEL_OPENS - 1) + collections.drop(1) + albums.filterNot(::alive))
             .distinctBy { it.link }
             .take(MAX_CANDIDATES)
     }
 
     private companion object {
-        const val MAX_TRIES = 4
-        const val MAX_CANDIDATES = 12
+        const val MAX_TRIES = 9
+        const val PARALLEL_OPENS = 3
+        const val MAX_CANDIDATES = 16
         const val PROBE_SECS = 8
 
         /** About what a FLAC track needs to play without waiting. */
         const val FAST_BPS = 128L * 1024
-        const val OPEN_TIMEOUT_SECS = 45
+
+        /** A torrent with peers sends its details in seconds; waiting longer rarely helps. */
+        const val OPEN_TIMEOUT_SECS = 30
         const val RETRY_MISSING_MS = 24L * 60 * 60 * 1000
         const val RETRY_FAILED_MS = 10L * 60 * 1000
         val NUMBER = Regex("""^(?:(\d)[-._ ])?(\d{1,3})(?:\D|$)""")
         val DISC = Regex("""(?i)(?:cd|disc|disk)\s*(\d+)""")
 
+        val COLLECTION_WORDS = setOf(
+            "discography", "discografia", "discografía", "collection", "colección", "coleccion",
+            "anthology", "albums", "albumes", "álbumes", "discos", "discographie", "diskografie",
+        )
+
         fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+
+        fun collectionKey(artist: MediaId) = "collection:${artist.value}"
+
+        private val YEAR = Regex("""(?<!\d)(19|20)\d\d(?!\d)""")
+
+        private fun years(title: String) = YEAR.findAll(title).map { it.value.toInt() }.toList()
+
+        /** A title such as "1985-2014" names years that all come before [year]. */
+        fun endsBefore(title: String, year: Int?): Boolean {
+            val latest = years(title).maxOrNull() ?: return false
+            return year != null && latest < year
+        }
+
+        /** A title such as "1993-2025" names years from before [year] to after it, or [year] itself. */
+        fun spans(title: String, year: Int?): Boolean {
+            val named = years(title)
+            return year != null && named.isNotEmpty() && named.min() <= year && year <= named.max()
+        }
+
+        /** A torrent of the artist's albums: every artist word, and a word such as "discography". */
+        fun isCollection(title: String, album: Album): Boolean {
+            val artist = album.artistName?.let(::words).orEmpty()
+            val have = words(title)
+            return artist.isNotEmpty() && artist.all { it in have } && have.any { it in COLLECTION_WORDS }
+        }
+
+        /**
+         * In a torrent spread over folders, the files in the folder named after the album; else
+         * all of them. The fewest other words wins: "1994. Historias" over "Historias (En Vivo)".
+         */
+        fun albumFiles(audio: List<TorrentFileInfo>, albumTitle: String?): List<TorrentFileInfo> {
+            val title = albumTitle?.let(::words)?.filterNot { w -> w.all(Char::isDigit) }?.toSet().orEmpty()
+            if (title.isEmpty() || audio.map { it.path.substringBeforeLast('/', "") }.toSet().size < 2) return audio
+            fun extra(file: TorrentFileInfo): Int? = file.path.split('/').dropLast(1)
+                .map(::words)
+                .filter { folder -> title.all { it in folder } }
+                .minOfOrNull { folder -> folder.count { w -> w !in title && !w.all(Char::isDigit) } }
+            val scored = audio.mapNotNull { file -> extra(file)?.let { file to it } }
+            val best = scored.minOfOrNull { it.second } ?: return audio
+            return scored.filter { it.second == best }.map { it.first }
+        }
 
         /** Most tracks: an album missing a bonus track still plays. */
         fun needed(tracks: Int) = maxOf(1, (tracks * 6 + 9) / 10)

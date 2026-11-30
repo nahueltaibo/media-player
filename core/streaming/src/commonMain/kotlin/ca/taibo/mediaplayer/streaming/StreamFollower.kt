@@ -15,13 +15,15 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Keeps the engine in step with the player: the streamed track's pieces at the playhead come
  * first, the next streamed tracks in the queue download behind it, and each streamed file
- * moves into the cache once it is complete, so its next play is local.
+ * moves into the cache once it is complete, so its next play is local. A stream that keeps the
+ * player waiting moves to another torrent through [fallback].
  */
 class StreamFollower(
     private val streaming: Streaming,
     private val sources: SourceResolver,
     private val cache: MediaCache,
     private val now: () -> Long,
+    private val fallback: StreamFallback? = null,
 ) {
     private data class Pending(val id: MediaId, val stream: Playable.Stream)
 
@@ -29,13 +31,22 @@ class StreamFollower(
     private var playing: Pending? = null
     private val pending = linkedMapOf<MediaId, Pending>()
     private val failedAt = mutableMapOf<MediaId, Long>()
+    private var waitingSince: Long? = null
+    private val stallsHandled = mutableSetOf<Pair<MediaId, String>>()
 
     /** Runs until [scope] ends. */
     fun follow(player: Player, scope: CoroutineScope) {
         scope.launch(Dispatchers.Default) {
             var ticks = 0
             while (isActive) {
-                runCatching { step(player.state.value) }
+                val state = player.state.value
+                runCatching { step(state) }
+                val stall = runCatching { stalled(state) }.getOrNull()
+                if (stall != null && fallback != null) {
+                    launch {
+                        if (runCatching { fallback.replace(stall.first, stall.second) }.getOrDefault(false)) player.reload()
+                    }
+                }
                 if (ticks++ % CHECK_EVERY == 0) runCatching { collect() }
                 delay(TICK_MS)
             }
@@ -52,10 +63,8 @@ class StreamFollower(
     /** Points the engine at what the player is playing and reports its position. */
     suspend fun step(state: PlayerState) = lock.withLock {
         val id = state.current?.track?.id
-        val now = id?.let { current ->
-            playing?.takeIf { it.id == current }
-                ?: (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) }
-        }
+        // Looked up each time: a fallback or a finished download changes the source mid-track.
+        val now = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
         if (now != playing) {
             if (now == null) {
                 streaming.stopPlayback()
@@ -68,6 +77,22 @@ class StreamFollower(
             playing = now
         }
         if (now != null) streaming.reportPosition(state.positionMs, state.durationMs)
+    }
+
+    /**
+     * The playing stream and its torrent, once the player has waited for data for [STALL_MS]
+     * or failed to read it. Each torrent counts once per track.
+     */
+    suspend fun stalled(state: PlayerState): Pair<MediaId, String>? = lock.withLock {
+        val p = playing
+        if (p == null || (!state.buffering && state.error == null)) {
+            waitingSince = null
+            return@withLock null
+        }
+        val since = waitingSince ?: now().also { waitingSince = it }
+        if (state.error == null && now() - since < STALL_MS) return@withLock null
+        waitingSince = null
+        (p.id to p.stream.infoHash).takeIf { stallsHandled.add(it) }
     }
 
     /** Downloads the next [AHEAD] streamed tracks after the current one. */
@@ -102,7 +127,12 @@ class StreamFollower(
     /** Moves every streamed file that has finished into the cache. */
     suspend fun collect() = lock.withLock {
         val done = mutableListOf<MediaId>()
+        var admitted = false
         for ((id, p) in pending) {
+            if (sources.playable(id) != p.stream) {
+                done += id
+                continue
+            }
             val info = streaming.added(p.stream.infoHash) ?: continue
             val size = info.files.firstOrNull { it.index == p.stream.file }?.sizeBytes ?: continue
             val have = streaming.stats(p.stream.infoHash).fileBytes.getOrNull(p.stream.file) ?: continue
@@ -110,9 +140,10 @@ class StreamFollower(
             val saved = streaming.savedFile(p.stream.infoHash, p.stream.file) ?: continue
             cache.admit(id, saved)
             done += id
+            admitted = true
         }
         done.forEach(pending::remove)
-        if (done.isNotEmpty()) cache.enforce(playing?.id, playing?.stream?.infoHash)
+        if (admitted) cache.enforce(playing?.id, playing?.stream?.infoHash)
     }
 
     private companion object {
@@ -121,5 +152,6 @@ class StreamFollower(
         const val AHEAD = 2
         const val AHEAD_EVERY_MS = 5_000L
         const val RETRY_MS = 2 * 60_000L
+        const val STALL_MS = 20_000L
     }
 }

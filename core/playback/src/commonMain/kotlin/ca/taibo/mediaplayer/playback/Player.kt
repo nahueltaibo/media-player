@@ -21,6 +21,8 @@ data class PlayerState(
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.Off,
     val error: String? = null,
+    /** Waiting for data while it should be playing. */
+    val buffering: Boolean = false,
 ) {
     val current: QueueEntry? get() = queue.getOrNull(index)
 
@@ -66,6 +68,9 @@ interface Player {
     fun move(entry: QueueEntry, to: Int)
 
     fun remove(entry: QueueEntry)
+
+    /** Opens the current track again at the same position, after its source changed. */
+    fun reload()
 }
 
 /** For builds without playback yet: keeps no queue and says so. */
@@ -85,4 +90,5 @@ class UnavailablePlayer : Player {
     override fun addToQueue(tracks: List<Track>) = Unit
     override fun move(entry: QueueEntry, to: Int) = Unit
     override fun remove(entry: QueueEntry) = Unit
+    override fun reload() = Unit
 }

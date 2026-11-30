@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.streaming
 
+import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
@@ -29,6 +30,8 @@ private class FakeStreaming : Streaming {
     var store = 0L
     val played = mutableListOf<Pair<String, Int>>()
     var stopped = 0
+    /** Download speed per torrent; unset ones are fast. */
+    val speed = mutableMapOf<String, Long>()
 
     override fun open(link: String, timeoutSecs: Int): TorrentInfo =
         (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also { added[it.infoHash] = it }
@@ -50,7 +53,8 @@ private class FakeStreaming : Streaming {
     override fun stats(infoHash: String): TorrentStats {
         val info = added.getValue(infoHash)
         val bytes = info.files.map { progress[infoHash to it.index] ?: 0 }
-        return TorrentStats("live", 0, 0, 1, 1, bytes, List(64) { 0 }, null)
+        val bps = speed[infoHash] ?: 1_000_000
+        return TorrentStats("live", bps, 0, if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
     }
 
     override fun savedFile(infoHash: String, file: Int) = "/engine/$infoHash/$file.flac"
@@ -101,7 +105,7 @@ class StreamingTest {
     private val files = FakeFiles()
     private var clock = 1_000L
     private val sources = SourceResolver(library, engine, files) { clock }
-    private val resolver = AlbumResolver(library, engine, sources) { clock }
+    private val resolver = AlbumResolver(library, engine, sources, { clock })
 
     private val detail = CatalogAlbumDetail(
         id = "g1", title = "Moonlight Serenade", artistId = "a1", artistName = "Glenn Miller", year = 1994,
@@ -157,7 +161,62 @@ class StreamingTest {
             archive("archive3"),
             hit("Glenn Miller Moonlight Serenade", "many", seeders = 40),
         )
-        assertEquals(listOf("archive1", "many", "archive2", "few"), resolver.candidates(hits, album).map { it.link })
+        assertEquals(listOf("archive1", "many", "archive2", "few", "archive3"), resolver.candidates(hits, album).map { it.link })
+    }
+
+    @Test
+    fun resolverPrefersTheTorrentThatDeliversOverTheBetterSeededDeadOne() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.torrentsByLink["magnet:dead"] = torrent.copy(infoHash = "dead")
+        engine.torrentsByLink["magnet:live"] = torrent.copy(infoHash = "live")
+        engine.speed["dead"] = 0
+        engine.hits = listOf(
+            hit("Glenn Miller - Moonlight Serenade", "magnet:dead", seeders = 90),
+            hit("Glenn Miller - Moonlight Serenade", "magnet:live", seeders = 3),
+        )
+
+        resolver.resolve(album, tracks)
+
+        assertEquals(Playable.Stream("live", 1), sources.playable(tracks[0].id))
+        val states = library.candidates(album.id).associate { it.link to it.state }
+        assertEquals(mapOf("magnet:dead" to CandidateState.Fits, "magnet:live" to CandidateState.Chosen), states)
+        assertFalse("dead" in engine.added)
+    }
+
+    @Test
+    fun aStalledStreamMovesToTheNextCandidate() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.torrentsByLink["magnet:a"] = torrent.copy(infoHash = "a")
+        engine.torrentsByLink["magnet:b"] = torrent.copy(infoHash = "b")
+        engine.hits = listOf(
+            hit("Glenn Miller - Moonlight Serenade", "magnet:a", seeders = 50),
+            hit("Glenn Miller - Moonlight Serenade", "magnet:b", seeders = 5),
+        )
+        resolver.resolve(album, tracks)
+        assertEquals(Playable.Stream("a", 2), sources.playable(tracks[1].id))
+        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { clock }), { clock }, resolver)
+        val waiting = PlayerState(queue = listOf(QueueEntry(1, tracks[1])), index = 0, buffering = true)
+
+        engine.speed["a"] = 0
+        follower.step(waiting)
+        assertEquals(null, follower.stalled(waiting))
+        clock += 25_000
+        val stall = follower.stalled(waiting)
+        assertEquals(tracks[1].id to "a", stall)
+        assertTrue(resolver.replace(stall!!.first, stall.second))
+
+        assertEquals(Playable.Stream("b", 2), sources.playable(tracks[1].id))
+        assertEquals(CandidateState.Stalled, library.candidates(album.id).first { it.link == "magnet:a" }.state)
+        follower.step(waiting.copy(buffering = false))
+        assertEquals("b" to 2, engine.played.last())
+        // Each torrent is reported once per track.
+        follower.step(waiting)
+        assertEquals(null, follower.stalled(waiting))
+        clock += 25_000
+        assertEquals(tracks[1].id to "b", follower.stalled(waiting))
+        assertEquals(null, follower.stalled(waiting))
+        clock += 25_000
+        assertEquals(null, follower.stalled(waiting))
     }
 
     @Test
@@ -177,8 +236,10 @@ class StreamingTest {
         engine.torrentsByLink["magnet:good"] = torrent
         engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
         resolver.resolve(album, tracks)
+        // The resolver's speed probe downloads too.
+        engine.downloads.clear()
         val cache = MediaCache(library, engine, files, { clock })
-        val follower = StreamFollower(engine, sources, cache) { clock }
+        val follower = StreamFollower(engine, sources, cache, { clock })
         val state = PlayerState(queue = listOf(QueueEntry(1, tracks[0])), index = 0, playing = true)
 
         follower.step(state)
@@ -202,8 +263,10 @@ class StreamingTest {
         engine.torrentsByLink["magnet:good"] = torrent
         engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
         resolver.resolve(album, tracks)
+        // The resolver's speed probe downloads too.
+        engine.downloads.clear()
         val cache = MediaCache(library, engine, files, { clock })
-        val follower = StreamFollower(engine, sources, cache) { clock }
+        val follower = StreamFollower(engine, sources, cache, { clock })
         val queue = tracks.mapIndexed { i, t -> QueueEntry(i.toLong(), t) }
         val state = PlayerState(queue = queue, index = 0, playing = true)
 

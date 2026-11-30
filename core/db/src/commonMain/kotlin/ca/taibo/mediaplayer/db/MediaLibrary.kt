@@ -48,6 +48,26 @@ data class StoredTorrent(val infoHash: String, val link: String, val name: Strin
 /** What the resolver found for a catalog item: a torrent, or that none fits. */
 data class Finding(val found: Boolean, val infoHash: String?, val checkedAtMs: Long)
 
+/** How far the resolver got with one candidate torrent. */
+enum class CandidateState { Untried, Chosen, Fits, Unfit, Unreachable, Stalled }
+
+/**
+ * A torrent the resolver considered for an album, tried in [rank] order. [matched] tracks and
+ * live [peers] are known once it was tried.
+ */
+data class TorrentCandidate(
+    val link: String,
+    val title: String,
+    val seeders: Int?,
+    val webSeed: Boolean,
+    val sizeBytes: Long?,
+    val rank: Int,
+    val state: CandidateState,
+    val infoHash: String? = null,
+    val matched: Int? = null,
+    val peers: Int? = null,
+)
+
 /** A cached file, with when it was last played, or cached if never. */
 data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
 
@@ -291,6 +311,27 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Findings for [parent]'s children, such as an album's tracks, by item. */
     fun findingsUnder(parent: MediaId): Map<MediaId, Finding> =
         stream.resolutionsUnder(parent.value).executeAsList().associate { MediaId(it.item_id) to it.toFinding() }
+
+    fun candidates(album: MediaId): List<TorrentCandidate> = stream.candidates(album.value).executeAsList().map {
+        TorrentCandidate(
+            it.link, it.title, it.seeders?.toInt(), it.web_seed != 0L, it.size_bytes, it.rank.toInt(),
+            CandidateState.valueOf(it.state.replaceFirstChar(Char::uppercase)), it.info_hash, it.matched?.toInt(),
+            it.peers?.toInt(),
+        )
+    }
+
+    /** Replaces [album]'s candidates. */
+    fun saveCandidates(album: MediaId, candidates: List<TorrentCandidate>) = db.transaction {
+        stream.clearCandidates(album.value)
+        candidates.forEach { saveCandidate(album, it) }
+    }
+
+    fun saveCandidate(album: MediaId, c: TorrentCandidate) = stream.saveCandidate(
+        Candidate(
+            album.value, c.link, c.title, c.seeders?.toLong(), if (c.webSeed) 1 else 0, c.sizeBytes, c.rank.toLong(),
+            c.state.name.lowercase(), c.infoHash, c.matched?.toLong(), c.peers?.toLong(),
+        ),
+    )
 
     /** Every cached file, least recently played first. */
     fun cacheEntries(): List<CacheEntry> = stream.cacheEntries().executeAsList().map {

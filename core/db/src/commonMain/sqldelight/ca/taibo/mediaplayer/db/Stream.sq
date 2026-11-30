@@ -14,6 +14,23 @@ CREATE TABLE resolution (
     checked_at INTEGER NOT NULL
 );
 
+-- Torrents the resolver considered for an album, in the order it tries them. state is untried,
+-- chosen, fits (matched but slow), unfit, unreachable or stalled; matched and peers come from trying it.
+CREATE TABLE candidate (
+    album_id TEXT NOT NULL,
+    link TEXT NOT NULL,
+    title TEXT NOT NULL,
+    seeders INTEGER,
+    web_seed INTEGER NOT NULL,
+    size_bytes INTEGER,
+    rank INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    matched INTEGER,
+    peers INTEGER,
+    PRIMARY KEY (album_id, link)
+);
+
 saveTorrent:
 INSERT OR REPLACE INTO torrent(info_hash, link, name, added_at) VALUES ?;
 
@@ -46,3 +63,13 @@ ORDER BY last_used ASC;
 torrentsInUse:
 SELECT DISTINCT location FROM source WHERE kind = 'torrent'
 AND item_id NOT IN (SELECT item_id FROM source WHERE kind = 'cache');
+
+candidates:
+SELECT * FROM candidate WHERE album_id = ? ORDER BY rank;
+
+saveCandidate:
+INSERT OR REPLACE INTO candidate(album_id, link, title, seeders, web_seed, size_bytes, rank, state, info_hash, matched, peers)
+VALUES ?;
+
+clearCandidates:
+DELETE FROM candidate WHERE album_id = ?;

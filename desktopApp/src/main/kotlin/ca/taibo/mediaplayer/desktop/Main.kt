@@ -60,7 +60,7 @@ fun main() {
         DesktopPlayer(out) { track -> streaming?.let { downloadFirst(it, track.id) } ?: (sources.playable(track.id) as? Playable.Local)?.path }
     }.getOrElse { UnavailablePlayer() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    streaming?.let { StreamFollower(it.engine, sources, it.cache, System::currentTimeMillis).follow(player, scope) }
+    streaming?.let { StreamFollower(it.engine, sources, it.cache, System::currentTimeMillis, it.resolver).follow(player, scope) }
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
     val services = AppServices(

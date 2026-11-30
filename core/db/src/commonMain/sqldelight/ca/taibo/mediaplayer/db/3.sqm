@@ -1,0 +1,15 @@
+-- S3 to M3: every torrent the resolver considered for an album, for fallback and the version sheet.
+CREATE TABLE candidate (
+    album_id TEXT NOT NULL,
+    link TEXT NOT NULL,
+    title TEXT NOT NULL,
+    seeders INTEGER,
+    web_seed INTEGER NOT NULL,
+    size_bytes INTEGER,
+    rank INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    matched INTEGER,
+    peers INTEGER,
+    PRIMARY KEY (album_id, link)
+);

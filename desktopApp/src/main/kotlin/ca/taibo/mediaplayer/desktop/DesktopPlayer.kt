@@ -152,6 +152,8 @@ class DesktopPlayer(private val output: AudioOutput, private val resolve: (Track
         _state.value = s.copy(queue = queue, index = queue.indexOf(s.current))
     }
 
+    override fun reload() = change { load(_state.value.positionMs, play = true) }
+
     // Runs inside the lane.
 
     private fun load(startMs: Long, play: Boolean) {

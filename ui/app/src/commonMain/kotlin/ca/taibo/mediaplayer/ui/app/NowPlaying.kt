@@ -81,6 +81,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = Space.s),
             )
+            services.casting?.let { CastButton(it) }
             IconButton(onClick = { navigator.queueOpen = true }) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = c.text)
             }
@@ -97,6 +98,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                 LikeButton(services, entry)
             }
         }
+        castTarget(services.casting)?.let { Text(it, style = AppTheme.type.caption, color = c.accentInk) }
         if (waitingForWifi(services)) {
             Text("$WAITING_FOR_WIFI: Wi-Fi only is on in Settings", style = AppTheme.type.caption, color = c.accentInk)
         } else {

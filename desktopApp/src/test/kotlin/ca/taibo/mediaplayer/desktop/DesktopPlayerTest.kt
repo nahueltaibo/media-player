@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.RepeatMode
 import java.io.File
 import java.nio.ByteBuffer
@@ -70,5 +71,19 @@ class DesktopPlayerTest {
         player.playAll(listOf(ghost))
         waitFor { player.state.value.error != null }
         assertTrue(player.state.value.error.orEmpty().isNotBlank())
+    }
+
+    @Test
+    fun takesAHandedOverQueuePausedAtItsPosition() {
+        val player = player() ?: return
+        val tracks = listOf(track(5, 2_000), track(6, 2_000))
+        player.take(QueueSnapshot(tracks, 1, 500, shuffle = false, repeat = RepeatMode.One, playing = true), play = false)
+        waitFor { player.state.value.index == 1 && player.state.value.positionMs >= 400 }
+        val state = player.state.value
+        assertEquals(listOf("T5", "T6"), state.queue.map { it.track.title })
+        assertEquals(1, state.index)
+        assertEquals(RepeatMode.One, state.repeat)
+        assertTrue(state.positionMs in 400..600)
+        assertTrue(!state.playing)
     }
 }

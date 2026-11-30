@@ -7,6 +7,7 @@ import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +168,21 @@ class DesktopPlayer(
     }
 
     override fun reload() = change { load(_state.value.positionMs, play = true) }
+
+    override fun take(snapshot: QueueSnapshot, play: Boolean) = change {
+        if (snapshot.tracks.isEmpty()) return@change
+        val queue = entries(snapshot.tracks)
+        unshuffled = queue
+        _state.value = PlayerState(queue, snapshot.index.coerceIn(queue.indices), shuffle = snapshot.shuffle, repeat = snapshot.repeat)
+        load(snapshot.positionMs, play)
+    }
+
+    override fun stop() = change {
+        output.pause()
+        wasPlaying = false
+        unshuffled = emptyList()
+        _state.value = PlayerState(shuffle = _state.value.shuffle, repeat = _state.value.repeat)
+    }
 
     // Runs inside the lane.
 

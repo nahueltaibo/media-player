@@ -1,0 +1,183 @@
+package ca.taibo.mediaplayer.cast
+
+import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.PlayerState
+import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.playback.QueueSnapshot
+import ca.taibo.mediaplayer.playback.RepeatMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Where playback is going. */
+sealed interface CastSession {
+    data object Local : CastSession
+
+    data class Connecting(val device: CastDevice) : CastSession
+
+    data class Connected(val device: CastDevice) : CastSession
+
+    /** Back on this device after [device] failed or dropped; [message] says why. */
+    data class Lost(val device: CastDevice, val message: String) : CastSession
+}
+
+/**
+ * Moves playback between this device and devices on the network, carrying the queue and
+ * position across. The app uses [player] everywhere: it forwards to whichever side plays.
+ * [scope]'s dispatcher may block, as device and torrent calls do.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Casting(
+    private val local: Player,
+    private val finders: List<DeviceFinder>,
+    private val publisher: MediaPublisher,
+    private val scope: CoroutineScope,
+) {
+    private val lock = Mutex()
+    private val _session = MutableStateFlow<CastSession>(CastSession.Local)
+    val session: StateFlow<CastSession> = _session.asStateFlow()
+
+    private val remote = MutableStateFlow<RemotePlayer?>(null)
+    private var connecting: Job? = null
+
+    /** Devices found so far, by name. */
+    val devices: StateFlow<List<CastDevice>> =
+        (if (finders.isEmpty()) flowOf(emptyList()) else combine(finders.map { it.devices }) { lists -> lists.flatMap { it }.sortedBy { it.name.lowercase() } })
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** The device's volume from 0 to 1, null while playing here or when the device won't say. */
+    val volume: StateFlow<Float?> = remote.flatMapLatest { it?.volume ?: flowOf(null) }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    val player: Player = ForwardingPlayer()
+
+    fun startSearch() = finders.forEach { it.startSearch() }
+
+    fun stopSearch() = finders.forEach { it.stopSearch() }
+
+    /** Moves playback to [device], from here or from another device. */
+    fun connect(device: CastDevice) {
+        connecting?.cancel()
+        connecting = scope.launch {
+            lock.withLock {
+                val finder = finders.firstOrNull { it.kind == device.kind } ?: return@withLock
+                val before = _session.value
+                _session.value = CastSession.Connecting(device)
+                val renderer = try {
+                    finder.connect(device)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Playback never left the device it was on.
+                    _session.value = if (remote.value != null) before else CastSession.Lost(device, e.message ?: "couldn't connect")
+                    return@withLock
+                }
+                val snapshot = active().state.value.snapshot()
+                leaveCurrent(endSession = true)
+                try {
+                    publisher.open(renderer.host)
+                } catch (e: Exception) {
+                    runCatching { renderer.stop() }
+                    _session.value = CastSession.Lost(device, e.message ?: "couldn't serve media on this network")
+                    snapshot?.let { local.take(it, play = false) }
+                    return@withLock
+                }
+                local.stop()
+                val next = RemotePlayer(renderer, publisher, scope) { message -> scope.launch { dropped(device, message) } }
+                remote.value = next
+                snapshot?.let { next.take(it, play = it.playing) }
+                _session.value = CastSession.Connected(device)
+            }
+        }
+    }
+
+    /** Brings playback back here, playing on if it was playing there. */
+    fun disconnect() {
+        connecting?.cancel()
+        scope.launch {
+            lock.withLock {
+                val snapshot = remote.value?.state?.value?.snapshot()
+                leaveCurrent(endSession = true)
+                _session.value = CastSession.Local
+                snapshot?.let { local.take(it, play = it.playing) }
+            }
+        }
+    }
+
+    fun setVolume(volume: Float) {
+        remote.value?.setVolume(volume)
+    }
+
+    private suspend fun dropped(device: CastDevice, message: String) = lock.withLock {
+        val current = remote.value ?: return@withLock
+        if ((_session.value as? CastSession.Connected)?.device != device) return@withLock
+        val snapshot = current.state.value.snapshot()
+        leaveCurrent(endSession = false)
+        _session.value = CastSession.Lost(device, message)
+        // Paused: a speaker that dropped shouldn't hand the music to the phone's speaker mid-song.
+        snapshot?.let { local.take(it, play = false) }
+    }
+
+    // Runs under the lock.
+    private suspend fun leaveCurrent(endSession: Boolean) {
+        val current = remote.value ?: return
+        remote.value = null
+        current.close(endSession)
+        publisher.close()
+    }
+
+    private fun active(): Player = remote.value ?: local
+
+    private inner class ForwardingPlayer : Player {
+        override val state: StateFlow<PlayerState> = remote.flatMapLatest { (it ?: local).state }
+            .stateIn(scope, SharingStarted.Eagerly, local.state.value)
+
+        override val available: Boolean get() = local.available || remote.value != null
+
+        override fun playAll(tracks: List<Track>, start: Int, shuffle: Boolean) = active().playAll(tracks, start, shuffle)
+
+        override fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode) =
+            active().restore(tracks, index, positionMs, shuffle, repeat)
+
+        override fun playPause() = active().playPause()
+
+        override fun next() = active().next()
+
+        override fun previous() = active().previous()
+
+        override fun seekTo(positionMs: Long) = active().seekTo(positionMs)
+
+        override fun skipTo(entry: QueueEntry) = active().skipTo(entry)
+
+        override fun setShuffle(on: Boolean) = active().setShuffle(on)
+
+        override fun setRepeat(mode: RepeatMode) = active().setRepeat(mode)
+
+        override fun playNext(tracks: List<Track>) = active().playNext(tracks)
+
+        override fun addToQueue(tracks: List<Track>) = active().addToQueue(tracks)
+
+        override fun move(entry: QueueEntry, to: Int) = active().move(entry, to)
+
+        override fun remove(entry: QueueEntry) = active().remove(entry)
+
+        override fun reload() = active().reload()
+
+        override fun take(snapshot: QueueSnapshot, play: Boolean) = active().take(snapshot, play)
+
+        override fun stop() = active().stop()
+    }
+}

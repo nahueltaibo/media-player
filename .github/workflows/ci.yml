@@ -72,7 +72,8 @@ jobs:
         run: >
           ./gradlew
           :core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
-          :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :desktopApp:test
+          :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
+          :player:android:testDebugUnitTest :desktopApp:test
 
       - name: Decode signing key
         if: github.event_name == 'push'

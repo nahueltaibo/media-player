@@ -20,6 +20,7 @@ kotlin {
             api(project(":core:library"))
             api(project(":core:playback"))
             api(project(":core:streaming"))
+            api(project(":core:cast"))
             implementation(libs.navigationevent.compose)
             implementation(libs.coil.compose)
             implementation(libs.reorderable)

@@ -13,6 +13,7 @@ import androidx.media3.session.SessionToken
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
+import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.RepeatMode
 import kotlinx.coroutines.CoroutineScope
@@ -175,6 +176,28 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
             c.prepare()
             c.play()
         }
+    }
+
+    override fun take(snapshot: QueueSnapshot, play: Boolean) {
+        scope.launch {
+            val items = items(snapshot.tracks)
+            if (items.isEmpty()) return@launch
+            val at = items.indexOfFirst { entries[it.mediaId]?.track == snapshot.tracks.getOrNull(snapshot.index) }
+            withController { c ->
+                // Media3 would draw a new shuffle order, so the snapshot's order is kept unshuffled.
+                c.shuffleModeEnabled = false
+                c.setMediaItems(items, at.coerceAtLeast(0), snapshot.positionMs)
+                setRepeat(snapshot.repeat)
+                c.prepare()
+                if (play) c.play() else c.pause()
+            }
+        }
+    }
+
+    override fun stop() = withController { c ->
+        c.stop()
+        c.clearMediaItems()
+        entries.clear()
     }
 
     private suspend fun items(tracks: List<Track>): List<MediaItem> = withContext(Dispatchers.IO) {

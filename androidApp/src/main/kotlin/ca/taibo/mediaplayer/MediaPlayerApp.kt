@@ -1,6 +1,9 @@
 package ca.taibo.mediaplayer
 
 import android.app.Application
+import ca.taibo.mediaplayer.cast.Casting
+import ca.taibo.mediaplayer.cast.DlnaFinder
+import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.openMusicCatalog
@@ -10,8 +13,10 @@ import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.SafFolderReader
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.player.Media3Player
+import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
@@ -36,7 +41,10 @@ class MediaPlayerApp : Application() {
         private set
     lateinit var folders: SafFolderReader
         private set
-    lateinit var player: Media3Player
+    /** Plays here or on a cast device, whichever the user picked. */
+    lateinit var player: Player
+        private set
+    lateinit var casting: Casting
         private set
     /** Null when the engine didn't load; the app then plays local music only. */
     var streaming: StreamingServices? = null
@@ -58,7 +66,12 @@ class MediaPlayerApp : Application() {
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
-        player = Media3Player(this) { track -> sources.uri(track.id) }
+        val local = Media3Player(this) { track -> sources.uri(track.id) }
+        // Device and torrent calls block, so casting runs off the main thread.
+        val castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val publisher = TrackPublisher(sources, engine, { contentMedia(this, it) })
+        casting = Casting(local, listOf(GoogleCastFinder(this, castScope), DlnaFinder(castScope)), publisher, castScope)
+        player = casting.player
         if (engine != null) {
             val cache = MediaCache(library, engine, files, System::currentTimeMillis)
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)

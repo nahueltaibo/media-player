@@ -1,6 +1,9 @@
 package ca.taibo.mediaplayer.engine
 
 import ca.taibo.mediaplayer.engine.ffi.Catalog
+import ca.taibo.mediaplayer.engine.ffi.CatalogAlbum as FfiCatalogAlbum
+import ca.taibo.mediaplayer.engine.ffi.CatalogAlbumDetail as FfiCatalogAlbumDetail
+import ca.taibo.mediaplayer.engine.ffi.CatalogArtist as FfiCatalogArtist
 import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
@@ -10,6 +13,8 @@ import ca.taibo.mediaplayer.engine.ffi.checkWireguard as ffiCheckWireguard
 import ca.taibo.mediaplayer.engine.ffi.TorrentFile
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
 import ca.taibo.mediaplayer.engine.ffi.UploadPolicy as FfiUploadPolicy
+import ca.taibo.mediaplayer.engine.ffi.WebCatalog
+import ca.taibo.mediaplayer.engine.ffi.WebSource
 import ca.taibo.mediaplayer.engine.ffi.matchTrackFiles
 
 private class NativeStreaming(val streamer: Streamer) : Streaming {
@@ -94,32 +99,39 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
 }
 
 private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
-    override fun searchArtists(query: String) = call {
-        catalog.searchArtists(query).map { CatalogArtist(it.id, it.name, it.disambiguation, it.country) }
-    }
+    override fun searchArtists(query: String) = catalogCall { catalog.searchArtists(query).map { it.toArtist() } }
 
-    override fun artistAlbums(artistId: String) = call {
-        catalog.artistAlbums(artistId).map { CatalogAlbum(it.id, it.title, it.year, it.kind, it.coverUrl) }
-    }
+    override fun artistAlbums(artistId: String) = catalogCall { catalog.artistAlbums(artistId).map { it.toAlbum() } }
 
     override fun cancelSearch() = catalog.cancelSearch()
 
-    override fun album(albumId: String) = call {
-        val a = catalog.album(albumId)
-        CatalogAlbumDetail(
-            a.id, a.title, a.artistId, a.artistName, a.year, a.coverUrl,
-            a.tracks.map { CatalogTrack(it.id, it.title, it.disc.toInt(), it.number.toInt(), it.durationMs?.toLong(), it.artist) },
-        )
-    }
+    override fun album(albumId: String) = catalogCall { catalog.album(albumId).toDetail() }
+}
 
-    private fun <T> call(block: () -> T): T = try {
-        block()
-    } catch (e: FfiCatalogException) {
-        throw when (e) {
-            is FfiCatalogException.Refused -> CatalogException(e.reason)
-            is FfiCatalogException.Failed -> CatalogException(e.reason)
-            is FfiCatalogException.Superseded -> CatalogSupersededException()
-        }
+private class NativeWebCatalog(private val catalog: WebCatalog) : MusicCatalog {
+    override fun searchArtists(query: String) = catalogCall { catalog.searchArtists(query).map { it.toArtist() } }
+
+    override fun artistAlbums(artistId: String) = catalogCall { catalog.artistAlbums(artistId).map { it.toAlbum() } }
+
+    override fun album(albumId: String) = catalogCall { catalog.album(albumId).toDetail() }
+}
+
+private fun FfiCatalogArtist.toArtist() = CatalogArtist(id, name, disambiguation, country)
+
+private fun FfiCatalogAlbum.toAlbum() = CatalogAlbum(id, title, year, kind, coverUrl)
+
+private fun FfiCatalogAlbumDetail.toDetail() = CatalogAlbumDetail(
+    id, title, artistId, artistName, year, coverUrl,
+    tracks.map { CatalogTrack(it.id, it.title, it.disc.toInt(), it.number.toInt(), it.durationMs?.toLong(), it.artist) },
+)
+
+private fun <T> catalogCall(block: () -> T): T = try {
+    block()
+} catch (e: FfiCatalogException) {
+    throw when (e) {
+        is FfiCatalogException.Refused -> CatalogException(e.reason)
+        is FfiCatalogException.Failed -> CatalogException(e.reason)
+        is FfiCatalogException.Superseded -> CatalogSupersededException()
     }
 }
 
@@ -150,7 +162,13 @@ actual fun startStreaming(dataDir: String, privacy: PrivacyMode): Streaming = tr
 }
 
 actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
-    NativeCatalog(Catalog(cacheDir))
+    CombinedCatalog(
+        fast = listOf(
+            "dz" to NativeWebCatalog(WebCatalog(WebSource.DEEZER, cacheDir)),
+            "it" to NativeWebCatalog(WebCatalog(WebSource.ITUNES, cacheDir)),
+        ),
+        musicBrainz = NativeCatalog(Catalog(cacheDir)),
+    )
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)
 }

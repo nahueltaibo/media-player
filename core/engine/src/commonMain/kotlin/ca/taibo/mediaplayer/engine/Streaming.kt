@@ -140,7 +140,7 @@ open class CatalogException(message: String) : Exception(message)
 /** A newer search replaced this one before it was answered. Not an error to show. */
 class CatalogSupersededException : CatalogException("A newer search replaced this one.")
 
-/** The online music catalog. Calls block and are spaced a second apart. */
+/** The online music catalog. Calls block, so call them from a background dispatcher. */
 interface MusicCatalog {
     /** Throws [CatalogSupersededException] when a later search or [cancelSearch] replaced it first. */
     fun searchArtists(query: String): List<CatalogArtist>

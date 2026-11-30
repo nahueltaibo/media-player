@@ -21,15 +21,34 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 
-/** Catalog ids in the library, namespaced so they never meet local ones. */
+/**
+ * Catalog ids in the library, namespaced by source so they never meet local ones: a catalog
+ * id "dz:4938" becomes "dz:artist:4938". A bare id is a MusicBrainz one, as saved albums have.
+ */
 object CatalogIds {
-    fun artist(mbid: String) = MediaId("mb:artist:$mbid")
+    private val sources = setOf("mb", "dz", "it")
 
-    fun album(mbid: String) = MediaId("mb:album:$mbid")
+    fun artist(id: String) = media("artist", id)
 
-    fun track(albumMbid: String, recordingMbid: String) = MediaId("mb:track:$albumMbid:$recordingMbid")
+    fun album(id: String) = media("album", id)
 
-    fun isCatalog(id: MediaId) = id.value.startsWith("mb:")
+    fun track(albumId: String, trackId: String): MediaId {
+        val (source, album) = split(albumId)
+        return MediaId("$source:track:$album:${split(trackId).second}")
+    }
+
+    fun isCatalog(id: MediaId) = id.value.substringBefore(':') in sources
+
+    /** The catalog id an artist or album came from: the reverse of [artist] and [album]. */
+    fun catalogId(id: MediaId): String? {
+        val parts = id.value.split(':', limit = 3)
+        if (parts.size < 3 || parts[0] !in sources) return null
+        return if (parts[0] == "mb") parts[2] else "${parts[0]}:${parts[2]}"
+    }
+
+    private fun split(id: String) = if (':' in id) id.substringBefore(':') to id.substringAfter(':') else "mb" to id
+
+    private fun media(kind: String, id: String) = split(id).let { (source, raw) -> MediaId("$source:$kind:$raw") }
 }
 
 /** Saves a catalog album and its tracks to the library, so they queue, like and log as local ones do. */

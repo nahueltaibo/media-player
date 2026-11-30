@@ -529,4 +529,17 @@ class StreamingTest {
         assertEquals(Playable.Stream("hash1", 2), sources.playable(id))
         assertTrue(library.sources(id).none { it.source is MediaSource.CachedFile })
     }
+
+    @Test
+    fun catalogIdsKeepMusicBrainzBareAndNamespaceTheRest() {
+        assertEquals(MediaId("mb:album:g1"), CatalogIds.album("g1"))
+        assertEquals(MediaId("mb:track:g1:r1"), CatalogIds.track("g1", "r1"))
+        assertEquals(MediaId("dz:album:7"), CatalogIds.album("dz:7"))
+        assertEquals(MediaId("dz:track:7:70"), CatalogIds.track("dz:7", "dz:70"))
+        assertEquals("dz:4938", CatalogIds.catalogId(CatalogIds.artist("dz:4938")))
+        assertEquals("g1", CatalogIds.catalogId(CatalogIds.artist("g1")))
+        assertTrue(CatalogIds.isCatalog(MediaId("it:album:3")))
+        assertFalse(CatalogIds.isCatalog(MediaId("local:1")))
+        assertEquals(null, CatalogIds.catalogId(MediaId("local:1")))
+    }
 }

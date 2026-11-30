@@ -9,6 +9,7 @@ import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.SafFolderReader
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.player.Media3Player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,7 @@ class MediaPlayerApp : Application() {
             library.sources(track.id).firstNotNullOfOrNull { (it.source as? MediaSource.UserFile)?.path }
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
+        QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) { scanner.scan() }
     }

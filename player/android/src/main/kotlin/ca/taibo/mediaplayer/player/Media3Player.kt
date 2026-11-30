@@ -86,6 +86,20 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
         }
     }
 
+    override fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode) {
+        scope.launch {
+            val items = items(tracks)
+            withController { c ->
+                // A running service still has its queue; only a fresh one needs the saved copy.
+                if (c.mediaItemCount > 0 || items.isEmpty()) return@withController
+                c.setMediaItems(items, index.coerceIn(items.indices), positionMs)
+                c.shuffleModeEnabled = shuffle
+                setRepeat(repeat)
+                c.prepare()
+            }
+        }
+    }
+
     override fun playPause() = withController { c ->
         if (c.playbackState == Media3.STATE_IDLE) c.prepare()
         if (c.isPlaying) c.pause() else c.play()

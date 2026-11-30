@@ -37,11 +37,17 @@ data class PlaylistSummary(val id: Long, val name: String, val items: Long)
 /** A file the scanner read, and the track it became. */
 data class ScannedFile(val uri: String, val sizeBytes: Long, val modifiedAtMs: Long, val trackId: MediaId)
 
+/** Where playback was: [index] into the saved queue, and [repeat] as the player names it. */
+data class SavedPosition(val index: Int, val positionMs: Long, val shuffle: Boolean, val repeat: String)
+
+data class SavedQueue(val tracks: List<Track>, val position: SavedPosition)
+
 /** The local library: every catalog item the app knows, where its bytes are, and what was played. */
 class MediaLibrary(private val db: MediaDatabase) {
     private val media get() = db.mediaQueries
     private val playback get() = db.playbackQueries
     private val collection get() = db.collectionQueries
+    private val queue get() = db.queueQueries
 
     /** Adds [item] or updates it in place. A [Book]'s chapters are replaced. */
     fun upsert(item: CatalogItem, nowMs: Long) = db.transaction {
@@ -135,7 +141,7 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun tracksOf(album: MediaId): Flow<List<Track>> = media.children(album.value).listFlow()
 
     fun genres(): Flow<List<Genre>> = media.genres().asFlow().mapToList(Dispatchers.Default)
-        .map { rows -> rows.mapNotNull { row -> row.genre?.let { Genre(it, row.tracks) } } }
+        .map { rows -> rows.map { Genre(it.genre, it.tracks) } }
 
     fun tracksIn(genre: String): Flow<List<Track>> = media.tracksByGenre(genre).listFlow()
 
@@ -220,6 +226,39 @@ class MediaLibrary(private val db: MediaDatabase) {
         }
         collection.emptyAlbums().executeAsList().forEach { media.deleteItem(it) }
         collection.emptyArtists().executeAsList().forEach { media.deleteItem(it) }
+    }
+
+    // The player's queue, kept across restarts.
+
+    /** Replaces the saved queue. [items] is in playing order; [index] points into it. */
+    fun saveQueue(items: List<MediaId>, position: SavedPosition) = db.transaction {
+        queue.clearQueue()
+        items.forEachIndexed { i, id -> queue.insertQueueItem(i.toLong(), id.value) }
+        savePosition(position)
+    }
+
+    fun savePosition(position: SavedPosition) = queue.savePlayer(
+        position.index.toLong(), position.positionMs, if (position.shuffle) 1 else 0, position.repeat,
+    )
+
+    /** The saved queue, without items that left the library since. Null when nothing was saved. */
+    fun savedQueue(): SavedQueue? = db.transactionWithResult {
+        val player = queue.savedPlayer().executeAsOneOrNull() ?: return@transactionWithResult null
+        val ids = queue.savedQueueIds().executeAsList()
+        val tracks = queue.savedQueue().executeAsList().map { it.toItem() }.filterIsInstance<Track>()
+        if (tracks.isEmpty()) return@transactionWithResult null
+        // Removed tracks shift the queue, so find the saved current item among those left.
+        val currentId = ids.getOrNull(player.current_position.toInt())
+        val index = tracks.indexOfFirst { it.id.value == currentId }
+        SavedQueue(
+            tracks,
+            SavedPosition(
+                index = index.coerceAtLeast(0),
+                positionMs = if (index >= 0) player.position_ms else 0,
+                shuffle = player.shuffle != 0L,
+                repeat = player.repeat_mode,
+            ),
+        )
     }
 
     /** Runs [block] in one transaction, so a scan's many writes notify observers once. */

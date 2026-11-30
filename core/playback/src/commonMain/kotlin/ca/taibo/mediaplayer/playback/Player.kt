@@ -38,6 +38,9 @@ interface Player {
     /** Replaces the queue with [tracks] and plays from [start]. */
     fun playAll(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false)
 
+    /** Loads a saved queue paused at [positionMs], when nothing is queued yet. */
+    fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode)
+
     fun playPause()
 
     fun next()
@@ -70,6 +73,7 @@ class UnavailablePlayer : Player {
     override val state: StateFlow<PlayerState> = kotlinx.coroutines.flow.MutableStateFlow(PlayerState())
     override val available = false
     override fun playAll(tracks: List<Track>, start: Int, shuffle: Boolean) = Unit
+    override fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode) = Unit
     override fun playPause() = Unit
     override fun next() = Unit
     override fun previous() = Unit

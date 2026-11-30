@@ -17,7 +17,11 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":ui:design"))
-            implementation(project(":core:model"))
+            api(project(":core:library"))
+            api(project(":core:playback"))
+            implementation(libs.compose.backhandler)
+            implementation(libs.coil.compose)
+            implementation(libs.reorderable)
         }
     }
 }

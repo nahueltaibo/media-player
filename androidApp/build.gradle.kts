@@ -76,5 +76,6 @@ dependencies {
     implementation(project(":ui:app"))
     implementation(project(":core:engine"))
     implementation(project(":core:db"))
+    implementation(project(":player:android"))
     implementation(libs.activity.compose)
 }

@@ -71,7 +71,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: App tests
-        run: ./gradlew :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest
+        run: ./gradlew :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest
 
       - name: Decode signing key
         if: github.event_name == 'push'

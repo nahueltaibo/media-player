@@ -248,6 +248,43 @@ class StreamingTest {
     }
 
     @Test
+    fun retrySearchesANotFoundAlbumAtOnce() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        resolver.resolve(album, tracks)
+        assertFalse(library.finding(album.id)!!.found)
+
+        engine.torrentsByLink["magnet:good"] = torrent
+        engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
+        clock += 60 * 60_000
+        resolver.resolve(album, tracks)
+        assertEquals(1, engine.searches)
+
+        val result = assertIs<AlbumAvailability.Known>(resolver.retry(album, tracks))
+        assertTrue(result.tracks.values.all { it == TrackAvailability.ReadyToStream })
+    }
+
+    @Test
+    fun aFailedSearchIsRetriedSoonerThanAMiss() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.searchFails = true
+        resolver.resolve(album, tracks)
+        assertTrue(library.finding(album.id)!!.searchFailed)
+
+        clock += 5 * 60_000
+        resolver.resolve(album, tracks)
+        assertEquals(1, engine.searches)
+        clock += 6 * 60_000
+        engine.searchFails = false
+        resolver.resolve(album, tracks)
+        assertEquals(2, engine.searches)
+        // A search that worked but found nothing waits a day.
+        assertFalse(library.finding(album.id)!!.searchFailed)
+        clock += 60 * 60_000
+        resolver.resolve(album, tracks)
+        assertEquals(2, engine.searches)
+    }
+
+    @Test
     fun anAlbumWithNoFittingTorrentIsNotFound() = runTest {
         val (album, tracks) = library.saveCatalogAlbum(detail, clock)
         engine.hits = listOf(hit("Glenn Miller - Moonlight Serenade", "magnet:none", seeders = 0))

@@ -97,7 +97,8 @@ class AlbumResolver(
     /** Resolves the album unless it already was; returns each track's availability. Blocks. */
     suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
         val finding = library.finding(album.id)
-        if (finding == null || (!finding.found && now() - finding.checkedAtMs > RETRY_MISSING_MS)) {
+        val retryAfter = if (finding?.searchFailed == true) RETRY_FAILED_MS else RETRY_MISSING_MS
+        if (finding == null || (!finding.found && now() - finding.checkedAtMs > retryAfter)) {
             search(album, tracks)
         }
         known(tracks)
@@ -168,7 +169,9 @@ class AlbumResolver(
         val kept = chosen?.takeIf { c -> found.none { it.link == c.link } }?.copy(rank = ranked.size)
         library.saveCandidates(album.id, ranked + listOfNotNull(kept))
         if (tryCandidates(album, tracks, ranked) != null || kept != null) return
-        library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now()))
+        // A failed search, or torrents that never answered, may work soon; no fit won't.
+        val failed = hits == null || (ranked.isNotEmpty() && library.candidates(album.id).take(MAX_TRIES).all { it.state == CandidateState.Unreachable })
+        library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now(), searchFailed = failed))
     }
 
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val matched: Map<MediaId, Int>, val bps: Long)
@@ -321,6 +324,7 @@ class AlbumResolver(
         const val FAST_BPS = 128L * 1024
         const val OPEN_TIMEOUT_SECS = 45
         const val RETRY_MISSING_MS = 24L * 60 * 60 * 1000
+        const val RETRY_FAILED_MS = 10L * 60 * 1000
         val NUMBER = Regex("""^(?:(\d)[-._ ])?(\d{1,3})(?:\D|$)""")
         val DISC = Regex("""(?i)(?:cd|disc|disk)\s*(\d+)""")
 

@@ -45,8 +45,11 @@ data class SavedQueue(val tracks: List<Track>, val position: SavedPosition)
 /** A torrent the app streamed from: [link] adds it again after a restart. */
 data class StoredTorrent(val infoHash: String, val link: String, val name: String)
 
-/** What the resolver found for a catalog item: a torrent, or that none fits. */
-data class Finding(val found: Boolean, val infoHash: String?, val checkedAtMs: Long)
+/**
+ * What the resolver found for a catalog item: a torrent, or that none fits. [searchFailed]
+ * means the miss came from a failed search or silent torrents, not from no fitting result.
+ */
+data class Finding(val found: Boolean, val infoHash: String?, val checkedAtMs: Long, val searchFailed: Boolean = false)
 
 /** How far the resolver got with one candidate torrent. */
 enum class CandidateState { Untried, Chosen, Fits, Unfit, Unreachable, Stalled }
@@ -321,7 +324,15 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun forgetTorrent(infoHash: String) = stream.forgetTorrent(infoHash)
 
     fun saveFinding(id: MediaId, finding: Finding) = stream.saveResolution(
-        Resolution(id.value, if (finding.found) "found" else "missing", finding.infoHash, finding.checkedAtMs),
+        Resolution(
+            id.value,
+            when {
+                finding.found -> "found"
+                finding.searchFailed -> "failed"
+                else -> "missing"
+            },
+            finding.infoHash, finding.checkedAtMs,
+        ),
     )
 
     fun finding(id: MediaId): Finding? = stream.resolution(id.value).executeAsOneOrNull()?.toFinding()
@@ -362,7 +373,7 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Fires when any item's sources change, for availability badges. */
     fun sourcesChanged(): Flow<Unit> = stream.cacheEntries().asFlow().map { }
 
-    private fun Resolution.toFinding() = Finding(state == "found", info_hash, checked_at)
+    private fun Resolution.toFinding() = Finding(state == "found", info_hash, checked_at, searchFailed = state == "failed")
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : CatalogItem> Query<Item>.listFlow(): Flow<List<T>> =

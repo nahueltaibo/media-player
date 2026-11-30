@@ -6,7 +6,8 @@ CREATE TABLE torrent (
     added_at INTEGER NOT NULL
 );
 
--- What the resolver last found for a catalog album or track: state is found or missing.
+-- What the resolver last found for a catalog album or track: state is found, missing (no fit)
+-- or failed (the search failed or no torrent answered).
 CREATE TABLE resolution (
     item_id TEXT NOT NULL PRIMARY KEY,
     state TEXT NOT NULL,

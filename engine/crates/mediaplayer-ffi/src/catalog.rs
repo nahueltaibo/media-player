@@ -8,10 +8,13 @@
 // UniFFI hands exported functions owned strings.
 #![allow(clippy::needless_pass_by_value)]
 
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
+
+use crate::catalog_cache::DiskCache;
 
 const API: &str = "https://musicbrainz.org/ws/2";
 const COVERS: &str = "https://coverartarchive.org/release-group";
@@ -20,6 +23,12 @@ const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SPACING: Duration = Duration::from_millis(1100);
 const RETRIES: u32 = 3;
 const TIMEOUT: Duration = Duration::from_secs(45);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+// How long a cached answer is used without asking again; an older one still serves when
+// the catalog fails.
+const SEARCH_FRESH: Duration = DAY;
+const ALBUMS_FRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const ALBUM_FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Why a catalog call failed. Every message is safe to show.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -312,6 +321,7 @@ pub struct Catalog {
     last: tokio::sync::Mutex<Option<Instant>>,
     /// Bumped by every search: a search holding an older number gives up its place.
     searches: tokio::sync::watch::Sender<u64>,
+    cache: Option<DiskCache>,
 }
 
 impl std::fmt::Debug for Catalog {
@@ -322,14 +332,19 @@ impl std::fmt::Debug for Catalog {
 
 #[uniffi::export]
 impl Catalog {
-    /// A client with its own small runtime.
+    /// A client with its own small runtime, keeping answers under `cache_dir` when given.
     ///
     /// # Errors
     ///
     /// [`CatalogError::Failed`] if the HTTP client can't start.
     #[uniffi::constructor]
-    pub fn new() -> Result<Arc<Self>, CatalogError> {
-        Self::build(API.to_owned(), SPACING, TIMEOUT)
+    pub fn new(cache_dir: Option<String>) -> Result<Arc<Self>, CatalogError> {
+        Self::build(
+            API.to_owned(),
+            SPACING,
+            TIMEOUT,
+            cache_dir.map(PathBuf::from),
+        )
     }
 
     /// Drops any search still queued or waiting for an answer.
@@ -350,14 +365,24 @@ impl Catalog {
             *g += 1;
             mine = *g;
         });
-        let query = query.trim();
+        // Searches ignore case and spacing, so one cache entry serves every spelling.
+        let query = query
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let query = query.as_str();
         if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
             return Err(CatalogError::Refused {
                 reason: "Type an artist's name.".to_owned(),
             });
         }
-        let list: ArtistList =
-            self.get("artist", &[("query", query), ("limit", "25")], Some(mine))?;
+        let list: ArtistList = self.get(
+            "artist",
+            &[("query", query), ("limit", "25")],
+            Some(mine),
+            SEARCH_FRESH,
+        )?;
         Ok(list
             .artists
             .into_iter()
@@ -386,6 +411,7 @@ impl Catalog {
                 ("limit", "100"),
             ],
             None,
+            ALBUMS_FRESH,
         )?;
         Ok(albums(list.groups))
     }
@@ -407,6 +433,7 @@ impl Catalog {
                 ("limit", "25"),
             ],
             None,
+            ALBUM_FRESH,
         )?;
         album_detail(id, list).ok_or_else(|| failed("The catalog lists no tracks for this album."))
     }
@@ -460,7 +487,15 @@ fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, CatalogError>
 }
 
 impl Catalog {
-    fn build(api: String, spacing: Duration, timeout: Duration) -> Result<Arc<Self>, CatalogError> {
+    fn build(
+        api: String,
+        spacing: Duration,
+        timeout: Duration,
+        cache_dir: Option<PathBuf>,
+    ) -> Result<Arc<Self>, CatalogError> {
+        if let Some(dir) = cache_dir.clone() {
+            std::thread::spawn(move || DiskCache::prune(&dir, SystemTime::now()));
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -478,18 +513,41 @@ impl Catalog {
             spacing,
             last: tokio::sync::Mutex::new(None),
             searches: tokio::sync::watch::Sender::new(0),
+            cache: cache_dir.map(DiskCache::new),
         }))
     }
 
-    /// A search passes its number so a newer search drops it, queued or in flight.
+    fn address(&self, path: &str, params: &[(&str, &str)]) -> Result<url::Url, CatalogError> {
+        url::Url::parse_with_params(
+            &format!("{}/{path}", self.api),
+            params.iter().copied().chain([("fmt", "json")]),
+        )
+        .map_err(|_| failed("bad catalog address"))
+    }
+
+    /// A cached answer younger than `fresh_for` skips the network; an older one serves when
+    /// the network fails. A search passes its number so a newer search drops it, queued or in
+    /// flight.
     fn get<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
         params: &[(&str, &str)],
         search: Option<u64>,
+        fresh_for: Duration,
     ) -> Result<T, CatalogError> {
-        self.runtime.block_on(async {
-            let fetch = self.fetch(path, params);
+        let url = self.address(path, params)?;
+        let cached = self
+            .cache
+            .as_ref()
+            .and_then(|c| c.get(url.as_str(), SystemTime::now()));
+        if let Some(entry) = &cached
+            && entry.age < fresh_for
+            && let Ok(value) = parse(&entry.body)
+        {
+            return Ok(value);
+        }
+        let answer = self.runtime.block_on(async {
+            let fetch = self.fetch(&url);
             let Some(mine) = search else {
                 return fetch.await;
             };
@@ -499,20 +557,24 @@ impl Catalog {
                 _ = newer.wait_for(|g| *g != mine) => Err(CatalogError::Superseded),
                 answer = fetch => answer,
             }
-        })
+        });
+        match answer {
+            Ok(body) => {
+                let value = parse(&body)?;
+                if let Some(cache) = &self.cache {
+                    cache.put(url.as_str(), &body, SystemTime::now());
+                }
+                Ok(value)
+            }
+            Err(e @ CatalogError::Failed { .. }) => {
+                cached.and_then(|entry| parse(&entry.body).ok()).ok_or(e)
+            }
+            Err(e) => Err(e),
+        }
     }
 
-    async fn fetch<T: serde::de::DeserializeOwned>(
-        &self,
-        path: &str,
-        params: &[(&str, &str)],
-    ) -> Result<T, CatalogError> {
+    async fn fetch(&self, url: &url::Url) -> Result<Vec<u8>, CatalogError> {
         let mut last = self.last.lock().await;
-        let url = url::Url::parse_with_params(
-            &format!("{}/{path}", self.api),
-            params.iter().copied().chain([("fmt", "json")]),
-        )
-        .map_err(|_| failed("bad catalog address"))?;
         // A busy answer (503) means slow down: wait longer each time, then give up.
         let mut wait = self.spacing;
         let mut busy = 0;
@@ -522,8 +584,8 @@ impl Catalog {
                 tokio::time::sleep(wait.saturating_sub(at.elapsed())).await;
             }
             *last = Some(Instant::now());
-            match self.attempt(&url).await {
-                Ok(body) => return parse(&body),
+            match self.attempt(url).await {
+                Ok(body) => return Ok(body),
                 Err(Miss::Busy) if busy < RETRIES => {
                     busy += 1;
                     wait *= 2;
@@ -658,7 +720,73 @@ mod tests {
     }
 
     fn quick(api: String) -> Arc<Catalog> {
-        Catalog::build(api, Duration::from_millis(10), Duration::from_millis(300)).unwrap()
+        cached(api, None)
+    }
+
+    fn cached(api: String, dir: Option<PathBuf>) -> Arc<Catalog> {
+        Catalog::build(
+            api,
+            Duration::from_millis(10),
+            Duration::from_millis(300),
+            dir,
+        )
+        .unwrap()
+    }
+
+    fn dead() -> String {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        format!("http://127.0.0.1:{port}/ws/2")
+    }
+
+    #[test]
+    fn a_fresh_cached_answer_skips_the_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api, seen) = stub(|_, _| Duration::ZERO);
+        let catalog = cached(api, Some(dir.path().to_owned()));
+        assert!(catalog.search_artists("Ricardo  Arjona".to_owned()).is_ok());
+        assert!(catalog.search_artists("ricardo arjona".to_owned()).is_ok());
+        assert!(catalog.artist_albums(ARTIST.to_owned()).is_ok());
+        assert!(catalog.artist_albums(ARTIST.to_owned()).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_expired_answer_serves_while_the_catalog_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = cached(dead(), Some(dir.path().to_owned()));
+        let url = catalog
+            .address(
+                "release-group",
+                &[
+                    ("artist", ARTIST),
+                    ("type", "album|ep|single"),
+                    ("limit", "100"),
+                ],
+            )
+            .unwrap();
+        let body = br#"{"release-groups":[{"id":"g","title":"Pies Descalzos"}]}"#;
+        let old = SystemTime::now() - 3 * ALBUMS_FRESH;
+        DiskCache::new(dir.path().to_owned()).put(url.as_str(), body, old);
+        let albums = catalog.artist_albums(ARTIST.to_owned()).unwrap();
+        assert_eq!(albums[0].title, "Pies Descalzos");
+    }
+
+    #[test]
+    fn an_expired_answer_is_fetched_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api, seen) = stub(|_, _| Duration::ZERO);
+        let catalog = cached(api, Some(dir.path().to_owned()));
+        let url = catalog
+            .address("artist", &[("query", "arjona"), ("limit", "25")])
+            .unwrap();
+        let old = SystemTime::now() - 2 * SEARCH_FRESH;
+        DiskCache::new(dir.path().to_owned()).put(url.as_str(), br#"{"artists":[]}"#, old);
+        assert!(catalog.search_artists("arjona".to_owned()).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     fn reason(result: Result<Vec<CatalogArtist>, CatalogError>) -> String {
@@ -715,12 +843,7 @@ mod tests {
 
     #[test]
     fn an_unreachable_catalog_says_check_the_connection() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let catalog = quick(format!("http://127.0.0.1:{port}/ws/2"));
+        let catalog = quick(dead());
         let why = reason(catalog.search_artists("arjona".to_owned()));
         assert!(why.contains("Check the connection"), "{why}");
     }
@@ -734,11 +857,11 @@ mod tests {
     #[test]
     fn a_queued_search_is_dropped_unsent_when_a_newer_one_arrives() {
         let (api, seen) = stub(|_, line| slow(line, Duration::from_millis(600)));
-        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT).unwrap();
+        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT, None).unwrap();
         // Holds the queue: the artist id stands in for a slow artist page.
         let busy = {
             let c = Arc::clone(&catalog);
-            std::thread::spawn(move || c.get::<GroupList>("slow", &[("artist", ARTIST)], None))
+            std::thread::spawn(move || c.get::<GroupList>("slow", &[("artist", ARTIST)], None, DAY))
         };
         std::thread::sleep(Duration::from_millis(100));
         let stale = {
@@ -757,7 +880,7 @@ mod tests {
     #[test]
     fn a_newer_search_ends_one_in_flight_and_frees_the_queue() {
         let (api, _) = stub(|_, line| slow(line, Duration::from_secs(10)));
-        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT).unwrap();
+        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT, None).unwrap();
         let started = Instant::now();
         let stale = {
             let c = Arc::clone(&catalog);

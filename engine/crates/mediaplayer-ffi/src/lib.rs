@@ -12,6 +12,7 @@ mod audio;
 #[cfg(not(target_os = "android"))]
 mod audio_stream;
 mod catalog;
+mod catalog_cache;
 mod network;
 mod stream;
 pub use audio::{AudioError, AudioOutput, AudioStatus};

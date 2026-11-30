@@ -159,4 +159,5 @@ expect fun startStreaming(dataDir: String, privacy: PrivacyMode = PrivacyMode.Di
 /** The first server of a WireGuard configuration. Throws [StreamException] saying what is wrong. */
 expect fun checkWireGuard(config: String): String?
 
-expect fun openMusicCatalog(): MusicCatalog
+/** Opens the catalog, keeping its answers under [cacheDir] so pages already seen load offline. */
+expect fun openMusicCatalog(cacheDir: String? = null): MusicCatalog

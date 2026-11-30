@@ -63,7 +63,7 @@ fun main() {
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
-        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules, privacy)
+        StreamingServices(it, openMusicCatalog(File(dataDir, "catalog").absolutePath), sources, resolver, cache, keeper, follower, rules, privacy)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }

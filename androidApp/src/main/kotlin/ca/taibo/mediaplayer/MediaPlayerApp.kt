@@ -65,7 +65,7 @@ class MediaPlayerApp : Application() {
             val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
             val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
-            streaming = StreamingServices(engine, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules, privacy)
+            streaming = StreamingServices(engine, openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath), sources, resolver, cache, keeper, follower, rules, privacy)
             rules.follow(scope)
             follower.follow(player, scope)
             keeper.follow(scope)

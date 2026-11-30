@@ -149,8 +149,8 @@ actual fun startStreaming(dataDir: String, privacy: PrivacyMode): Streaming = tr
     throw EngineUnavailableException(e)
 }
 
-actual fun openMusicCatalog(): MusicCatalog = try {
-    NativeCatalog(Catalog())
+actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
+    NativeCatalog(Catalog(cacheDir))
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)
 }

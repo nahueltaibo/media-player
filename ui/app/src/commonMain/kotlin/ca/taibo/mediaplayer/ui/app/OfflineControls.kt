@@ -44,7 +44,7 @@ internal fun KeepOfflineButton(key: String, services: AppServices) {
 internal fun OfflineStatus(key: String, tracks: List<Track>, services: AppServices, modifier: Modifier = Modifier) {
     val keeper = services.streaming?.keeper
     val kept by remember(key) { keeper?.isKept(key) ?: flowOf(false) }.collectAsState(false)
-    val changes by remember { services.library.sourcesChanged() }.collectAsState(Unit)
+    val changes by remember { services.library.sourcesChanged() }.collectAsState(0L)
     var progress by remember(key) { mutableStateOf<OfflineProgress?>(null) }
     LaunchedEffect(kept, tracks, changes) {
         progress = if (kept && keeper != null) withContext(Dispatchers.IO) { keeper.progress(tracks) } else null

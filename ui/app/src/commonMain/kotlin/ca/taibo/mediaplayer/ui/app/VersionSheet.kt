@@ -145,12 +145,14 @@ private fun VersionRow(version: TorrentCandidate, working: Boolean, enabled: Boo
 
 private fun describe(v: TorrentCandidate): String = when (v.state) {
     CandidateState.Chosen -> "In use"
-    CandidateState.Fits -> "${v.matched ?: 0} songs matched, slow"
-    CandidateState.Unfit -> "Only ${v.matched ?: 0} songs matched"
+    CandidateState.Fits -> songs(v.matched) + " matched"
+    CandidateState.Unfit -> "Only " + songs(v.matched) + " matched"
     CandidateState.Unreachable -> "No peer answered"
     CandidateState.Stalled -> "Stalled while playing"
     CandidateState.Untried -> "Not tried"
 }
+
+private fun songs(n: Int?) = if (n == 1) "1 song" else "${n ?: 0} songs"
 
 private fun size(bytes: Long): String {
     val mb = bytes / (1L shl 20)

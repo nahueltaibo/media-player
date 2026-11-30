@@ -22,6 +22,7 @@ import app.cash.sqldelight.coroutines.mapToOne
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 
 /** Saved playback position of one item. */
 data class PlaybackProgress(val positionMs: Long, val durationMs: Long?, val played: Boolean, val updatedAtMs: Long)
@@ -378,8 +379,11 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Info hashes whose torrent still has to serve a file that isn't cached yet. */
     fun torrentsInUse(): Set<String> = stream.torrentsInUse().executeAsList().toSet()
 
-    /** Fires when any item's sources change, for availability badges. */
-    fun sourcesChanged(): Flow<Unit> = stream.cacheEntries().asFlow().map { }
+    /**
+     * Counts changes to any item's sources, for availability badges. A count, not Unit, so
+     * Compose state sees each change as a new value.
+     */
+    fun sourcesChanged(): Flow<Long> = stream.cacheEntries().asFlow().runningFold(0L) { n, _ -> n + 1 }
 
     private fun Resolution.toFinding() = Finding(state == "found", info_hash, checked_at, searchFailed = state == "failed")
 

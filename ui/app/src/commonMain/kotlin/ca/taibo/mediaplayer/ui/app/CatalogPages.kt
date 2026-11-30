@@ -56,7 +56,6 @@ import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -183,7 +182,7 @@ private fun CatalogAlbumPage(
     val saved = load(route.id) { services.library.saveCatalogAlbum(streaming.catalog.album(route.id), services.now()) }
     var availability by remember(route) { mutableStateOf<AlbumAvailability>(AlbumAvailability.Unknown) }
     // A cached download changes a badge from Ready to stream to Downloaded.
-    val changes by remember { services.library.sourcesChanged().drop(1) }.collectAsState(Unit)
+    val changes by remember { services.library.sourcesChanged() }.collectAsState(0L)
     LaunchedEffect(saved, changes) {
         val (album, tracks) = (saved as? Load.Done)?.value ?: return@LaunchedEffect
         availability = withContext(Dispatchers.IO) { streaming.resolver.availability(album, tracks) }

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard
@@ -139,8 +140,10 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
     val album = remember(route) { services.library.item(route.id) as? Album }
     val tracks by remember(route) { services.library.tracksOf(route.id) }.collectAsState(emptyList())
     val c = AppTheme.colors
+    // Local albums are on the device already; catalog ones can be kept offline.
+    val key = OfflineKey.album(route.id).takeIf { CatalogIds.isCatalog(route.id) }
     LazyColumn(contentPadding = padding) {
-        item { PageBar("", navigator) }
+        item { PageBar("", navigator) { key?.let { KeepOfflineButton(it, services) } } }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.screen), horizontalAlignment = Alignment.CenterHorizontally) {
                 Artwork(album?.artworkUrl, Modifier.fillMaxWidth(0.7f).aspectRatio(1f), RoundedCornerShape(8.dp))
@@ -154,6 +157,11 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
                         if (artist != null) navigator.open(Route.Artist(artist, album.artistName ?: ""))
                     }.padding(vertical = Space.xs),
                 )
+            }
+        }
+        if (key != null) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { OfflineStatus(key, tracks, services) }
             }
         }
         item { PlayButtons(tracks, services, Modifier.padding(vertical = Space.m)) }

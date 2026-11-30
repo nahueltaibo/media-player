@@ -60,7 +60,7 @@ class MediaPlayerApp : Application() {
             streaming = StreamingServices(
                 engine, openMusicCatalog(), sources, AlbumResolver(library, engine, sources, System::currentTimeMillis), cache,
             )
-            StreamFollower(engine, sources, cache).follow(player, scope)
+            StreamFollower(engine, sources, cache, System::currentTimeMillis).follow(player, scope)
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)

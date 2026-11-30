@@ -178,7 +178,7 @@ class StreamingTest {
         engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
         resolver.resolve(album, tracks)
         val cache = MediaCache(library, engine, files, { clock })
-        val follower = StreamFollower(engine, sources, cache)
+        val follower = StreamFollower(engine, sources, cache) { clock }
         val state = PlayerState(queue = listOf(QueueEntry(1, tracks[0])), index = 0, playing = true)
 
         follower.step(state)
@@ -194,6 +194,31 @@ class StreamingTest {
         assertEquals(TrackAvailability.Downloaded, (resolver.availability(album, tracks) as AlbumAvailability.Known).tracks[tracks[0].id])
         follower.step(PlayerState())
         assertEquals(1, engine.stopped)
+    }
+
+    @Test
+    fun followerDownloadsTheNextTwoStreamedTracksAndCachesThem() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.torrentsByLink["magnet:good"] = torrent
+        engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
+        resolver.resolve(album, tracks)
+        val cache = MediaCache(library, engine, files, { clock })
+        val follower = StreamFollower(engine, sources, cache) { clock }
+        val queue = tracks.mapIndexed { i, t -> QueueEntry(i.toLong(), t) }
+        val state = PlayerState(queue = queue, index = 0, playing = true)
+
+        follower.step(state)
+        follower.ahead(state)
+        assertEquals(listOf("hash1" to 1, "hash1" to 2, "hash1" to 3), engine.downloads)
+        // Asked once: the next round finds them pending.
+        follower.ahead(state)
+        assertEquals(3, engine.downloads.size)
+
+        engine.progress["hash1" to 2] = 100
+        files.files["/engine/hash1/2.flac"] = 100
+        follower.collect()
+        assertIs<Playable.Local>(sources.playable(tracks[1].id))
+        assertIs<Playable.Stream>(sources.playable(tracks[2].id))
     }
 
     @Test

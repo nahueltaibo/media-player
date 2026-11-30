@@ -19,7 +19,7 @@ kotlin {
             api(project(":ui:design"))
             api(project(":core:library"))
             api(project(":core:playback"))
-            implementation(libs.compose.backhandler)
+            implementation(libs.navigationevent.compose)
             implementation(libs.coil.compose)
             implementation(libs.reorderable)
         }

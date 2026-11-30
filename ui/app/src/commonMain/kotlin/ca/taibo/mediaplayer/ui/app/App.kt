@@ -26,9 +26,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.graphics.vector.ImageVector
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -46,7 +47,6 @@ enum class Tab(val label: String, val icon: ImageVector, val kinds: Set<MediaKin
 }
 
 /** The app shell. [about] lines describe the build, such as the engine version, in Settings. */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun App(services: AppServices, about: List<String>) {
     var themeMode by rememberSaveable { mutableStateOf(ThemeMode.System) }
@@ -54,7 +54,11 @@ fun App(services: AppServices, about: List<String>) {
     val navigator = remember { Navigator() }
     val playing by services.player.state.collectAsState()
 
-    BackHandler(enabled = navigator.canGoBack) { navigator.back() }
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = navigator.canGoBack,
+        onBackCompleted = navigator::back,
+    )
 
     AppTheme(themeMode) {
         val c = AppTheme.colors

@@ -102,6 +102,8 @@ private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
         catalog.artistAlbums(artistId).map { CatalogAlbum(it.id, it.title, it.year, it.kind, it.coverUrl) }
     }
 
+    override fun cancelSearch() = catalog.cancelSearch()
+
     override fun album(albumId: String) = call {
         val a = catalog.album(albumId)
         CatalogAlbumDetail(
@@ -113,12 +115,11 @@ private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
     private fun <T> call(block: () -> T): T = try {
         block()
     } catch (e: FfiCatalogException) {
-        throw CatalogException(
-            when (e) {
-                is FfiCatalogException.Refused -> e.reason
-                is FfiCatalogException.Failed -> e.reason
-            },
-        )
+        throw when (e) {
+            is FfiCatalogException.Refused -> CatalogException(e.reason)
+            is FfiCatalogException.Failed -> CatalogException(e.reason)
+            is FfiCatalogException.Superseded -> CatalogSupersededException()
+        }
     }
 }
 

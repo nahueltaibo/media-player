@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.engine.CatalogAlbum
 import ca.taibo.mediaplayer.engine.CatalogArtist
+import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.streaming.AlbumAvailability
 import ca.taibo.mediaplayer.streaming.CatalogIds
@@ -73,7 +75,10 @@ private fun <T> load(key: Any, block: () -> T): Load<T> {
     var state by remember(key) { mutableStateOf<Load<T>>(Load.Loading) }
     LaunchedEffect(key) {
         state = withContext(Dispatchers.IO) {
-            runCatching { Load.Done(block()) }.getOrElse { Load.Failed(it.message ?: "Something went wrong.") }
+            runCatching<Load<T>> { Load.Done(block()) }.getOrElse {
+                // A newer search is already on its way; its answer replaces this one.
+                if (it is CatalogSupersededException) Load.Loading else Load.Failed(it.message ?: "Something went wrong.")
+            }
         }
     }
     return state
@@ -100,6 +105,8 @@ private fun CatalogSearchPage(streaming: StreamingServices, navigator: Navigator
         submitted = query.trim()
     }
     val results = if (submitted.length >= 2) load(submitted) { streaming.catalog.searchArtists(submitted) } else null
+    // Leaving the page frees the queue for the artist or album page that comes next.
+    DisposableEffect(Unit) { onDispose { streaming.catalog.cancelSearch() } }
     LazyColumn(contentPadding = padding) {
         item { PageBar("Search artists", navigator) }
         item {

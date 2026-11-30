@@ -35,6 +35,9 @@ pub enum CatalogError {
         /// A sentence the app can show.
         reason: String,
     },
+    /// A newer search replaced this one before it was answered; nothing to show.
+    #[error("A newer search replaced this one.")]
+    Superseded,
 }
 
 fn failed(reason: &str) -> CatalogError {
@@ -303,7 +306,11 @@ fn album_detail(group: &str, list: ReleaseList) -> Option<CatalogAlbumDetail> {
 pub struct Catalog {
     runtime: tokio::runtime::Runtime,
     client: reqwest::Client,
+    api: String,
+    spacing: Duration,
     last: tokio::sync::Mutex<Option<Instant>>,
+    /// Bumped by every search: a search holding an older number gives up its place.
+    searches: tokio::sync::watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for Catalog {
@@ -321,21 +328,12 @@ impl Catalog {
     /// [`CatalogError::Failed`] if the HTTP client can't start.
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, CatalogError> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| failed("The catalog client didn't start."))?;
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| failed("The catalog client didn't start."))?;
-        Ok(Arc::new(Self {
-            runtime,
-            client,
-            last: tokio::sync::Mutex::new(None),
-        }))
+        Self::build(API.to_owned(), SPACING)
+    }
+
+    /// Drops any search still queued or waiting for an answer.
+    pub fn cancel_search(&self) {
+        self.searches.send_modify(|g| *g += 1);
     }
 
     /// Artists whose name matches `query`, best match first.
@@ -343,15 +341,22 @@ impl Catalog {
     /// # Errors
     ///
     /// [`CatalogError::Refused`] for an empty query, [`CatalogError::Failed`] when the catalog
-    /// doesn't answer.
+    /// doesn't answer, [`CatalogError::Superseded`] when a later search or
+    /// [`Catalog::cancel_search`] replaced this one first.
     pub fn search_artists(&self, query: String) -> Result<Vec<CatalogArtist>, CatalogError> {
+        let mut mine = 0;
+        self.searches.send_modify(|g| {
+            *g += 1;
+            mine = *g;
+        });
         let query = query.trim();
         if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
             return Err(CatalogError::Refused {
                 reason: "Type an artist's name.".to_owned(),
             });
         }
-        let list: ArtistList = self.get("artist", &[("query", query), ("limit", "25")])?;
+        let list: ArtistList =
+            self.get("artist", &[("query", query), ("limit", "25")], Some(mine))?;
         Ok(list
             .artists
             .into_iter()
@@ -379,6 +384,7 @@ impl Catalog {
                 ("type", "album|ep|single"),
                 ("limit", "100"),
             ],
+            None,
         )?;
         Ok(albums(list.groups))
     }
@@ -399,6 +405,7 @@ impl Catalog {
                 ("status", "official"),
                 ("limit", "25"),
             ],
+            None,
         )?;
         album_detail(id, list).ok_or_else(|| failed("The catalog lists no tracks for this album."))
     }
@@ -423,37 +430,78 @@ async fn read_json<T: serde::de::DeserializeOwned>(
 }
 
 impl Catalog {
+    fn build(api: String, spacing: Duration) -> Result<Arc<Self>, CatalogError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| failed("The catalog client didn't start."))?;
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| failed("The catalog client didn't start."))?;
+        Ok(Arc::new(Self {
+            runtime,
+            client,
+            api,
+            spacing,
+            last: tokio::sync::Mutex::new(None),
+            searches: tokio::sync::watch::Sender::new(0),
+        }))
+    }
+
+    /// A search passes its number so a newer search drops it, queued or in flight.
     fn get<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
         params: &[(&str, &str)],
+        search: Option<u64>,
     ) -> Result<T, CatalogError> {
         self.runtime.block_on(async {
-            let mut last = self.last.lock().await;
-            let url = url::Url::parse_with_params(
-                &format!("{API}/{path}"),
-                params.iter().copied().chain([("fmt", "json")]),
-            )
-            .map_err(|_| failed("bad catalog address"))?;
-            // A busy answer (503) means slow down: wait longer each time, then give up.
-            let mut wait = SPACING;
-            for attempt in 0..=RETRIES {
-                if let Some(at) = *last {
-                    tokio::time::sleep(wait.saturating_sub(at.elapsed())).await;
-                }
-                *last = Some(Instant::now());
-                let response = self.client.get(url.clone()).send().await.map_err(|_| {
+            let fetch = self.fetch(path, params);
+            let Some(mine) = search else {
+                return fetch.await;
+            };
+            let mut newer = self.searches.subscribe();
+            tokio::select! {
+                biased;
+                _ = newer.wait_for(|g| *g != mine) => Err(CatalogError::Superseded),
+                answer = fetch => answer,
+            }
+        })
+    }
+
+    async fn fetch<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        params: &[(&str, &str)],
+    ) -> Result<T, CatalogError> {
+        let mut last = self.last.lock().await;
+        let url = url::Url::parse_with_params(
+            &format!("{}/{path}", self.api),
+            params.iter().copied().chain([("fmt", "json")]),
+        )
+        .map_err(|_| failed("bad catalog address"))?;
+        // A busy answer (503) means slow down: wait longer each time, then give up.
+        let mut wait = self.spacing;
+        for attempt in 0..=RETRIES {
+            if let Some(at) = *last {
+                tokio::time::sleep(wait.saturating_sub(at.elapsed())).await;
+            }
+            *last = Some(Instant::now());
+            let response =
+                self.client.get(url.clone()).send().await.map_err(|_| {
                     failed("The music catalog didn't answer. Check the connection.")
                 })?;
-                match response.status().as_u16() {
-                    200 => return read_json(response).await,
-                    503 if attempt < RETRIES => wait *= 2,
-                    503 => return Err(failed("The music catalog is busy. Try again in a moment.")),
-                    _ => return Err(failed("The music catalog refused the request.")),
-                }
+            match response.status().as_u16() {
+                200 => return read_json(response).await,
+                503 if attempt < RETRIES => wait *= 2,
+                503 => return Err(failed("The music catalog is busy. Try again in a moment.")),
+                _ => return Err(failed("The music catalog refused the request.")),
             }
-            Err(failed("The music catalog is busy. Try again in a moment."))
-        })
+        }
+        Err(failed("The music catalog is busy. Try again in a moment."))
     }
 }
 
@@ -507,5 +555,94 @@ mod tests {
         assert_eq!(detail.tracks[0].duration_ms, Some(67000));
         assert_eq!(detail.tracks[1].number, 2);
         assert_eq!(detail.tracks[1].artist, "Pink Floyd");
+    }
+
+    /// A local stand-in for `MusicBrainz` that logs each request's query string. Paths whose
+    /// query contains `slow` answer after `slow`.
+    fn stub(slow: Duration) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/ws/2", listener.local_addr().unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let log = Arc::clone(&log);
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0];
+                    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                        head.push(byte[0]);
+                    }
+                    let line = String::from_utf8_lossy(&head)
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .to_owned();
+                    log.lock().unwrap().push(line.clone());
+                    if line.contains("slow") {
+                        std::thread::sleep(slow);
+                    }
+                    let body = r#"{"artists":[],"release-groups":[]}"#;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        (api, seen)
+    }
+
+    const ARTIST: &str = "83d91898-7763-47d7-b03b-b92132375c47";
+
+    fn sent(seen: &std::sync::Mutex<Vec<String>>, needle: &str) -> bool {
+        seen.lock().unwrap().iter().any(|l| l.contains(needle))
+    }
+
+    #[test]
+    fn a_queued_search_is_dropped_unsent_when_a_newer_one_arrives() {
+        let (api, seen) = stub(Duration::from_millis(600));
+        let catalog = Catalog::build(api, Duration::from_millis(10)).unwrap();
+        // Holds the queue: the artist id stands in for a slow artist page.
+        let busy = {
+            let c = Arc::clone(&catalog);
+            std::thread::spawn(move || c.get::<GroupList>("slow", &[("artist", ARTIST)], None))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        let stale = {
+            let c = Arc::clone(&catalog);
+            std::thread::spawn(move || c.search_artists("ricardo".to_owned()))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        let latest = catalog.search_artists("ricardo arjona".to_owned());
+        assert!(busy.join().unwrap().is_ok());
+        assert_eq!(stale.join().unwrap(), Err(CatalogError::Superseded));
+        assert!(latest.is_ok());
+        assert!(!sent(&seen, "query=ricardo&"));
+        assert!(sent(&seen, "query=ricardo+arjona"));
+    }
+
+    #[test]
+    fn a_newer_search_ends_one_in_flight_and_frees_the_queue() {
+        let (api, _) = stub(Duration::from_secs(10));
+        let catalog = Catalog::build(api, Duration::from_millis(10)).unwrap();
+        let started = Instant::now();
+        let stale = {
+            let c = Arc::clone(&catalog);
+            std::thread::spawn(move || c.search_artists("slow".to_owned()))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        let page = {
+            let c = Arc::clone(&catalog);
+            std::thread::spawn(move || c.artist_albums(ARTIST.to_owned()))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        catalog.cancel_search();
+        assert_eq!(stale.join().unwrap(), Err(CatalogError::Superseded));
+        assert!(page.join().unwrap().is_ok());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

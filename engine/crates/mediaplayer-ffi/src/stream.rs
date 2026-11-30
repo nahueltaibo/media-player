@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::network::{NetworkHealth, NetworkSetup};
+
 use torrentplayer_search::{
     CombinedProvider, EmberglowProvider, InternetArchiveProvider, Query, SearchProvider,
 };
@@ -200,6 +202,7 @@ pub struct Streamer {
     published: Mutex<HashMap<(String, usize), String>>,
     current: Mutex<Option<Current>>,
     rules: Mutex<NetworkRules>,
+    network: torrentplayer_net::Network,
 }
 
 impl std::fmt::Debug for Streamer {
@@ -262,13 +265,14 @@ fn buckets(have: &[bool]) -> Vec<u8> {
 
 #[uniffi::export]
 impl Streamer {
-    /// Starts the engine with its files under `data_dir`, and the loopback server.
+    /// Starts the engine with its files under `data_dir`, its traffic going through `network`,
+    /// and the loopback server.
     ///
     /// # Errors
     ///
     /// Returns [`StreamError::Failed`] if the folder, the engine or the server can't start.
     #[uniffi::constructor]
-    pub fn new(data_dir: String) -> Result<Arc<Self>, StreamError> {
+    pub fn new(data_dir: String, network: NetworkSetup) -> Result<Arc<Self>, StreamError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .thread_name("engine")
@@ -278,24 +282,39 @@ impl Streamer {
         let root = PathBuf::from(data_dir);
         let mut config = StreamEngineConfig::new(root.clone());
         config.dht_state_dir = Some(root.clone());
-        let (engine, server) = runtime.block_on(async {
-            let engine = StreamEngine::start(config).await?;
+        let (network, engine, server) = runtime.block_on(async {
+            let network = torrentplayer_net::Network::start(
+                crate::network::config(&network),
+                torrentplayer_net::NetworkOptions::default(),
+            )
+            .await
+            .map_err(|_| EngineError::Unsupported("The network manager didn't start."))?;
+            let engine = StreamEngine::start_with_network(config, Some(network.clone())).await?;
             let server = StreamServer::start(ServerConfig::default())
                 .await
                 .map_err(|_| EngineError::Unsupported("The stream server didn't start."))?;
-            Ok::<_, EngineError>((engine, server))
+            Ok::<_, EngineError>((network, engine, server))
         })?;
         // Some providers' clients need the runtime while they are built.
         let guard = runtime.enter();
+        // Searches go through the privacy mode too: they say what the user looks for.
+        let client = |builder: reqwest::ClientBuilder| {
+            network
+                .configure_http(builder)
+                .ok()
+                .and_then(|b| b.build().ok())
+                .ok_or_else(|| failed("The search client didn't start."))
+        };
+        let address = |url: &str| url::Url::parse(url).map_err(|_| failed("bad search address"));
         let search = CombinedProvider::new(vec![
             Box::new(InternetArchiveProvider::with_client(
-                url::Url::parse(torrentplayer_search::ARCHIVE_BASE_URL)
-                    .map_err(|_| failed("bad archive address"))?,
-                InternetArchiveProvider::client_builder()
-                    .build()
-                    .map_err(|_| failed("The search client didn't start."))?,
+                address(torrentplayer_search::ARCHIVE_BASE_URL)?,
+                client(InternetArchiveProvider::client_builder())?,
             )),
-            Box::new(EmberglowProvider::new().map_err(|e| failed(&e.to_string()))?),
+            Box::new(EmberglowProvider::with_client(
+                address(torrentplayer_search::DEFAULT_BASE_URL)?,
+                client(EmberglowProvider::client_builder())?,
+            )),
         ]);
         drop(guard);
         Ok(Arc::new(Self {
@@ -307,6 +326,7 @@ impl Streamer {
             published: Mutex::new(HashMap::new()),
             current: Mutex::new(None),
             rules: Mutex::new(NetworkRules::default()),
+            network,
         }))
     }
 
@@ -426,6 +446,26 @@ impl Streamer {
             limit(rules.upload_limit_bps),
         ));
         self.apply_rules();
+    }
+
+    /// Switches the privacy mode. Outside direct mode nothing connects until the new mode is
+    /// verified, and torrents keep their progress.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::Failed`] if the network manager has stopped.
+    pub fn set_network(&self, network: NetworkSetup) -> Result<NetworkHealth, StreamError> {
+        let status = self
+            .runtime
+            .block_on(self.engine.apply_network(crate::network::config(&network)))
+            .map_err(|e| failed(&e.to_string()))?;
+        Ok(crate::network::health(&status))
+    }
+
+    /// Where the privacy mode stands now.
+    #[must_use]
+    pub fn network_health(&self) -> NetworkHealth {
+        crate::network::health(&self.network.status())
     }
 
     /// The rules in force.
@@ -661,6 +701,7 @@ impl Drop for Streamer {
     fn drop(&mut self) {
         *self.current() = None;
         self.runtime.block_on(self.engine.shutdown());
+        self.network.shutdown();
     }
 }
 
@@ -705,7 +746,11 @@ mod tests {
     #[test]
     fn rules_apply_to_the_engine_and_default_to_uploading() {
         let dir = tempfile::tempdir().unwrap();
-        let streamer = Streamer::new(dir.path().to_string_lossy().into_owned()).unwrap();
+        let streamer = Streamer::new(
+            dir.path().to_string_lossy().into_owned(),
+            NetworkSetup::Direct,
+        )
+        .unwrap();
         assert_eq!(streamer.rules().upload, UploadPolicy::Always);
         let rules = NetworkRules {
             downloads_paused: true,
@@ -715,6 +760,26 @@ mod tests {
         };
         streamer.set_rules(rules);
         assert_eq!(streamer.rules(), rules);
+    }
+
+    #[test]
+    fn nothing_connects_while_the_proxy_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = NetworkSetup::Socks5 {
+            host: "127.0.0.1".into(),
+            port: 9,
+            username: None,
+            password: None,
+        };
+        let streamer = Streamer::new(dir.path().to_string_lossy().into_owned(), proxy).unwrap();
+        let health = streamer.network_health();
+        assert_eq!(health.mode, "socks5");
+        assert!(!health.traffic_allowed);
+        assert!(streamer.search("Glenn Miller".into(), true).is_err());
+
+        let direct = streamer.set_network(NetworkSetup::Direct).unwrap();
+        assert_eq!(direct.state, "direct");
+        assert!(direct.traffic_allowed);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamRules
@@ -19,6 +20,8 @@ class AppServices(
     val player: Player,
     /** Shows the system folder picker; null when the user cancels. */
     val pickFolder: suspend () -> String?,
+    /** Shows the system file picker and returns the small text file chosen; null when cancelled. */
+    val pickTextFile: suspend () -> String? = { null },
     /** A short name for a folder, for Settings. */
     val folderLabel: (String) -> String,
     val now: () -> Long,
@@ -36,4 +39,5 @@ class StreamingServices(
     val keeper: OfflineKeeper,
     val follower: StreamFollower,
     val rules: StreamRules,
+    val privacy: PrivacySettings,
 )

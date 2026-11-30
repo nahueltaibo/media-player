@@ -161,7 +161,10 @@ internal fun SettingsSheet(
                 }
             }
 
-            services.streaming?.let { NetworkSettings(it.rules) }
+            services.streaming?.let {
+                NetworkSettings(it.rules)
+                PrivacySection(services, it)
+            }
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

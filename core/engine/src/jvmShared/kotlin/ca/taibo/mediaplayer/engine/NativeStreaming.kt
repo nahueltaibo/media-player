@@ -3,7 +3,10 @@ package ca.taibo.mediaplayer.engine
 import ca.taibo.mediaplayer.engine.ffi.Catalog
 import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
+import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
+import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
 import ca.taibo.mediaplayer.engine.ffi.Streamer
+import ca.taibo.mediaplayer.engine.ffi.checkWireguard as ffiCheckWireguard
 import ca.taibo.mediaplayer.engine.ffi.TorrentFile
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
 import ca.taibo.mediaplayer.engine.ffi.UploadPolicy as FfiUploadPolicy
@@ -68,6 +71,10 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
         }
     }
 
+    override fun setPrivacy(mode: PrivacyMode) = call { streamer.setNetwork(mode.toSetup()).toHealth() }
+
+    override fun networkHealth() = streamer.networkHealth().toHealth()
+
     override fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int> =
         matchTrackFiles(
             title, torrentTitle,
@@ -118,8 +125,23 @@ private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
 /** The generated engine object behind [this], for the desktop's audio output to stream from. */
 fun Streaming.nativeStreamer(): Streamer? = (this as? NativeStreaming)?.streamer
 
-actual fun startStreaming(dataDir: String): Streaming = try {
-    NativeStreaming(Streamer(dataDir))
+private fun PrivacyMode.toSetup(): NetworkSetup = when (this) {
+    PrivacyMode.Direct -> NetworkSetup.Direct
+    is PrivacyMode.Socks5 -> NetworkSetup.Socks5(host, port.coerceIn(0, 65_535).toUShort(), username, password)
+    is PrivacyMode.WireGuard -> NetworkSetup.WireGuard(config)
+    is PrivacyMode.Hold -> NetworkSetup.Hold(reason)
+}
+
+private fun FfiNetworkHealth.toHealth() = NetworkHealth(mode, state, reason, endpoint, trafficAllowed, killSwitchEngaged)
+
+actual fun checkWireGuard(config: String): String? = try {
+    ffiCheckWireguard(config).endpoint
+} catch (e: FfiStreamException) {
+    throw StreamException(e.reason())
+}
+
+actual fun startStreaming(dataDir: String, privacy: PrivacyMode): Streaming = try {
+    NativeStreaming(Streamer(dataDir, privacy.toSetup()))
 } catch (e: FfiStreamException) {
     throw StreamException(e.reason())
 } catch (e: Throwable) {

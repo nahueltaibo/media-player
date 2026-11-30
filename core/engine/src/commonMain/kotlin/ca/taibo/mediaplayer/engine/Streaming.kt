@@ -38,6 +38,40 @@ data class NetworkRules(
     val uploadLimitBps: Long? = null,
 )
 
+/**
+ * How the engine's traffic leaves the device. Outside [Direct] the kill switch applies: nothing
+ * connects until the mode is verified, nor while it is down.
+ */
+sealed interface PrivacyMode {
+    data object Direct : PrivacyMode
+
+    /** [username] and [password] go together or not at all. */
+    data class Socks5(val host: String, val port: Int, val username: String?, val password: String?) : PrivacyMode {
+        override fun toString() = "Socks5($host:$port)"
+    }
+
+    /** [config] is a `wg-quick` file, private key included. */
+    data class WireGuard(val config: String) : PrivacyMode {
+        override fun toString() = "WireGuard"
+    }
+
+    /** Nothing connects until the mode changes, as when saved secrets couldn't be read. */
+    data class Hold(val reason: String) : PrivacyMode
+}
+
+/**
+ * Where the privacy mode stands. [mode] is direct, socks5 or wireguard; [state] is direct,
+ * connecting, connected, reconnecting, blocked, error or stopped, with [reason] when it fails.
+ */
+data class NetworkHealth(
+    val mode: String,
+    val state: String,
+    val reason: String?,
+    val endpoint: String?,
+    val trafficAllowed: Boolean,
+    val killSwitchEngaged: Boolean,
+)
+
 /** A streaming call failed; [message] is safe to show. [timedOut] means nothing answered in time. */
 class StreamException(message: String, val timedOut: Boolean = false, val notFound: Boolean = false) : Exception(message)
 
@@ -75,6 +109,10 @@ interface Streaming {
     /** Takes effect at once, for every torrent. */
     fun setRules(rules: NetworkRules)
 
+    fun setPrivacy(mode: PrivacyMode): NetworkHealth
+
+    fun networkHealth(): NetworkHealth
+
     fun search(query: String, music: Boolean): List<TorrentHit>
 
     /** Files whose names match [title], best first, as indexes. */
@@ -108,7 +146,10 @@ interface MusicCatalog {
     fun album(albumId: String): CatalogAlbumDetail
 }
 
-/** Starts streaming with its files under [dataDir]. Fails like [loadStreamingEngine]. */
-expect fun startStreaming(dataDir: String): Streaming
+/** Starts streaming with its files under [dataDir], its traffic going through [privacy]. Fails like [loadStreamingEngine]. */
+expect fun startStreaming(dataDir: String, privacy: PrivacyMode = PrivacyMode.Direct): Streaming
+
+/** The first server of a WireGuard configuration. Throws [StreamException] saying what is wrong. */
+expect fun checkWireGuard(config: String): String?
 
 expect fun openMusicCatalog(): MusicCatalog

@@ -26,6 +26,7 @@ import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamRules
@@ -52,7 +53,8 @@ fun main() {
         now = System::currentTimeMillis,
     )
     val files = FileCache(File(dataDir, "media-cache"))
-    val engine = runCatching { startStreaming(File(dataDir, "engine").absolutePath) }
+    val privacy = PrivacySettings(library, DpapiSecrets(File(dataDir, "secrets")))
+    val engine = runCatching { startStreaming(File(dataDir, "engine").absolutePath, privacy.mode()) }
     val sources = SourceResolver(library, engine.getOrNull(), files, System::currentTimeMillis)
     val streaming = engine.getOrNull()?.let {
         val cache = MediaCache(library, it, files, System::currentTimeMillis)
@@ -61,7 +63,7 @@ fun main() {
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
-        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules)
+        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules, privacy)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
@@ -81,6 +83,7 @@ fun main() {
         scanner = scanner,
         player = player,
         pickFolder = ::pickFolder,
+        pickTextFile = ::pickTextFile,
         folderLabel = folders::label,
         now = System::currentTimeMillis,
         streaming = streaming,
@@ -122,6 +125,16 @@ private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = wh
     }
     null -> null
 }
+
+// Small text files only, such as a WireGuard configuration.
+private suspend fun pickTextFile(): String? = withContext(Dispatchers.Main) {
+    val chooser = JFileChooser()
+    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
+    val file = chooser.selectedFile
+    withContext(Dispatchers.IO) { file.takeIf { it.length() <= MAX_TEXT_FILE }?.readText() }
+}
+
+private const val MAX_TEXT_FILE = 64 * 1024L
 
 // Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires.
 private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {

@@ -1,6 +1,6 @@
 //! Calls the real catalog, search services and swarm. Run with `cargo test -- --ignored`.
 
-use mediaplayer_ffi::{AudioOutput, Catalog, Streamer};
+use mediaplayer_ffi::{AudioOutput, Catalog, NetworkSetup, Streamer};
 
 #[test]
 #[ignore = "needs the network"]
@@ -27,7 +27,11 @@ fn catalog_finds_an_artist_and_its_albums() {
 #[ignore = "needs the network"]
 fn streams_a_public_domain_album() {
     let dir = tempfile::tempdir().unwrap();
-    let streamer = Streamer::new(dir.path().to_string_lossy().into_owned()).unwrap();
+    let streamer = Streamer::new(
+        dir.path().to_string_lossy().into_owned(),
+        NetworkSetup::Direct,
+    )
+    .unwrap();
     let hits = streamer
         .search("Glenn Miller Moonlight Serenade".into(), true)
         .unwrap();
@@ -73,7 +77,11 @@ fn streams_a_public_domain_album() {
 #[ignore = "needs the network"]
 fn a_complete_file_is_saved() {
     let dir = tempfile::tempdir().unwrap();
-    let streamer = Streamer::new(dir.path().to_string_lossy().into_owned()).unwrap();
+    let streamer = Streamer::new(
+        dir.path().to_string_lossy().into_owned(),
+        NetworkSetup::Direct,
+    )
+    .unwrap();
     let summary = streamer
         .open(
             "https://archive.org/download/glenn-miller-orchestra-moonlight-serenade/glenn-miller-orchestra-moonlight-serenade_archive.torrent".into(),
@@ -127,7 +135,11 @@ fn a_stream_plays_on_the_desktop_within_seconds() {
     };
     output.set_volume(0.0);
     let dir = tempfile::tempdir().unwrap();
-    let streamer = Streamer::new(dir.path().to_string_lossy().into_owned()).unwrap();
+    let streamer = Streamer::new(
+        dir.path().to_string_lossy().into_owned(),
+        NetworkSetup::Direct,
+    )
+    .unwrap();
     let summary = streamer
         .open(
             "https://archive.org/download/glenn-miller-orchestra-moonlight-serenade/glenn-miller-orchestra-moonlight-serenade_archive.torrent".into(),

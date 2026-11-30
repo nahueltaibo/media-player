@@ -12,11 +12,13 @@ mod audio;
 #[cfg(not(target_os = "android"))]
 mod audio_stream;
 mod catalog;
+mod network;
 mod stream;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use catalog::{
     Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
 };
+pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
     TrackFileMatch, UploadPolicy, match_track_files,

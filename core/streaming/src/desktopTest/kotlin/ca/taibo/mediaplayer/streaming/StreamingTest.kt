@@ -6,7 +6,9 @@ import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
 import ca.taibo.mediaplayer.engine.CatalogTrack
+import ca.taibo.mediaplayer.engine.NetworkHealth
 import ca.taibo.mediaplayer.engine.NetworkRules
+import ca.taibo.mediaplayer.engine.PrivacyMode
 import ca.taibo.mediaplayer.engine.UploadPolicy
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.engine.Streaming
@@ -84,6 +86,14 @@ private class FakeStreaming : Streaming {
     override fun storeBytes() = store
 
     var appliedRules = NetworkRules()
+    var privacy: PrivacyMode = PrivacyMode.Direct
+
+    override fun setPrivacy(mode: PrivacyMode): NetworkHealth {
+        privacy = mode
+        return networkHealth()
+    }
+
+    override fun networkHealth() = NetworkHealth("direct", "direct", null, null, trafficAllowed = true, killSwitchEngaged = false)
 
     override fun setRules(rules: NetworkRules) {
         appliedRules = rules
@@ -466,6 +476,48 @@ class StreamingTest {
             withTimeout(5_000) { while (engine.appliedRules.downloadsPaused) delay(10) }
         }
         job.cancel()
+    }
+
+    private class MemorySecrets(override val available: Boolean = true) : SecretStore {
+        val values = mutableMapOf<String, String>()
+        var broken = false
+
+        override fun read(name: String): String? {
+            check(!broken) { "the key is gone" }
+            return values[name]
+        }
+
+        override fun write(name: String, value: String?) {
+            if (value == null) values.remove(name) else values[name] = value
+        }
+    }
+
+    @Test
+    fun privacySecretsStayOutOfPreferencesAndAnUnreadableOneHoldsTraffic() {
+        val secrets = MemorySecrets()
+        val privacy = PrivacySettings(library, secrets)
+        assertEquals(PrivacyMode.Direct, privacy.mode())
+
+        privacy.save(PrivacyMode.Socks5("proxy.example", 1080, "me", "hunter2"))
+
+        assertEquals(PrivacyMode.Socks5("proxy.example", 1080, "me", "hunter2"), privacy.mode())
+        assertEquals("hunter2", secrets.values["socks_password"])
+        val prefs = listOf("privacy.mode", "privacy.socks_host", "privacy.socks_port", "privacy.socks_username", "privacy.socks_has_password")
+        assertFalse(prefs.any { library.setting(it)?.contains("hunter2") == true })
+        // Saving again without a password keeps the saved one.
+        privacy.save(PrivacyMode.Socks5("proxy.example", 1081, "me", null))
+        assertEquals("hunter2", (privacy.mode() as PrivacyMode.Socks5).password)
+
+        privacy.save(PrivacyMode.WireGuard("[Interface] PrivateKey = secret"))
+        secrets.broken = true
+        assertIs<PrivacyMode.Hold>(privacy.mode())
+    }
+
+    @Test
+    fun protectedModesNeedAKeyStore() {
+        val privacy = PrivacySettings(library, MemorySecrets(available = false))
+        assertTrue(runCatching { privacy.save(PrivacyMode.WireGuard("x")) }.isFailure)
+        assertEquals(PrivacyMode.Direct, privacy.mode())
     }
 
     @Test

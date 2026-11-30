@@ -35,6 +35,10 @@ sqldelight {
     databases {
         create("MediaDatabase") {
             packageName.set("ca.taibo.mediaplayer.db")
+            // databases/<n>.db snapshots each shipped schema; the verify task checks the
+            // migrations turn every snapshot into the current schema.
+            schemaOutputDirectory.set(file("src/commonMain/sqldelight/databases"))
+            verifyMigrations.set(true)
         }
     }
 }

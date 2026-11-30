@@ -1,0 +1,74 @@
+package ca.taibo.mediaplayer.desktop
+
+import ca.taibo.mediaplayer.engine.ffi.AudioException
+import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.playback.RepeatMode
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Drives the real audio device with short silent files; skipped where there's no device. */
+class DesktopPlayerTest {
+    private val files = mutableMapOf<MediaId, String>()
+
+    private fun track(n: Int, ms: Int): Track {
+        val rate = 8_000
+        val samples = rate * ms / 1000
+        val file = File.createTempFile("track$n", ".wav").apply { deleteOnExit() }
+        val b = ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + samples * 2).put("WAVE".toByteArray())
+        b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+        b.put("data".toByteArray()).putInt(samples * 2)
+        file.writeBytes(b.array())
+        val t = Track(MediaId("local:track:$n"), "T$n", null, null, null, null)
+        files[t.id] = file.path
+        return t
+    }
+
+    private fun player(): DesktopPlayer? = try {
+        DesktopPlayer(AudioOutput().apply { setVolume(0f) }) { files[it.id] }
+    } catch (e: AudioException) {
+        null
+    }
+
+    private fun waitFor(timeoutMs: Long = 4_000, check: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!check() && System.currentTimeMillis() < end) Thread.sleep(50)
+    }
+
+    @Test
+    fun playsThroughTheQueueAndStopsAtTheEnd() {
+        val player = player() ?: return
+        player.playAll(listOf(track(1, 600), track(2, 600)))
+        waitFor { player.state.value.index == 1 }
+        assertEquals(1, player.state.value.index)
+        waitFor { !player.state.value.playing }
+        assertEquals(1, player.state.value.index)
+        assertEquals(null, player.state.value.error)
+    }
+
+    @Test
+    fun repeatAllWrapsAround() {
+        val player = player() ?: return
+        player.setRepeat(RepeatMode.All)
+        player.playAll(listOf(track(3, 500), track(4, 500)))
+        waitFor { player.state.value.index == 1 }
+        waitFor { player.state.value.index == 0 }
+        assertEquals(0, player.state.value.index)
+        assertTrue(player.state.value.playing)
+    }
+
+    @Test
+    fun aMissingFileShowsAnError() {
+        val player = player() ?: return
+        val ghost = Track(MediaId("local:track:gone"), "Gone", null, null, null, null)
+        player.playAll(listOf(ghost))
+        waitFor { player.state.value.error != null }
+        assertTrue(player.state.value.error.orEmpty().isNotBlank())
+    }
+}

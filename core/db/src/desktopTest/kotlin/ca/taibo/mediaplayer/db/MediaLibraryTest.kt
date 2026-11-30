@@ -106,3 +106,28 @@ class MediaLibraryTest {
         assertEquals("the", MediaLibrary.sortTitle("The"))
     }
 }
+
+class SavedQueueTest {
+    private val library = openMediaLibrary(null)
+    private fun track(n: Int) = Track(MediaId("local:track:$n"), "T$n", null, null, null, null)
+
+    @Test
+    fun queueRoundTripsAndSkipsRemovedTracks() {
+        (1..3).forEach { library.upsert(track(it), 1) }
+        library.saveQueue(listOf(track(1).id, track(2).id, track(3).id), SavedPosition(2, 42_000, true, "All"))
+        assertEquals(SavedQueue(listOf(track(1), track(2), track(3)), SavedPosition(2, 42_000, true, "All")), library.savedQueue())
+
+        library.remove(track(2).id)
+        assertEquals(SavedQueue(listOf(track(1), track(3)), SavedPosition(1, 42_000, true, "All")), library.savedQueue())
+
+        library.remove(track(3).id)
+        val left = library.savedQueue()
+        assertEquals(listOf(track(1)), left?.tracks)
+        assertEquals(0L, left?.position?.positionMs)
+    }
+
+    @Test
+    fun nothingSavedMeansNull() {
+        assertNull(library.savedQueue())
+    }
+}

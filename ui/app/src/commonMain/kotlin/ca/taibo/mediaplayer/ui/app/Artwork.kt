@@ -1,0 +1,43 @@
+package ca.taibo.mediaplayer.ui.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
+import ca.taibo.mediaplayer.ui.design.AppTheme
+import coil3.compose.AsyncImage
+
+/** A cover from the artwork store, filling its box, over a quiet placeholder. */
+@Composable
+fun Artwork(url: String?, modifier: Modifier = Modifier, shape: Shape? = null) {
+    val c = AppTheme.colors
+    val clipped = if (shape != null) modifier.clip(shape) else modifier
+    Box(clipped.background(c.surface2), contentAlignment = Alignment.Center) {
+        if (url == null) {
+            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = c.muted)
+        } else {
+            AsyncImage(url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** For [ca.taibo.mediaplayer.ui.design.MediaCard]: the cover when there is one, else the card's own placeholder. */
+fun artworkOrNull(url: String?): (@Composable () -> Unit)? =
+    url?.let { { AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) } }
+
+fun formatTime(ms: Long?): String {
+    if (ms == null || ms < 0) return "–:––"
+    val total = ms / 1000
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val seconds = (total % 60).toString().padStart(2, '0')
+    return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:$seconds" else "$minutes:$seconds"
+}

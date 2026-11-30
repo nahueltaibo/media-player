@@ -16,6 +16,9 @@ dependencies {
     implementation(project(":core:db"))
     implementation(compose.desktop.currentOs)
     implementation(libs.coroutines.swing)
+    // The generated engine bindings expose JNA types.
+    implementation(libs.jna)
+    testImplementation(libs.kotlin.test)
 }
 
 compose.desktop {

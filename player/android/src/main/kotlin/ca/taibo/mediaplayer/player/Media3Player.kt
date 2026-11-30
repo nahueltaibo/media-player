@@ -1,0 +1,226 @@
+package ca.taibo.mediaplayer.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player as Media3
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.PlayerState
+import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.playback.RepeatMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The app's [Player], driving [PlaybackService] through a Media3 controller. [resolve] turns a
+ * track into a URI the player can open; it runs off the main thread.
+ */
+class Media3Player(context: Context, private val resolve: (Track) -> String?) : Player {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val _state = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
+    override val available = true
+
+    private var controller: MediaController? = null
+    private val pending = mutableListOf<(MediaController) -> Unit>()
+    private val entries = mutableMapOf<String, QueueEntry>()
+    private var nextKey = 1L
+    private var ticker: Job? = null
+    private var error: String? = null
+
+    init {
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        scope.launch {
+            val c = MediaController.Builder(context, token).buildAsync().await()
+            controller = c
+            c.addListener(object : Media3.Listener {
+                override fun onEvents(player: Media3, events: Media3.Events) = refresh()
+
+                override fun onPlayerError(e: PlaybackException) {
+                    error = e.errorCodeName
+                    refresh()
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    error = null
+                }
+            })
+            pending.forEach { it(c) }
+            pending.clear()
+            refresh()
+        }
+    }
+
+    private fun withController(block: (MediaController) -> Unit) {
+        controller?.let(block) ?: pending.add(block)
+    }
+
+    override fun playAll(tracks: List<Track>, start: Int, shuffle: Boolean) {
+        if (tracks.isEmpty()) return
+        scope.launch {
+            val items = items(tracks)
+            withController { c ->
+                c.shuffleModeEnabled = shuffle
+                val first = if (shuffle && start == 0) items.indices.random() else start.coerceIn(items.indices)
+                c.setMediaItems(items, first, 0)
+                c.prepare()
+                c.play()
+            }
+        }
+    }
+
+    override fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode) {
+        scope.launch {
+            val items = items(tracks)
+            withController { c ->
+                // A running service still has its queue; only a fresh one needs the saved copy.
+                if (c.mediaItemCount > 0 || items.isEmpty()) return@withController
+                c.setMediaItems(items, index.coerceIn(items.indices), positionMs)
+                c.shuffleModeEnabled = shuffle
+                setRepeat(repeat)
+                c.prepare()
+            }
+        }
+    }
+
+    override fun playPause() = withController { c ->
+        if (c.playbackState == Media3.STATE_IDLE) c.prepare()
+        if (c.isPlaying) c.pause() else c.play()
+    }
+
+    override fun next() = withController { it.seekToNext() }
+
+    override fun previous() = withController { it.seekToPrevious() }
+
+    override fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }
+
+    override fun skipTo(entry: QueueEntry) = withController { c ->
+        windowOf(c, entry)?.let { c.seekTo(it, 0) }
+        c.play()
+    }
+
+    override fun setShuffle(on: Boolean) = withController { it.shuffleModeEnabled = on }
+
+    override fun setRepeat(mode: RepeatMode) = withController {
+        it.repeatMode = when (mode) {
+            RepeatMode.Off -> Media3.REPEAT_MODE_OFF
+            RepeatMode.All -> Media3.REPEAT_MODE_ALL
+            RepeatMode.One -> Media3.REPEAT_MODE_ONE
+        }
+    }
+
+    override fun playNext(tracks: List<Track>) = insert(tracks, next = true)
+
+    override fun addToQueue(tracks: List<Track>) = insert(tracks, next = false)
+
+    private fun insert(tracks: List<Track>, next: Boolean) {
+        scope.launch {
+            val items = items(tracks)
+            withController { c ->
+                if (c.mediaItemCount == 0) {
+                    c.setMediaItems(items)
+                    c.prepare()
+                    c.play()
+                } else {
+                    val at = if (next) c.currentMediaItemIndex + 1 else c.mediaItemCount
+                    c.addMediaItems(at, items)
+                }
+            }
+        }
+    }
+
+    override fun move(entry: QueueEntry, to: Int) = withController { c ->
+        if (c.shuffleModeEnabled) return@withController
+        val from = windowOf(c, entry) ?: return@withController
+        c.moveMediaItem(from, to.coerceIn(0, c.mediaItemCount - 1))
+    }
+
+    override fun remove(entry: QueueEntry) = withController { c ->
+        windowOf(c, entry)?.let(c::removeMediaItem)
+        entries.remove(entry.key.toString())
+    }
+
+    private suspend fun items(tracks: List<Track>): List<MediaItem> = withContext(Dispatchers.IO) {
+        tracks.mapNotNull { track ->
+            val uri = resolve(track) ?: return@mapNotNull null
+            val entry = QueueEntry(nextKey++, track)
+            entries[entry.key.toString()] = entry
+            MediaItem.Builder()
+                .setMediaId(entry.key.toString())
+                .setUri(uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artistName)
+                        .setAlbumTitle(track.albumTitle)
+                        .setArtworkUri(track.artworkUrl?.let(Uri::parse))
+                        .setIsPlayable(true)
+                        .setIsBrowsable(false)
+                        .build(),
+                )
+                .build()
+        }
+    }
+
+    private fun windowOf(c: MediaController, entry: QueueEntry): Int? =
+        (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == entry.key.toString() }
+
+    // Rebuilds the state in playing order, which differs from the item order while shuffling.
+    private fun refresh() {
+        val c = controller ?: return
+        val timeline = c.currentTimeline
+        val order = mutableListOf<Int>()
+        if (!timeline.isEmpty) {
+            var i = timeline.getFirstWindowIndex(c.shuffleModeEnabled)
+            while (i != C.INDEX_UNSET && order.size < timeline.windowCount) {
+                order += i
+                i = timeline.getNextWindowIndex(i, Media3.REPEAT_MODE_OFF, c.shuffleModeEnabled)
+            }
+        }
+        val queue = order.mapNotNull { entries[c.getMediaItemAt(it).mediaId] }
+        val current = c.currentMediaItem?.mediaId
+        _state.value = PlayerState(
+            queue = queue,
+            index = queue.indexOfFirst { it.key.toString() == current },
+            playing = c.isPlaying,
+            positionMs = c.currentPosition.coerceAtLeast(0),
+            durationMs = c.duration.takeIf { it != C.TIME_UNSET },
+            shuffle = c.shuffleModeEnabled,
+            repeat = when (c.repeatMode) {
+                Media3.REPEAT_MODE_ALL -> RepeatMode.All
+                Media3.REPEAT_MODE_ONE -> RepeatMode.One
+                else -> RepeatMode.Off
+            },
+            error = error,
+        )
+        if (c.isPlaying) startTicker() else ticker?.cancel()
+    }
+
+    // Media3 reports position only on request, so poll it while playing.
+    private fun startTicker() {
+        if (ticker?.isActive == true) return
+        ticker = scope.launch {
+            while (isActive) {
+                delay(500)
+                controller?.let { _state.value = _state.value.copy(positionMs = it.currentPosition.coerceAtLeast(0)) }
+            }
+        }
+    }
+}

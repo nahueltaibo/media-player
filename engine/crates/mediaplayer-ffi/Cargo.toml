@@ -19,5 +19,9 @@ thiserror.workspace = true
 torrentplayer-torrent.workspace = true
 uniffi.workspace = true
 
+# Desktop audio output; Android plays through Media3 instead.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rodio = { workspace = true }
+
 [lints]
 workspace = true

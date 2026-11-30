@@ -1,0 +1,33 @@
+-- The player's queue, saved so it comes back after the app is killed. position is the item order
+-- the player holds; shuffle order isn't kept, only whether shuffle was on.
+CREATE TABLE saved_queue (
+    position INTEGER NOT NULL PRIMARY KEY,
+    item_id TEXT NOT NULL
+);
+
+-- One row: where in the queue playback was.
+CREATE TABLE saved_player (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    current_position INTEGER NOT NULL,
+    position_ms INTEGER NOT NULL,
+    shuffle INTEGER NOT NULL,
+    repeat_mode TEXT NOT NULL
+);
+
+clearQueue:
+DELETE FROM saved_queue;
+
+insertQueueItem:
+INSERT INTO saved_queue(position, item_id) VALUES (?, ?);
+
+savePlayer:
+INSERT OR REPLACE INTO saved_player(id, current_position, position_ms, shuffle, repeat_mode) VALUES (1, ?, ?, ?, ?);
+
+savedQueue:
+SELECT item.* FROM saved_queue JOIN item ON item.id = saved_queue.item_id ORDER BY saved_queue.position;
+
+savedQueueIds:
+SELECT item_id FROM saved_queue ORDER BY position;
+
+savedPlayer:
+SELECT * FROM saved_player WHERE id = 1;

@@ -1,0 +1,48 @@
+-- From the M0 schema: folders, scans, playlists, likes and the saved queue.
+
+CREATE TABLE folder (
+    uri TEXT NOT NULL PRIMARY KEY,
+    added_at INTEGER NOT NULL
+);
+
+CREATE TABLE scanned_file (
+    uri TEXT NOT NULL PRIMARY KEY,
+    folder_uri TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    track_id TEXT NOT NULL
+);
+
+CREATE INDEX scanned_file_folder ON scanned_file(folder_uri);
+
+CREATE TABLE playlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE playlist_item (
+    playlist_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    item_id TEXT NOT NULL
+);
+
+CREATE INDEX playlist_item_order ON playlist_item(playlist_id, position);
+
+CREATE TABLE liked (
+    item_id TEXT NOT NULL PRIMARY KEY,
+    liked_at INTEGER NOT NULL
+);
+
+CREATE TABLE saved_queue (
+    position INTEGER NOT NULL PRIMARY KEY,
+    item_id TEXT NOT NULL
+);
+
+CREATE TABLE saved_player (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    current_position INTEGER NOT NULL,
+    position_ms INTEGER NOT NULL,
+    shuffle INTEGER NOT NULL,
+    repeat_mode TEXT NOT NULL
+);

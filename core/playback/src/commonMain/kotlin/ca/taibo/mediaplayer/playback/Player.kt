@@ -1,0 +1,88 @@
+package ca.taibo.mediaplayer.playback
+
+import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.flow.StateFlow
+
+enum class RepeatMode { Off, All, One }
+
+/** One queued track. [key] tells two copies of the same track apart. */
+data class QueueEntry(val key: Long, val track: Track)
+
+/**
+ * What the player is doing. [queue] is in playing order: shuffled when [shuffle] is on.
+ * [index] points into it, or is -1 when nothing is queued.
+ */
+data class PlayerState(
+    val queue: List<QueueEntry> = emptyList(),
+    val index: Int = -1,
+    val playing: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long? = null,
+    val shuffle: Boolean = false,
+    val repeat: RepeatMode = RepeatMode.Off,
+    val error: String? = null,
+) {
+    val current: QueueEntry? get() = queue.getOrNull(index)
+
+    /** What plays after the current track, in order. */
+    val upNext: List<QueueEntry> get() = if (index < 0) queue else queue.drop(index + 1)
+}
+
+/** Plays tracks. The Android app backs it with a Media3 service; elsewhere it may be unavailable. */
+interface Player {
+    val state: StateFlow<PlayerState>
+
+    /** False where this build can't play yet; the UI then explains instead of failing. */
+    val available: Boolean
+
+    /** Replaces the queue with [tracks] and plays from [start]. */
+    fun playAll(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false)
+
+    /** Loads a saved queue paused at [positionMs], when nothing is queued yet. */
+    fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode)
+
+    fun playPause()
+
+    fun next()
+
+    /** Restarts the track if it's past its first seconds, else goes to the previous one. */
+    fun previous()
+
+    fun seekTo(positionMs: Long)
+
+    /** Jumps to [entry] in the queue. */
+    fun skipTo(entry: QueueEntry)
+
+    fun setShuffle(on: Boolean)
+
+    fun setRepeat(mode: RepeatMode)
+
+    /** Puts [tracks] right after the current one. */
+    fun playNext(tracks: List<Track>)
+
+    fun addToQueue(tracks: List<Track>)
+
+    /** Moves [entry] to queue position [to]. Does nothing while shuffling. */
+    fun move(entry: QueueEntry, to: Int)
+
+    fun remove(entry: QueueEntry)
+}
+
+/** For builds without playback yet: keeps no queue and says so. */
+class UnavailablePlayer : Player {
+    override val state: StateFlow<PlayerState> = kotlinx.coroutines.flow.MutableStateFlow(PlayerState())
+    override val available = false
+    override fun playAll(tracks: List<Track>, start: Int, shuffle: Boolean) = Unit
+    override fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode) = Unit
+    override fun playPause() = Unit
+    override fun next() = Unit
+    override fun previous() = Unit
+    override fun seekTo(positionMs: Long) = Unit
+    override fun skipTo(entry: QueueEntry) = Unit
+    override fun setShuffle(on: Boolean) = Unit
+    override fun setRepeat(mode: RepeatMode) = Unit
+    override fun playNext(tracks: List<Track>) = Unit
+    override fun addToQueue(tracks: List<Track>) = Unit
+    override fun move(entry: QueueEntry, to: Int) = Unit
+    override fun remove(entry: QueueEntry) = Unit
+}

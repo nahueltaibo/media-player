@@ -28,7 +28,25 @@ data class PlayerState(
 
     /** What plays after the current track, in order. */
     val upNext: List<QueueEntry> get() = if (index < 0) queue else queue.drop(index + 1)
+
+    /** What another player needs to carry on from here, or null when nothing is queued. */
+    fun snapshot(): QueueSnapshot? = current?.let {
+        QueueSnapshot(queue.map(QueueEntry::track), index, positionMs, shuffle, repeat, playing)
+    }
 }
+
+/**
+ * A queue handed from one player to another, as when casting starts or ends. [tracks] is in
+ * playing order, so a shuffled queue keeps what plays next.
+ */
+data class QueueSnapshot(
+    val tracks: List<Track>,
+    val index: Int,
+    val positionMs: Long,
+    val shuffle: Boolean,
+    val repeat: RepeatMode,
+    val playing: Boolean,
+)
 
 /** Plays tracks. The Android app backs it with a Media3 service; elsewhere it may be unavailable. */
 interface Player {
@@ -71,6 +89,12 @@ interface Player {
 
     /** Opens the current track again at the same position, after its source changed. */
     fun reload()
+
+    /** Replaces the queue with [snapshot], at its position, playing only when [play]. */
+    fun take(snapshot: QueueSnapshot, play: Boolean)
+
+    /** Stops and lets go of the current track, keeping nothing queued. */
+    fun stop()
 }
 
 /** For builds without playback yet: keeps no queue and says so. */
@@ -91,4 +115,6 @@ class UnavailablePlayer : Player {
     override fun move(entry: QueueEntry, to: Int) = Unit
     override fun remove(entry: QueueEntry) = Unit
     override fun reload() = Unit
+    override fun take(snapshot: QueueSnapshot, play: Boolean) = Unit
+    override fun stop() = Unit
 }

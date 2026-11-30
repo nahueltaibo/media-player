@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -69,7 +70,12 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
         }
     }
 
+    // A MediaController throws when used off the main thread, and casting calls in from IO.
     private fun withController(block: (MediaController) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch { withController(block) }
+            return
+        }
         controller?.let(block) ?: pending.add(block)
     }
 

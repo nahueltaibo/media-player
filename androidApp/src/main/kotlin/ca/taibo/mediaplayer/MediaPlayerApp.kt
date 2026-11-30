@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer
 
 import android.app.Application
+import android.util.Log
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.cast.DlnaFinder
 import ca.taibo.mediaplayer.cast.TrackPublisher
@@ -26,6 +27,7 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.app.StreamingServices
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,7 +70,10 @@ class MediaPlayerApp : Application() {
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
         val local = Media3Player(this) { track -> sources.uri(track.id) }
         // Device and torrent calls block, so casting runs off the main thread.
-        val castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // A casting bug logs instead of closing the app.
+        val castScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e("Casting", "casting failed", e) },
+        )
         val publisher = TrackPublisher(sources, engine, { contentMedia(this, it) })
         casting = Casting(local, listOf(GoogleCastFinder(this, castScope), DlnaFinder(castScope)), publisher, castScope)
         player = casting.player

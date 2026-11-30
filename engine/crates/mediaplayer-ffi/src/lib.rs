@@ -8,6 +8,9 @@
 
 use torrentplayer_torrent::{TorrentSource, magnet_info_hash};
 
+mod audio;
+pub use audio::{AudioError, AudioOutput, AudioStatus};
+
 uniffi::setup_scaffolding!();
 
 /// The engine version this library was built from.

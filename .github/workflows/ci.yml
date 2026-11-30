@@ -24,13 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Rust needs a C compiler and linker for the host build; the self-hosted image may lack one.
-      - name: Install a C toolchain
+      # Rust needs a C compiler and linker, and desktop audio output needs ALSA's headers.
+      - name: Install native build dependencies
         run: |
-          if ! command -v cc >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends build-essential
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev
 
       - uses: actions/setup-java@v5
         with:
@@ -71,7 +69,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: App tests
-        run: ./gradlew :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest
+        run: >
+          ./gradlew
+          :core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
+          :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :desktopApp:test
 
       - name: Decode signing key
         if: github.event_name == 'push'

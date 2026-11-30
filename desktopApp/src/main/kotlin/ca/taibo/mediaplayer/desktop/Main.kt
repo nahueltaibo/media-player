@@ -15,7 +15,13 @@ import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import ca.taibo.mediaplayer.ui.app.App
 import ca.taibo.mediaplayer.ui.app.AppServices
 import kotlinx.coroutines.Dispatchers
@@ -31,11 +37,20 @@ fun main() {
         library, folders, JaudiotaggerTagReader(), FileArtworkStore(File(dataDir, "artwork")),
         now = System::currentTimeMillis,
     )
-    // Desktop browses the library; playing comes after M7.
+    // Without an audio device the library still browses; Settings says why nothing plays.
+    val output = runCatching { AudioOutput() }
+    val player = output.map { out ->
+        DesktopPlayer(out) { track ->
+            library.sources(track.id).firstNotNullOfOrNull { (it.source as? MediaSource.UserFile)?.path }
+        }
+    }.getOrElse { UnavailablePlayer() }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    PlayHistory(library, System::currentTimeMillis).follow(player, scope)
+    QueueSaver(library, System::currentTimeMillis).follow(player, scope)
     val services = AppServices(
         library = library,
         scanner = scanner,
-        player = UnavailablePlayer(),
+        player = player,
         pickFolder = ::pickFolder,
         folderLabel = folders::label,
         now = System::currentTimeMillis,
@@ -53,8 +68,7 @@ fun main() {
                     listOf(
                         runCatching { "Streaming engine ${loadStreamingEngine().version}" }
                             .getOrElse { "Streaming engine didn't load: ${it.cause?.message ?: it.message}" },
-                        "Playback isn't available on desktop yet",
-                    )
+                    ) + listOfNotNull(output.exceptionOrNull()?.let { "No audio output: ${it.message}" })
                 }
             }
             App(services, about)

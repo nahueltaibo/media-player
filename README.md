@@ -29,14 +29,14 @@ Gradle builds the Rust engine itself. The first build takes a few minutes per AB
 Run the tests:
 
 ```powershell
-.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest
+.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :desktopApp:test
 ```
 
 ```powershell
 cargo test --workspace --manifest-path engine\Cargo.toml
 ```
 
-The desktop app (`.\gradlew.bat :desktopApp:run`) reads folders and browses the library, but can't play yet.
+The desktop app (`.\gradlew.bat :desktopApp:run`) has the same music features; it plays through the engine's own audio output.
 
 ## How it fits together
 

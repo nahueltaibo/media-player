@@ -1,0 +1,209 @@
+package ca.taibo.mediaplayer.desktop
+
+import ca.taibo.mediaplayer.engine.ffi.AudioException
+import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.PlayerState
+import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.playback.RepeatMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The desktop's [Player]: the queue lives here, and the engine's [AudioOutput] plays one file
+ * at a time. Calls into the engine block, so every change runs on one background lane.
+ */
+class DesktopPlayer(private val output: AudioOutput, private val resolve: (Track) -> String?) : Player {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lane = Mutex()
+    private val _state = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
+    override val available = true
+
+    private var nextKey = 1L
+    // A file counts as ended only if it was playing at the last poll, not when paused at its end.
+    private var wasPlaying = false
+    // Item order from before shuffling, so turning shuffle off restores it.
+    private var unshuffled: List<QueueEntry> = emptyList()
+
+    init {
+        scope.launch {
+            while (isActive) {
+                delay(250)
+                lane.withLock { poll() }
+            }
+        }
+    }
+
+    private fun change(block: suspend () -> Unit) {
+        scope.launch { lane.withLock { block() } }
+    }
+
+    private fun entries(tracks: List<Track>) = tracks.map { QueueEntry(nextKey++, it) }
+
+    override fun playAll(tracks: List<Track>, start: Int, shuffle: Boolean) = change {
+        if (tracks.isEmpty()) return@change
+        val queue = entries(tracks)
+        unshuffled = queue
+        val first = if (shuffle && start == 0) queue.indices.random() else start.coerceIn(queue.indices)
+        val ordered = if (shuffle) listOf(queue[first]) + (queue - queue[first]).shuffled() else queue
+        _state.value = _state.value.copy(queue = ordered, index = if (shuffle) 0 else first, shuffle = shuffle, error = null)
+        load(0, play = true)
+    }
+
+    override fun restore(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: RepeatMode) = change {
+        if (_state.value.queue.isNotEmpty() || tracks.isEmpty()) return@change
+        val queue = entries(tracks)
+        unshuffled = queue
+        _state.value = PlayerState(queue, index.coerceIn(queue.indices), shuffle = shuffle, repeat = repeat)
+        load(positionMs, play = false)
+    }
+
+    override fun playPause() = change {
+        val s = _state.value
+        if (s.current == null) return@change
+        if (s.playing) output.pause() else {
+            // Ended: start the track again rather than sit at its end.
+            if (output.status().finished) load(0, play = true) else output.play()
+        }
+        poll()
+    }
+
+    override fun next() = change { advance(userAsked = true) }
+
+    override fun previous() = change {
+        val s = _state.value
+        if (s.positionMs > RESTART_MS || s.index <= 0) {
+            seek(0)
+        } else {
+            _state.value = s.copy(index = s.index - 1)
+            load(0, play = true)
+        }
+    }
+
+    override fun seekTo(positionMs: Long) = change { seek(positionMs) }
+
+    override fun skipTo(entry: QueueEntry) = change {
+        val i = _state.value.queue.indexOfFirst { it.key == entry.key }
+        if (i < 0) return@change
+        _state.value = _state.value.copy(index = i)
+        load(0, play = true)
+    }
+
+    override fun setShuffle(on: Boolean) = change {
+        val s = _state.value
+        val current = s.current
+        if (on == s.shuffle) return@change
+        val queue = when {
+            current == null -> s.queue
+            on -> {
+                unshuffled = s.queue
+                s.queue.take(s.index + 1) + s.queue.drop(s.index + 1).shuffled()
+            }
+            // Entries added while shuffling go after the ones restored to their old order.
+            else -> unshuffled.filter { it in s.queue } + s.queue.filter { it !in unshuffled }
+        }
+        _state.value = s.copy(queue = queue, index = queue.indexOf(current), shuffle = on)
+    }
+
+    override fun setRepeat(mode: RepeatMode) = change { _state.value = _state.value.copy(repeat = mode) }
+
+    override fun playNext(tracks: List<Track>) = insert(tracks, next = true)
+
+    override fun addToQueue(tracks: List<Track>) = insert(tracks, next = false)
+
+    private fun insert(tracks: List<Track>, next: Boolean) = change {
+        val s = _state.value
+        if (s.current == null) {
+            _state.value = s.copy(queue = entries(tracks), index = 0)
+            unshuffled = _state.value.queue
+            load(0, play = true)
+            return@change
+        }
+        val added = entries(tracks)
+        val queue = s.queue.toMutableList().apply { addAll(if (next) s.index + 1 else size, added) }
+        _state.value = s.copy(queue = queue)
+    }
+
+    override fun move(entry: QueueEntry, to: Int) = change {
+        val s = _state.value
+        if (s.shuffle) return@change
+        val from = s.queue.indexOfFirst { it.key == entry.key }
+        if (from < 0) return@change
+        val queue = s.queue.toMutableList().apply { add(to.coerceIn(0, size - 1), removeAt(from)) }
+        _state.value = s.copy(queue = queue, index = queue.indexOf(s.current))
+        unshuffled = queue
+    }
+
+    override fun remove(entry: QueueEntry) = change {
+        val s = _state.value
+        if (entry == s.current) return@change
+        val queue = s.queue.filterNot { it.key == entry.key }
+        _state.value = s.copy(queue = queue, index = queue.indexOf(s.current))
+    }
+
+    // Runs inside the lane.
+
+    private fun load(startMs: Long, play: Boolean) {
+        val entry = _state.value.current ?: return
+        val path = resolve(entry.track)
+        try {
+            if (path == null) throw IllegalStateException("the file is no longer in your folders")
+            output.load(path, startMs.toULong())
+            if (play) output.play()
+            _state.value = _state.value.copy(error = null)
+        } catch (e: AudioException) {
+            _state.value = _state.value.copy(error = e.message, playing = false)
+        } catch (e: IllegalStateException) {
+            _state.value = _state.value.copy(error = e.message, playing = false)
+        }
+        poll()
+    }
+
+    private fun seek(positionMs: Long) {
+        runCatching { output.seek(positionMs.coerceAtLeast(0).toULong()) }
+        poll()
+    }
+
+    private fun advance(userAsked: Boolean) {
+        val s = _state.value
+        when {
+            s.repeat == RepeatMode.One && !userAsked -> load(0, play = true)
+            s.index < s.queue.lastIndex -> {
+                _state.value = s.copy(index = s.index + 1)
+                load(0, play = true)
+            }
+            s.repeat == RepeatMode.All && s.queue.isNotEmpty() -> {
+                _state.value = s.copy(index = 0)
+                load(0, play = true)
+            }
+            else -> output.pause()
+        }
+    }
+
+    private fun poll() {
+        if (_state.value.current == null) return
+        val status = output.status()
+        _state.value = _state.value.copy(
+            playing = status.playing,
+            positionMs = status.positionMs.toLong(),
+            durationMs = status.durationMs?.toLong() ?: _state.value.current?.track?.durationMs,
+        )
+        if (status.finished && wasPlaying) advance(userAsked = false)
+        wasPlaying = status.playing
+    }
+
+    private companion object {
+        const val RESTART_MS = 3_000L
+    }
+}

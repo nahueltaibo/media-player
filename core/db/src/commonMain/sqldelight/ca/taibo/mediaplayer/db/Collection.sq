@@ -1,0 +1,106 @@
+-- Folders the user picked. uri is a path on desktop and a document tree URI on Android.
+CREATE TABLE folder (
+    uri TEXT NOT NULL PRIMARY KEY,
+    added_at INTEGER NOT NULL
+);
+
+-- What the last scan saw, so the next one reads tags only from new or changed files.
+CREATE TABLE scanned_file (
+    uri TEXT NOT NULL PRIMARY KEY,
+    folder_uri TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    track_id TEXT NOT NULL
+);
+
+CREATE INDEX scanned_file_folder ON scanned_file(folder_uri);
+
+CREATE TABLE playlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE playlist_item (
+    playlist_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    item_id TEXT NOT NULL
+);
+
+CREATE INDEX playlist_item_order ON playlist_item(playlist_id, position);
+
+CREATE TABLE liked (
+    item_id TEXT NOT NULL PRIMARY KEY,
+    liked_at INTEGER NOT NULL
+);
+
+folders:
+SELECT * FROM folder ORDER BY uri;
+
+addFolder:
+INSERT OR IGNORE INTO folder(uri, added_at) VALUES (?, ?);
+
+removeFolder:
+DELETE FROM folder WHERE uri = ?;
+
+scannedFiles:
+SELECT * FROM scanned_file WHERE folder_uri = ?;
+
+upsertScannedFile:
+INSERT OR REPLACE INTO scanned_file(uri, folder_uri, size_bytes, modified_at, track_id) VALUES ?;
+
+removeScannedFile:
+DELETE FROM scanned_file WHERE uri = ?;
+
+-- Tracks no scanned file points at any more.
+orphanTracks:
+SELECT id FROM item WHERE kind = 'track' AND id LIKE 'local:%'
+    AND id NOT IN (SELECT track_id FROM scanned_file);
+
+-- Albums and artists left with no tracks after a rescan or a folder removal.
+emptyAlbums:
+SELECT id FROM item WHERE kind = 'album' AND id LIKE 'local:%'
+    AND id NOT IN (SELECT parent_id FROM item WHERE kind = 'track' AND parent_id IS NOT NULL);
+
+emptyArtists:
+SELECT id FROM item WHERE kind = 'artist' AND id LIKE 'local:%'
+    AND id NOT IN (SELECT subtitle_id FROM item WHERE kind IN ('track', 'album') AND subtitle_id IS NOT NULL);
+
+playlists:
+SELECT p.id, p.name, count(i.position) AS items FROM playlist p
+LEFT JOIN playlist_item i ON i.playlist_id = p.id
+GROUP BY p.id ORDER BY lower(p.name);
+
+createPlaylist:
+INSERT INTO playlist(name, created_at) VALUES (?, ?);
+
+lastInsertId:
+SELECT last_insert_rowid();
+
+renamePlaylist:
+UPDATE playlist SET name = ? WHERE id = ?;
+
+deletePlaylist:
+DELETE FROM playlist WHERE id = ?;
+
+clearPlaylist:
+DELETE FROM playlist_item WHERE playlist_id = ?;
+
+insertPlaylistItem:
+INSERT INTO playlist_item(playlist_id, position, item_id) VALUES (?, ?, ?);
+
+playlistTracks:
+SELECT item.* FROM playlist_item JOIN item ON item.id = playlist_item.item_id
+WHERE playlist_item.playlist_id = ? ORDER BY playlist_item.position;
+
+like:
+INSERT OR REPLACE INTO liked(item_id, liked_at) VALUES (?, ?);
+
+unlike:
+DELETE FROM liked WHERE item_id = ?;
+
+isLiked:
+SELECT count(*) FROM liked WHERE item_id = ?;
+
+likedTracks:
+SELECT item.* FROM liked JOIN item ON item.id = liked.item_id ORDER BY liked.liked_at DESC;

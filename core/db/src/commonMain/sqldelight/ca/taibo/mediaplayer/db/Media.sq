@@ -80,6 +80,20 @@ SELECT * FROM item WHERE kind = ? ORDER BY sort_title LIMIT :limit;
 deleteItem:
 DELETE FROM item WHERE id = ?;
 
+albumsByArtist:
+SELECT * FROM item WHERE kind = 'album' AND subtitle_id = ? ORDER BY coalesce(year, 0) DESC, sort_title;
+
+tracksByArtist:
+SELECT * FROM item WHERE kind = 'track' AND subtitle_id = ? ORDER BY sort_title;
+
+genres:
+SELECT genre, count(*) AS tracks FROM item
+WHERE kind = 'track' AND genre IS NOT NULL AND genre != ''
+GROUP BY lower(genre) ORDER BY lower(genre);
+
+tracksByGenre:
+SELECT * FROM item WHERE kind = 'track' AND lower(genre) = lower(?) ORDER BY subtitle, parent_title, number;
+
 search:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds

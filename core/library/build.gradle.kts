@@ -1,0 +1,35 @@
+plugins {
+    alias(libs.plugins.kotlinMultiplatform)
+    alias(libs.plugins.androidKmpLibrary)
+}
+
+kotlin {
+    jvmToolchain(17)
+    android {
+        namespace = "ca.taibo.mediaplayer.core.library"
+        compileSdk = 37
+        minSdk = 26
+    }
+    jvm("desktop")
+
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":core:db"))
+            api(libs.coroutines.core)
+        }
+        // The artwork store is plain java.io, shared by both targets.
+        androidMain {
+            kotlin.srcDir("src/jvmShared/kotlin")
+        }
+        getByName("desktopMain") {
+            kotlin.srcDir("src/jvmShared/kotlin")
+            dependencies {
+                implementation(libs.jaudiotagger)
+            }
+        }
+        getByName("desktopTest").dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.coroutines.test)
+        }
+    }
+}

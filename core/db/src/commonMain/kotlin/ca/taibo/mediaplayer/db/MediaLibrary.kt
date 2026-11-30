@@ -15,6 +15,13 @@ import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import app.cash.sqldelight.Query
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOne
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** Saved playback position of one item. */
 data class PlaybackProgress(val positionMs: Long, val durationMs: Long?, val played: Boolean, val updatedAtMs: Long)
@@ -22,10 +29,19 @@ data class PlaybackProgress(val positionMs: Long, val durationMs: Long?, val pla
 /** A source of an item's bytes, with what the cache needs to decide what to evict. */
 data class StoredSource(val source: MediaSource, val sizeBytes: Long?, val pinned: Boolean, val addedAtMs: Long)
 
+/** A genre as tagged on local tracks, with how many tracks carry it. */
+data class Genre(val name: String, val tracks: Long)
+
+data class PlaylistSummary(val id: Long, val name: String, val items: Long)
+
+/** A file the scanner read, and the track it became. */
+data class ScannedFile(val uri: String, val sizeBytes: Long, val modifiedAtMs: Long, val trackId: MediaId)
+
 /** The local library: every catalog item the app knows, where its bytes are, and what was played. */
 class MediaLibrary(private val db: MediaDatabase) {
     private val media get() = db.mediaQueries
     private val playback get() = db.playbackQueries
+    private val collection get() = db.collectionQueries
 
     /** Adds [item] or updates it in place. A [Book]'s chapters are replaced. */
     fun upsert(item: CatalogItem, nowMs: Long) = db.transaction {
@@ -104,6 +120,115 @@ class MediaLibrary(private val db: MediaDatabase) {
         playback.removeSource(id.value, kind, location)
     }
 
+    // Music browsing. Flows emit again whenever the tables they read change.
+
+    fun artists(): Flow<List<Artist>> = media.itemsOfKind(ARTIST, NO_LIMIT).listFlow()
+
+    fun albums(): Flow<List<Album>> = media.itemsOfKind(ALBUM, NO_LIMIT).listFlow()
+
+    fun tracks(): Flow<List<Track>> = media.itemsOfKind(TRACK, NO_LIMIT).listFlow()
+
+    fun albumsBy(artist: MediaId): Flow<List<Album>> = media.albumsByArtist(artist.value).listFlow()
+
+    fun tracksBy(artist: MediaId): Flow<List<Track>> = media.tracksByArtist(artist.value).listFlow()
+
+    fun tracksOf(album: MediaId): Flow<List<Track>> = media.children(album.value).listFlow()
+
+    fun genres(): Flow<List<Genre>> = media.genres().asFlow().mapToList(Dispatchers.Default)
+        .map { rows -> rows.mapNotNull { row -> row.genre?.let { Genre(it, row.tracks) } } }
+
+    fun tracksIn(genre: String): Flow<List<Track>> = media.tracksByGenre(genre).listFlow()
+
+    fun recentlyPlayedFlow(limit: Long = 20): Flow<List<CatalogItem>> = playback.recentlyPlayed(limit).listFlow()
+
+    fun mostPlayed(kind: MediaKind, limit: Long = 20): Flow<List<CatalogItem>> {
+        val rowKind = rowKindsOf(kind).last()
+        return playback.mostPlayed(rowKind, limit).listFlow()
+    }
+
+    // Likes and playlists.
+
+    fun setLiked(id: MediaId, liked: Boolean, nowMs: Long) {
+        if (liked) collection.like(id.value, nowMs) else collection.unlike(id.value)
+    }
+
+    fun isLiked(id: MediaId): Flow<Boolean> =
+        collection.isLiked(id.value).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
+
+    fun likedTracks(): Flow<List<Track>> = collection.likedTracks().listFlow()
+
+    fun playlists(): Flow<List<PlaylistSummary>> = collection.playlists().asFlow().mapToList(Dispatchers.Default)
+        .map { rows -> rows.map { PlaylistSummary(it.id, it.name, it.items) } }
+
+    fun createPlaylist(name: String, nowMs: Long): Long = db.transactionWithResult {
+        collection.createPlaylist(name, nowMs)
+        collection.lastInsertId().executeAsOne()
+    }
+
+    fun renamePlaylist(id: Long, name: String) = collection.renamePlaylist(name, id)
+
+    fun deletePlaylist(id: Long) = db.transaction {
+        collection.clearPlaylist(id)
+        collection.deletePlaylist(id)
+    }
+
+    fun playlistTracks(id: Long): Flow<List<Track>> = collection.playlistTracks(id).listFlow()
+
+    /** Replaces the playlist's items, in this order. */
+    fun setPlaylistItems(id: Long, items: List<MediaId>) = db.transaction {
+        collection.clearPlaylist(id)
+        items.forEachIndexed { position, item -> collection.insertPlaylistItem(id, position.toLong(), item.value) }
+    }
+
+    fun addToPlaylist(id: Long, items: List<MediaId>) = db.transaction {
+        val start = collection.playlistTracks(id).executeAsList().size
+        items.forEachIndexed { i, item -> collection.insertPlaylistItem(id, (start + i).toLong(), item.value) }
+    }
+
+    // Folders and what the scanner saw in them.
+
+    fun folders(): Flow<List<String>> = collection.folders().asFlow().mapToList(Dispatchers.Default)
+        .map { rows -> rows.map { it.uri } }
+
+    fun folderList(): List<String> = collection.folders().executeAsList().map { it.uri }
+
+    fun addFolder(uri: String, nowMs: Long) = collection.addFolder(uri, nowMs)
+
+    /** Forgets [uri] and everything scanned from it, then drops albums and artists left empty. */
+    fun removeFolder(uri: String) = db.transaction {
+        collection.scannedFiles(uri).executeAsList().forEach { collection.removeScannedFile(it.uri) }
+        collection.removeFolder(uri)
+        pruneOrphans()
+    }
+
+    fun scannedFiles(folder: String): List<ScannedFile> =
+        collection.scannedFiles(folder).executeAsList().map {
+            ScannedFile(it.uri, it.size_bytes, it.modified_at, MediaId(it.track_id))
+        }
+
+    fun saveScannedFile(folder: String, file: ScannedFile) = collection.upsertScannedFile(
+        Scanned_file(file.uri, folder, file.sizeBytes, file.modifiedAtMs, file.trackId.value),
+    )
+
+    fun forgetScannedFile(uri: String) = collection.removeScannedFile(uri)
+
+    /** Deletes local tracks no file points at, then the albums and artists they left empty. */
+    fun pruneOrphans() = db.transaction {
+        collection.orphanTracks().executeAsList().forEach { id ->
+            media.deleteItem(id)
+            playback.removeSourcesOf(id)
+        }
+        collection.emptyAlbums().executeAsList().forEach { media.deleteItem(it) }
+        collection.emptyArtists().executeAsList().forEach { media.deleteItem(it) }
+    }
+
+    /** Runs [block] in one transaction, so a scan's many writes notify observers once. */
+    fun batch(block: () -> Unit) = db.transaction { block() }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : CatalogItem> Query<Item>.listFlow(): Flow<List<T>> =
+        asFlow().mapToList(Dispatchers.Default).map { rows -> rows.map { it.toItem() as T } }
+
     private fun MediaSource.columns(): Triple<String, String, Long?> = when (this) {
         is MediaSource.UserFile -> Triple("user", path, null)
         is MediaSource.CachedFile -> Triple("cache", path, null)
@@ -154,6 +279,9 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val PODCAST = "podcast"
         const val PODCAST_EPISODE = "podcast_episode"
         const val BOOK = "book"
+
+        /** SQLite's LIMIT for "no limit". */
+        const val NO_LIMIT = -1L
 
         fun rowKindsOf(kind: MediaKind) = when (kind) {
             MediaKind.Music -> listOf(ARTIST, ALBUM, TRACK)

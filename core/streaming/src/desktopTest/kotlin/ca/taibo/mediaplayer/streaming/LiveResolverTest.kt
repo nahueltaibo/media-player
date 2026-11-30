@@ -35,9 +35,15 @@ class LiveResolverTest {
         }
         for (a in albums) {
             val (album, tracks) = library.saveCatalogAlbum(catalog.album(a.id), 0)
+            val started = System.currentTimeMillis()
             val result = runBlocking { resolver.resolve(album, tracks) } as AlbumAvailability.Known
+            val secs = (System.currentTimeMillis() - started) / 1000
             val ready = result.tracks.values.count { it == TrackAvailability.ReadyToStream }
-            println("${album.title}: $ready of ${tracks.size} ready, torrent ${library.finding(album.id)?.infoHash}")
+            val hash = library.finding(album.id)?.infoHash
+            println("${album.title}: $ready of ${tracks.size} ready in $secs s, torrent $hash")
+            val first = sources.playable(tracks.first().id) as? Playable.Stream
+            if (first != null) println("  first track: ${engine.added(first.infoHash)?.files?.firstOrNull { it.index == first.file }?.path}")
+            resolver.versions(album).forEach { println("  ${it.state} ${it.title} seeders=${it.seeders} matched=${it.matched}") }
             if (ready > 0) found = true
         }
         assertTrue(found, "no album resolved")

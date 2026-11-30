@@ -1,8 +1,10 @@
 package ca.taibo.mediaplayer.streaming
 
+import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.Finding
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.engine.Streaming
@@ -14,9 +16,10 @@ import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
-import kotlin.math.abs
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 
 /** Catalog ids in the library, namespaced so they never meet local ones. */
 object CatalogIds {
@@ -67,17 +70,24 @@ sealed interface AlbumAvailability {
 
 enum class TrackAvailability { Downloaded, ReadyToStream, NotFound }
 
+/** Replaces a stalled stream's torrent. True when [track] now streams from another one. */
+fun interface StreamFallback {
+    suspend fun replace(track: MediaId, stalledHash: String): Boolean
+}
+
 /**
- * Finds a torrent for a catalog album and the file of each track in it. Searches, adds the
- * best few results in turn, and keeps the first in which most tracks are found. The choice is
- * remembered: later plays use it without searching.
+ * Finds a torrent for a catalog album and the file of each track in it. Searches, then adds
+ * the best few results in turn and keeps the first in which most tracks are found and data
+ * arrives fast, else the fastest of those that fit. Every result considered is remembered, so
+ * a stalled stream can move to the next one, and later plays use the choice without searching.
  */
 class AlbumResolver(
     private val library: MediaLibrary,
     private val streaming: Streaming,
     private val sources: SourceResolver,
     private val now: () -> Long,
-) {
+    private val wait: suspend (Long) -> Unit = { delay(it) },
+) : StreamFallback {
     private val lock = Mutex()
 
     /** Each track's availability from what is already known, without searching. */
@@ -87,10 +97,52 @@ class AlbumResolver(
     /** Resolves the album unless it already was; returns each track's availability. Blocks. */
     suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
         val finding = library.finding(album.id)
-        if (finding == null || (!finding.found && now() - finding.checkedAtMs > RETRY_MISSING_MS)) {
+        val retryAfter = if (finding?.searchFailed == true) RETRY_FAILED_MS else RETRY_MISSING_MS
+        if (finding == null || (!finding.found && now() - finding.checkedAtMs > retryAfter)) {
             search(album, tracks)
         }
         known(tracks)
+    }
+
+    /** The torrents considered for [album], in the order they are tried. */
+    fun versions(album: Album): List<TorrentCandidate> = library.candidates(album.id)
+
+    /**
+     * Uses the torrent at [link] for [album], as the user picked it: any number of matched
+     * tracks will do. Returns null on success, else a sentence to show.
+     */
+    suspend fun choose(album: Album, tracks: List<Track>, link: String): String? = lock.withLock {
+        val candidate = library.candidates(album.id).firstOrNull { it.link == link } ?: return@withLock "That version is gone."
+        val info = open(link)
+        if (info == null) {
+            library.saveCandidate(album.id, candidate.copy(state = CandidateState.Unreachable))
+            return@withLock "No peer sent that torrent's details in time."
+        }
+        val wanted = tracks.filterNot { local(it.id) }
+        val matched = match(info, wanted)
+        if (matched.isEmpty()) {
+            library.saveCandidate(album.id, candidate.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = 0))
+            drop(info.infoHash)
+            return@withLock "None of the album's tracks are in that torrent."
+        }
+        save(album, wanted, info, matched, candidate.copy(infoHash = info.infoHash, matched = matched.size))
+        null
+    }
+
+    /** Searches again now, whatever was found before. Keeps the current torrent if nothing better fits. */
+    suspend fun retry(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
+        search(album, tracks)
+        known(tracks)
+    }
+
+    override suspend fun replace(track: MediaId, stalledHash: String): Boolean = lock.withLock {
+        val albumId = (library.item(track) as? Track)?.albumId ?: return@withLock false
+        val album = library.item(albumId) as? Album ?: return@withLock false
+        val tracks = library.children(albumId).filterIsInstance<Track>()
+        val all = library.candidates(albumId)
+        all.filter { it.infoHash == stalledHash }.forEach { library.saveCandidate(albumId, it.copy(state = CandidateState.Stalled)) }
+        val left = all.filter { it.infoHash != stalledHash && (it.state == CandidateState.Untried || it.state == CandidateState.Fits) }
+        tryCandidates(album, tracks, left) != null
     }
 
     private fun known(tracks: List<Track>) = AlbumAvailability.Known(
@@ -105,31 +157,102 @@ class AlbumResolver(
 
     private fun local(id: MediaId) = sources.playable(id) is Playable.Local
 
-    private fun search(album: Album, tracks: List<Track>) {
-        val wanted = tracks.filterNot { local(it.id) }
+    private suspend fun search(album: Album, tracks: List<Track>) {
         val query = listOfNotNull(album.artistName, album.title).joinToString(" ")
-        val hits = runCatching { streaming.search(query, music = true) }.getOrElse { emptyList() }
-        for (hit in candidates(hits, album)) {
-            val info = runCatching { sources.open(hit.link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
-                if (e !is StreamException) throw e
-                null
-            } ?: continue
-            val matched = match(info, wanted)
-            if (matched.size >= needed(wanted.size)) {
-                save(album, wanted, info, matched)
-                return
-            }
-            runCatching { streaming.remove(info.infoHash) }
-            library.forgetTorrent(info.infoHash)
+        val hits = runCatching { streaming.search(query, music = true) }.getOrNull()
+        val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }
+        val found = candidates(hits.orEmpty(), album)
+        val ranked = found.mapIndexed { i, hit ->
+            TorrentCandidate(hit.link, hit.title, hit.seeders, hit.webSeed, hit.sizeBytes, i, CandidateState.Untried, hit.infoHash)
         }
-        library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now()))
+        // The torrent in use stays listed, last, even when this search no longer returns it.
+        val kept = chosen?.takeIf { c -> found.none { it.link == c.link } }?.copy(rank = ranked.size)
+        library.saveCandidates(album.id, ranked + listOfNotNull(kept))
+        if (tryCandidates(album, tracks, ranked) != null || kept != null) return
+        // A failed search, or torrents that never answered, may work soon; no fit won't.
+        val failed = hits == null || (ranked.isNotEmpty() && library.candidates(album.id).take(MAX_TRIES).all { it.state == CandidateState.Unreachable })
+        library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now(), searchFailed = failed))
     }
 
-    private fun save(album: Album, tracks: List<Track>, info: TorrentInfo, matched: Map<MediaId, Int>) {
+    private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val matched: Map<MediaId, Int>, val bps: Long)
+
+    /** Tries up to [MAX_TRIES] of [candidates] in order and uses the first fast fit, else the fastest fit. */
+    private suspend fun tryCandidates(album: Album, tracks: List<Track>, candidates: List<TorrentCandidate>): TorrentCandidate? {
+        val wanted = tracks.filterNot { local(it.id) }
+        var slowest: Fit? = null
+        for (c in candidates.take(MAX_TRIES)) {
+            val info = open(c.link)
+            if (info == null) {
+                library.saveCandidate(album.id, c.copy(state = CandidateState.Unreachable))
+                continue
+            }
+            val matched = match(info, wanted)
+            if (matched.size < needed(wanted.size)) {
+                library.saveCandidate(album.id, c.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = matched.size))
+                drop(info.infoHash)
+                continue
+            }
+            val health = probe(info.infoHash, matched.values.first(), c.webSeed)
+            val tried = c.copy(infoHash = info.infoHash, matched = matched.size, peers = health.peers)
+            if (health.fast) {
+                slowest?.let { drop(it.info.infoHash) }
+                save(album, wanted, info, matched, tried)
+                return tried
+            }
+            library.saveCandidate(album.id, tried.copy(state = CandidateState.Fits))
+            val best = slowest
+            if (best == null || health.bps > best.bps) {
+                best?.let { drop(it.info.infoHash) }
+                slowest = Fit(tried, info, matched, health.bps)
+            } else {
+                drop(info.infoHash)
+            }
+        }
+        val fit = slowest ?: return null
+        save(album, wanted, fit.info, fit.matched, fit.candidate)
+        return fit.candidate
+    }
+
+    private fun open(link: String): TorrentInfo? = runCatching { sources.open(link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
+        if (e !is StreamException) throw e
+        null
+    }
+
+    private fun drop(infoHash: String) {
+        runCatching { streaming.remove(infoHash) }
+        library.forgetTorrent(infoHash)
+    }
+
+    private data class Health(val fast: Boolean, val peers: Int, val bps: Long)
+
+    /**
+     * Downloads [file] for a few seconds and measures it: the search's seeder count is often
+     * stale. A web seed counts as fast once any data comes, since its server sets the pace.
+     */
+    private suspend fun probe(infoHash: String, file: Int, webSeed: Boolean): Health {
+        runCatching { streaming.download(infoHash, file) }
+        var peers = 0
+        var bps = 0L
+        repeat(PROBE_SECS) {
+            wait(1_000)
+            val stats = runCatching { streaming.stats(infoHash) }.getOrNull() ?: return@repeat
+            peers = maxOf(peers, stats.peersLive)
+            bps = maxOf(bps, stats.downloadBps)
+            if (bps >= FAST_BPS || (webSeed && bps > 0)) return Health(true, peers, bps)
+        }
+        return Health(false, peers, bps)
+    }
+
+    private fun save(album: Album, tracks: List<Track>, info: TorrentInfo, matched: Map<MediaId, Int>, chosen: TorrentCandidate) {
         val at = now()
         library.batch {
             library.saveFinding(album.id, Finding(true, info.infoHash, at))
+            library.candidates(album.id).filter { it.state == CandidateState.Chosen && it.link != chosen.link }
+                .forEach { library.saveCandidate(album.id, it.copy(state = CandidateState.Fits)) }
+            library.saveCandidate(album.id, chosen.copy(state = CandidateState.Chosen))
             for (track in tracks) {
+                library.sources(track.id).map { it.source }.filterIsInstance<MediaSource.TorrentFile>()
+                    .forEach { library.removeSource(track.id, it) }
                 val file = matched[track.id]
                 if (file != null) {
                     val size = info.files.firstOrNull { it.index == file }?.sizeBytes
@@ -188,13 +311,20 @@ class AlbumResolver(
         val webSeeds = fitting.filter { it.webSeed }
         return (0 until maxOf(seeded.size, webSeeds.size))
             .flatMap { listOfNotNull(webSeeds.getOrNull(it), seeded.getOrNull(it)) }
-            .take(MAX_TRIES)
+            .distinctBy { it.link }
+            .take(MAX_CANDIDATES)
     }
 
     private companion object {
         const val MAX_TRIES = 4
+        const val MAX_CANDIDATES = 12
+        const val PROBE_SECS = 8
+
+        /** About what a FLAC track needs to play without waiting. */
+        const val FAST_BPS = 128L * 1024
         const val OPEN_TIMEOUT_SECS = 45
         const val RETRY_MISSING_MS = 24L * 60 * 60 * 1000
+        const val RETRY_FAILED_MS = 10L * 60 * 1000
         val NUMBER = Regex("""^(?:(\d)[-._ ])?(\d{1,3})(?:\D|$)""")
         val DISC = Regex("""(?i)(?:cd|disc|disk)\s*(\d+)""")
 

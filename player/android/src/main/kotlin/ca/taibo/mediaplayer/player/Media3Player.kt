@@ -161,6 +161,22 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
         entries.remove(entry.key.toString())
     }
 
+    override fun reload() {
+        scope.launch {
+            val c = controller ?: return@launch
+            val old = c.currentMediaItem ?: return@launch
+            val entry = entries[old.mediaId] ?: return@launch
+            val uri = withContext(Dispatchers.IO) { resolve(entry.track) } ?: return@launch
+            val index = c.currentMediaItemIndex
+            val position = c.currentPosition
+            error = null
+            c.replaceMediaItem(index, old.buildUpon().setUri(uri).build())
+            c.seekTo(index, position)
+            c.prepare()
+            c.play()
+        }
+    }
+
     private suspend fun items(tracks: List<Track>): List<MediaItem> = withContext(Dispatchers.IO) {
         tracks.mapNotNull { track ->
             val uri = resolve(track) ?: return@mapNotNull null
@@ -213,6 +229,7 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
                 else -> RepeatMode.Off
             },
             error = error,
+            buffering = c.playbackState == Media3.STATE_BUFFERING && c.playWhenReady,
         )
         if (c.isPlaying) startTicker() else ticker?.cancel()
     }

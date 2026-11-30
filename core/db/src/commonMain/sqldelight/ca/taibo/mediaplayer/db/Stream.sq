@@ -6,12 +6,30 @@ CREATE TABLE torrent (
     added_at INTEGER NOT NULL
 );
 
--- What the resolver last found for a catalog album or track: state is found or missing.
+-- What the resolver last found for a catalog album or track: state is found, missing (no fit)
+-- or failed (the search failed or no torrent answered).
 CREATE TABLE resolution (
     item_id TEXT NOT NULL PRIMARY KEY,
     state TEXT NOT NULL,
     info_hash TEXT,
     checked_at INTEGER NOT NULL
+);
+
+-- Torrents the resolver considered for an album, in the order it tries them. state is untried,
+-- chosen, fits (matched but slow), unfit, unreachable or stalled; matched and peers come from trying it.
+CREATE TABLE candidate (
+    album_id TEXT NOT NULL,
+    link TEXT NOT NULL,
+    title TEXT NOT NULL,
+    seeders INTEGER,
+    web_seed INTEGER NOT NULL,
+    size_bytes INTEGER,
+    rank INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    matched INTEGER,
+    peers INTEGER,
+    PRIMARY KEY (album_id, link)
 );
 
 saveTorrent:
@@ -33,8 +51,15 @@ resolutionsUnder:
 SELECT resolution.* FROM resolution JOIN item ON item.id = resolution.item_id WHERE item.parent_id = ?;
 
 -- Cached files, least recently played first; a file never played counts from when it was cached.
+-- A file is pinned on its own or by a kept album or playlist.
 cacheEntries:
-SELECT source.item_id, source.location, source.size_bytes, source.pinned,
+SELECT source.item_id, source.location, source.size_bytes,
+       source.pinned OR source.item_id IN (
+           SELECT item.id FROM item WHERE item.parent_id IN (SELECT collection FROM kept)
+           UNION
+           SELECT playlist_item.item_id FROM playlist_item
+           JOIN kept ON kept.collection = 'playlist:' || playlist_item.playlist_id
+       ) AS pinned,
        coalesce(p.last, source.added_at) AS last_used
 FROM source
 LEFT JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p
@@ -46,3 +71,13 @@ ORDER BY last_used ASC;
 torrentsInUse:
 SELECT DISTINCT location FROM source WHERE kind = 'torrent'
 AND item_id NOT IN (SELECT item_id FROM source WHERE kind = 'cache');
+
+candidates:
+SELECT * FROM candidate WHERE album_id = ? ORDER BY rank;
+
+saveCandidate:
+INSERT OR REPLACE INTO candidate(album_id, link, title, seeders, web_seed, size_bytes, rank, state, info_hash, matched, peers)
+VALUES ?;
+
+clearCandidates:
+DELETE FROM candidate WHERE album_id = ?;

@@ -2358,6 +2358,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "torrentplayer-net",
  "torrentplayer-prioritize",
  "torrentplayer-search",
  "torrentplayer-stream",

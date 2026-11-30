@@ -15,8 +15,11 @@ import ca.taibo.mediaplayer.player.Media3Player
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,17 +53,22 @@ class MediaPlayerApp : Application() {
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))
-        val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath) }
+        val privacy = PrivacySettings(library, KeystoreSecrets(File(noBackupFilesDir, "secrets")))
+        val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
         player = Media3Player(this) { track -> sources.uri(track.id) }
         if (engine != null) {
             val cache = MediaCache(library, engine, files, System::currentTimeMillis)
-            streaming = StreamingServices(
-                engine, openMusicCatalog(), sources, AlbumResolver(library, engine, sources, System::currentTimeMillis), cache,
-            )
-            StreamFollower(engine, sources, cache).follow(player, scope)
+            val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
+            val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
+            val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
+            val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
+            streaming = StreamingServices(engine, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules, privacy)
+            rules.follow(scope)
+            follower.follow(player, scope)
+            keeper.follow(scope)
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)

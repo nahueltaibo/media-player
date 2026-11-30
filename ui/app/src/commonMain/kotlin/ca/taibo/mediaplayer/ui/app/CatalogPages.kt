@@ -21,22 +21,27 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.engine.CatalogAlbum
 import ca.taibo.mediaplayer.engine.CatalogArtist
 import ca.taibo.mediaplayer.model.Album
@@ -51,7 +56,7 @@ import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A catalog call's outcome, for pages that load one thing. */
@@ -177,7 +182,7 @@ private fun CatalogAlbumPage(
     val saved = load(route.id) { services.library.saveCatalogAlbum(streaming.catalog.album(route.id), services.now()) }
     var availability by remember(route) { mutableStateOf<AlbumAvailability>(AlbumAvailability.Unknown) }
     // A cached download changes a badge from Ready to stream to Downloaded.
-    val changes by remember { services.library.sourcesChanged().drop(1) }.collectAsState(Unit)
+    val changes by remember { services.library.sourcesChanged() }.collectAsState(0L)
     LaunchedEffect(saved, changes) {
         val (album, tracks) = (saved as? Load.Done)?.value ?: return@LaunchedEffect
         availability = withContext(Dispatchers.IO) { streaming.resolver.availability(album, tracks) }
@@ -187,8 +192,19 @@ private fun CatalogAlbumPage(
         if (availability is AlbumAvailability.Unknown) availability = AlbumAvailability.Checking
         availability = withContext(Dispatchers.IO) { streaming.resolver.resolve(album, tracks) }
     }
+    var versionsOpen by remember(route) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LazyColumn(contentPadding = padding) {
-        item { PageBar("", navigator) }
+        item {
+            PageBar("", navigator) {
+                (saved as? Load.Done)?.let {
+                    IconButton(onClick = { versionsOpen = true }) {
+                        Icon(Icons.Filled.SwapHoriz, contentDescription = "Choose another version", tint = AppTheme.colors.text)
+                    }
+                    KeepOfflineButton(OfflineKey.album(it.value.first.id), services)
+                }
+            }
+        }
         when (saved) {
             Load.Loading -> item { Spinner() }
             is Load.Failed -> item { Message(saved.message) }
@@ -196,7 +212,17 @@ private fun CatalogAlbumPage(
                 val (album, tracks) = saved.value
                 val known = (availability as? AlbumAvailability.Known)?.tracks.orEmpty()
                 val playable = tracks.filter { known[it.id].let { a -> a != null && a != TrackAvailability.NotFound } }
-                item { AlbumHeader(album, availability, navigator) }
+                item {
+                    AlbumHeader(album, availability, navigator, onRetry = {
+                        availability = AlbumAvailability.Checking
+                        scope.launch { availability = withContext(Dispatchers.IO) { streaming.resolver.retry(album, tracks) } }
+                    })
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        OfflineStatus(OfflineKey.album(album.id), tracks, services)
+                    }
+                }
                 item { PlayButtons(playable, services, Modifier.padding(vertical = Space.m)) }
                 itemsIndexed(tracks, key = { _, t -> t.id.value }) { i, track ->
                     TrackRow(
@@ -209,10 +235,14 @@ private fun CatalogAlbumPage(
             }
         }
     }
+    val done = (saved as? Load.Done)?.value
+    if (versionsOpen && done != null) {
+        VersionSheet(done.first, done.second, services, onChanged = { availability = it }, onDismiss = { versionsOpen = false })
+    }
 }
 
 @Composable
-private fun AlbumHeader(album: Album, availability: AlbumAvailability, navigator: Navigator) {
+private fun AlbumHeader(album: Album, availability: AlbumAvailability, navigator: Navigator, onRetry: () -> Unit) {
     val c = AppTheme.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.screen), horizontalAlignment = Alignment.CenterHorizontally) {
         Artwork(album.artworkUrl, Modifier.fillMaxWidth(0.7f).aspectRatio(1f), RoundedCornerShape(8.dp))
@@ -233,7 +263,7 @@ private fun AlbumHeader(album: Album, availability: AlbumAvailability, navigator
                 val values = availability.tracks.values
                 when {
                     values.all { it == TrackAvailability.Downloaded } -> "Downloaded"
-                    values.all { it == TrackAvailability.NotFound } -> "Not found"
+                    values.all { it == TrackAvailability.NotFound } -> NOT_FOUND
                     values.any { it == TrackAvailability.NotFound } ->
                         "Ready to stream · ${values.count { it == TrackAvailability.NotFound }} not found"
                     else -> "Ready to stream"
@@ -245,9 +275,14 @@ private fun AlbumHeader(album: Album, availability: AlbumAvailability, navigator
                 CircularProgressIndicator(Modifier.padding(end = Space.xs).size(16.dp), strokeWidth = 2.dp)
             }
             Text(summary, style = AppTheme.type.caption, color = c.accentInk)
+            if (summary == NOT_FOUND) {
+                TextButton(onClick = onRetry) { Text("Retry") }
+            }
         }
     }
 }
+
+private const val NOT_FOUND = "Not found"
 
 private fun badge(track: TrackAvailability?, album: AlbumAvailability): String? = when (track) {
     TrackAvailability.Downloaded -> "Downloaded"

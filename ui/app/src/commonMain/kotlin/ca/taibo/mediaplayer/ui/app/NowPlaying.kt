@@ -97,7 +97,11 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                 LikeButton(services, entry)
             }
         }
-        state.error?.let { Text("Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk) }
+        if (waitingForWifi(services)) {
+            Text("$WAITING_FOR_WIFI: Wi-Fi only is on in Settings", style = AppTheme.type.caption, color = c.accentInk)
+        } else {
+            state.error?.let { Text("Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk) }
+        }
         SeekBar(state, onSeek = services.player::seekTo)
         Controls(state, services)
         Spacer(Modifier.padding(bottom = Space.xl))

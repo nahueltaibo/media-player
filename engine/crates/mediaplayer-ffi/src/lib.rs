@@ -9,15 +9,19 @@
 use torrentplayer_torrent::{TorrentSource, magnet_info_hash};
 
 mod audio;
+#[cfg(not(target_os = "android"))]
+mod audio_stream;
 mod catalog;
+mod network;
 mod stream;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use catalog::{
     Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
 };
+pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
-    StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary, TrackFileMatch,
-    match_track_files,
+    NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
+    TrackFileMatch, UploadPolicy, match_track_files,
 };
 
 uniffi::setup_scaffolding!();

@@ -22,6 +22,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val MAX_TEXT_FILE = 64 * 1024
+
 class MainActivity : ComponentActivity() {
     private var folderRequest: CompletableDeferred<String?>? = null
 
@@ -30,6 +32,14 @@ class MainActivity : ComponentActivity() {
         uri?.let { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         folderRequest?.complete(uri?.toString())
         folderRequest = null
+    }
+
+    private var fileRequest: CompletableDeferred<String?>? = null
+
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        val text = uri?.let { runCatching { readSmallText(it) }.getOrNull() }
+        fileRequest?.complete(text)
+        fileRequest = null
     }
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -49,6 +59,7 @@ class MainActivity : ComponentActivity() {
             scanner = app.scanner,
             player = app.player,
             pickFolder = ::pickFolder,
+            pickTextFile = ::pickTextFile,
             folderLabel = app.folders::label,
             now = System::currentTimeMillis,
             streaming = app.streaming,
@@ -65,6 +76,26 @@ class MainActivity : ComponentActivity() {
         folderRequest = request
         folderPicker.launch(null)
         return request.await()
+    }
+
+    private suspend fun pickTextFile(): String? {
+        val request = CompletableDeferred<String?>()
+        fileRequest = request
+        filePicker.launch(arrayOf("*/*"))
+        return request.await()
+    }
+
+    // Small text files only, such as a WireGuard configuration.
+    private fun readSmallText(uri: Uri): String? = contentResolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            out.write(buffer, 0, n)
+            if (out.size() > MAX_TEXT_FILE) return null
+        }
+        out.toByteArray().decodeToString()
     }
 
     private fun aboutLines(): List<String> {

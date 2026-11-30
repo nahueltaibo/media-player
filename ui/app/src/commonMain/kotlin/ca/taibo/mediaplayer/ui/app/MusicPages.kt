@@ -46,8 +46,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard
@@ -118,10 +120,12 @@ private fun SongsPage(
     navigator: Navigator,
     padding: PaddingValues,
     empty: String? = null,
+    status: @Composable () -> Unit = {},
     action: @Composable () -> Unit = {},
 ) {
     LazyColumn(contentPadding = padding) {
         item { PageBar(title, navigator, action) }
+        item { status() }
         if (tracks.isEmpty() && empty != null) {
             item { Text(empty, style = AppTheme.type.body, color = AppTheme.colors.muted, modifier = Modifier.padding(Space.screen)) }
         } else {
@@ -136,8 +140,10 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
     val album = remember(route) { services.library.item(route.id) as? Album }
     val tracks by remember(route) { services.library.tracksOf(route.id) }.collectAsState(emptyList())
     val c = AppTheme.colors
+    // Local albums are on the device already; catalog ones can be kept offline.
+    val key = OfflineKey.album(route.id).takeIf { CatalogIds.isCatalog(route.id) }
     LazyColumn(contentPadding = padding) {
-        item { PageBar("", navigator) }
+        item { PageBar("", navigator) { key?.let { KeepOfflineButton(it, services) } } }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.screen), horizontalAlignment = Alignment.CenterHorizontally) {
                 Artwork(album?.artworkUrl, Modifier.fillMaxWidth(0.7f).aspectRatio(1f), RoundedCornerShape(8.dp))
@@ -151,6 +157,11 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
                         if (artist != null) navigator.open(Route.Artist(artist, album.artistName ?: ""))
                     }.padding(vertical = Space.xs),
                 )
+            }
+        }
+        if (key != null) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { OfflineStatus(key, tracks, services) }
             }
         }
         item { PlayButtons(tracks, services, Modifier.padding(vertical = Space.m)) }
@@ -305,7 +316,12 @@ private fun NewPlaylistDialog(services: AppServices, onDone: () -> Unit) {
 private fun PlaylistPage(route: Route.Playlist, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val tracks by remember(route) { services.library.playlistTracks(route.id) }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
-    SongsPage(route.name, tracks, services, navigator, padding, empty = "Add songs from their ⋮ menu.") {
+    val key = OfflineKey.playlist(route.id)
+    SongsPage(
+        route.name, tracks, services, navigator, padding, empty = "Add songs from their ⋮ menu.",
+        status = { OfflineStatus(key, tracks, services, Modifier.padding(horizontal = Space.screen)) },
+    ) {
+        if (tracks.isNotEmpty()) KeepOfflineButton(key, services)
         IconButton(onClick = {
             scope.launch(Dispatchers.Default) { services.library.deletePlaylist(route.id) }
             navigator.back()

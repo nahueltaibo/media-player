@@ -11,6 +11,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
+import ca.taibo.mediaplayer.engine.nativeStreamer
 import ca.taibo.mediaplayer.engine.openMusicCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
@@ -24,8 +25,12 @@ import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamRules
+import kotlinx.coroutines.flow.MutableStateFlow
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -48,19 +53,29 @@ fun main() {
         now = System::currentTimeMillis,
     )
     val files = FileCache(File(dataDir, "media-cache"))
-    val engine = runCatching { startStreaming(File(dataDir, "engine").absolutePath) }
+    val privacy = PrivacySettings(library, DpapiSecrets(File(dataDir, "secrets")))
+    val engine = runCatching { startStreaming(File(dataDir, "engine").absolutePath, privacy.mode()) }
     val sources = SourceResolver(library, engine.getOrNull(), files, System::currentTimeMillis)
     val streaming = engine.getOrNull()?.let {
         val cache = MediaCache(library, it, files, System::currentTimeMillis)
-        StreamingServices(it, openMusicCatalog(), sources, AlbumResolver(library, it, sources, System::currentTimeMillis), cache)
+        val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
+        val follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
+        val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
+        // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
+        val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
+        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules, privacy)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
     val player = output.map { out ->
-        DesktopPlayer(out) { track -> streaming?.let { downloadFirst(it, track.id) } ?: (sources.playable(track.id) as? Playable.Local)?.path }
+        DesktopPlayer(out, engine.getOrNull()?.nativeStreamer()) { track -> audioSource(sources, track.id) }
     }.getOrElse { UnavailablePlayer() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    streaming?.let { StreamFollower(it.engine, sources, it.cache).follow(player, scope) }
+    streaming?.let {
+        it.rules.follow(scope)
+        it.follower.follow(player, scope)
+        it.keeper.follow(scope)
+    }
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
     val services = AppServices(
@@ -68,6 +83,7 @@ fun main() {
         scanner = scanner,
         player = player,
         pickFolder = ::pickFolder,
+        pickTextFile = ::pickTextFile,
         folderLabel = folders::label,
         now = System::currentTimeMillis,
         streaming = streaming,
@@ -96,38 +112,29 @@ fun main() {
     }
 }
 
-/**
- * The desktop player reads files, not streams, so a streamed track downloads in full first,
- * at the top of the engine's priorities, then plays from the cache.
- */
-private fun downloadFirst(streaming: StreamingServices, id: MediaId): String? {
-    val stream = when (val p = streaming.sources.playable(id)) {
-        is Playable.Local -> return p.path
-        is Playable.Stream -> p
-        null -> return null
-    }
-    val engine = streaming.engine
-    val info = try {
-        streaming.sources.ensureAdded(stream.infoHash)
-    } catch (e: StreamException) {
-        throw IllegalStateException(e.message)
-    }
-    val size = info.files.firstOrNull { it.index == stream.file }?.sizeBytes ?: return null
-    engine.play(stream.infoHash, stream.file)
-    val deadline = System.currentTimeMillis() + DOWNLOAD_WAIT_MS
-    while (System.currentTimeMillis() < deadline) {
-        val have = engine.stats(stream.infoHash).fileBytes.getOrNull(stream.file) ?: 0
-        val saved = if (have >= size) engine.savedFile(stream.infoHash, stream.file) else null
-        if (saved != null) {
-            streaming.cache.admit(id, saved)
-            return (streaming.sources.playable(id) as? Playable.Local)?.path
+/** A cached or local file, else the track's torrent stream once its torrent is added. */
+private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = when (val p = sources.playable(id)) {
+    is Playable.Local -> AudioSource.File(p.path)
+    is Playable.Stream -> {
+        try {
+            sources.ensureAdded(p.infoHash)
+        } catch (e: StreamException) {
+            throw IllegalStateException(e.message)
         }
-        Thread.sleep(500)
+        AudioSource.Stream(p.infoHash, p.file)
     }
-    throw IllegalStateException("the download is too slow; try again in a minute")
+    null -> null
 }
 
-private const val DOWNLOAD_WAIT_MS = 5 * 60 * 1000L
+// Small text files only, such as a WireGuard configuration.
+private suspend fun pickTextFile(): String? = withContext(Dispatchers.Main) {
+    val chooser = JFileChooser()
+    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
+    val file = chooser.selectedFile
+    withContext(Dispatchers.IO) { file.takeIf { it.length() <= MAX_TEXT_FILE }?.readText() }
+}
+
+private const val MAX_TEXT_FILE = 64 * 1024L
 
 // Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires.
 private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {

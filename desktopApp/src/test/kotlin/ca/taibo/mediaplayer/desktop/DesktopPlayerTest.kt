@@ -31,7 +31,7 @@ class DesktopPlayerTest {
     }
 
     private fun player(): DesktopPlayer? = try {
-        DesktopPlayer(AudioOutput().apply { setVolume(0f) }) { files[it.id] }
+        DesktopPlayer(AudioOutput().apply { setVolume(0f) }) { files[it.id]?.let(AudioSource::File) }
     } catch (e: AudioException) {
         null
     }

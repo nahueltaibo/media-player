@@ -3,12 +3,16 @@ package ca.taibo.mediaplayer.engine
 import ca.taibo.mediaplayer.engine.ffi.Catalog
 import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
+import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
+import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
 import ca.taibo.mediaplayer.engine.ffi.Streamer
+import ca.taibo.mediaplayer.engine.ffi.checkWireguard as ffiCheckWireguard
 import ca.taibo.mediaplayer.engine.ffi.TorrentFile
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
+import ca.taibo.mediaplayer.engine.ffi.UploadPolicy as FfiUploadPolicy
 import ca.taibo.mediaplayer.engine.ffi.matchTrackFiles
 
-private class NativeStreaming(private val streamer: Streamer) : Streaming {
+private class NativeStreaming(val streamer: Streamer) : Streaming {
     override fun open(link: String, timeoutSecs: Int) = call { streamer.open(link, timeoutSecs.toUInt()).toInfo() }
 
     override fun added(infoHash: String) = streamer.added(infoHash)?.toInfo()
@@ -46,6 +50,19 @@ private class NativeStreaming(private val streamer: Streamer) : Streaming {
 
     override fun storeBytes() = streamer.storeBytes().toLong()
 
+    override fun setRules(rules: NetworkRules) = streamer.setRules(
+        ca.taibo.mediaplayer.engine.ffi.NetworkRules(
+            downloadsPaused = rules.downloadsPaused,
+            upload = when (rules.upload) {
+                UploadPolicy.Off -> FfiUploadPolicy.OFF
+                UploadPolicy.WhilePlaying -> FfiUploadPolicy.WHILE_PLAYING
+                UploadPolicy.Always -> FfiUploadPolicy.ALWAYS
+            },
+            downloadLimitBps = rules.downloadLimitBps?.coerceIn(1, UInt.MAX_VALUE.toLong())?.toUInt(),
+            uploadLimitBps = rules.uploadLimitBps?.coerceIn(1, UInt.MAX_VALUE.toLong())?.toUInt(),
+        ),
+    )
+
     override fun search(query: String, music: Boolean) = call {
         streamer.search(query, music).map {
             TorrentHit(
@@ -53,6 +70,10 @@ private class NativeStreaming(private val streamer: Streamer) : Streaming {
             )
         }
     }
+
+    override fun setPrivacy(mode: PrivacyMode) = call { streamer.setNetwork(mode.toSetup()).toHealth() }
+
+    override fun networkHealth() = streamer.networkHealth().toHealth()
 
     override fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int> =
         matchTrackFiles(
@@ -101,8 +122,26 @@ private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
     }
 }
 
-actual fun startStreaming(dataDir: String): Streaming = try {
-    NativeStreaming(Streamer(dataDir))
+/** The generated engine object behind [this], for the desktop's audio output to stream from. */
+fun Streaming.nativeStreamer(): Streamer? = (this as? NativeStreaming)?.streamer
+
+private fun PrivacyMode.toSetup(): NetworkSetup = when (this) {
+    PrivacyMode.Direct -> NetworkSetup.Direct
+    is PrivacyMode.Socks5 -> NetworkSetup.Socks5(host, port.coerceIn(0, 65_535).toUShort(), username, password)
+    is PrivacyMode.WireGuard -> NetworkSetup.WireGuard(config)
+    is PrivacyMode.Hold -> NetworkSetup.Hold(reason)
+}
+
+private fun FfiNetworkHealth.toHealth() = NetworkHealth(mode, state, reason, endpoint, trafficAllowed, killSwitchEngaged)
+
+actual fun checkWireGuard(config: String): String? = try {
+    ffiCheckWireguard(config).endpoint
+} catch (e: FfiStreamException) {
+    throw StreamException(e.reason())
+}
+
+actual fun startStreaming(dataDir: String, privacy: PrivacyMode): Streaming = try {
+    NativeStreaming(Streamer(dataDir, privacy.toSetup()))
 } catch (e: FfiStreamException) {
     throw StreamException(e.reason())
 } catch (e: Throwable) {

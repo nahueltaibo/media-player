@@ -5,7 +5,7 @@ use mediaplayer_ffi::{AudioOutput, Catalog, NetworkSetup, Streamer};
 #[test]
 #[ignore = "needs the network"]
 fn catalog_finds_an_artist_and_its_albums() {
-    let catalog = Catalog::new().unwrap();
+    let catalog = Catalog::new(None).unwrap();
     let artists = catalog.search_artists("Pink Floyd".into()).unwrap();
     let artist = artists.iter().find(|a| a.name == "Pink Floyd").unwrap();
     let albums = catalog.artist_albums(artist.id.clone()).unwrap();

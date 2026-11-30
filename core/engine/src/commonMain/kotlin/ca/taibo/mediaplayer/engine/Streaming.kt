@@ -135,11 +135,18 @@ data class CatalogAlbumDetail(
     val tracks: List<CatalogTrack>,
 )
 
-class CatalogException(message: String) : Exception(message)
+open class CatalogException(message: String) : Exception(message)
+
+/** A newer search replaced this one before it was answered. Not an error to show. */
+class CatalogSupersededException : CatalogException("A newer search replaced this one.")
 
 /** The online music catalog. Calls block and are spaced a second apart. */
 interface MusicCatalog {
+    /** Throws [CatalogSupersededException] when a later search or [cancelSearch] replaced it first. */
     fun searchArtists(query: String): List<CatalogArtist>
+
+    /** Drops any search still queued or waiting for an answer. */
+    fun cancelSearch() {}
 
     fun artistAlbums(artistId: String): List<CatalogAlbum>
 
@@ -152,4 +159,5 @@ expect fun startStreaming(dataDir: String, privacy: PrivacyMode = PrivacyMode.Di
 /** The first server of a WireGuard configuration. Throws [StreamException] saying what is wrong. */
 expect fun checkWireGuard(config: String): String?
 
-expect fun openMusicCatalog(): MusicCatalog
+/** Opens the catalog, keeping its answers under [cacheDir] so pages already seen load offline. */
+expect fun openMusicCatalog(cacheDir: String? = null): MusicCatalog

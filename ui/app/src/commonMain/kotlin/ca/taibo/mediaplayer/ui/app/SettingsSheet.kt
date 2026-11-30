@@ -97,6 +97,7 @@ internal fun SettingsSheet(
                 is ScanState.Done -> buildString {
                     append("Last scan: ${s.added} added or updated, ${s.removed} removed")
                     if (s.failed > 0) append(", ${s.failed} unreadable")
+                    append(", in ${formatTime(s.elapsedMs)}")
                 }
             }
             if (status != null) Text(status, style = AppTheme.type.caption, color = c.muted)

@@ -19,7 +19,7 @@ sealed interface ScanState {
 
     data class Scanning(val read: Int, val toRead: Int) : ScanState
 
-    data class Done(val added: Int, val removed: Int, val failed: Int) : ScanState
+    data class Done(val added: Int, val removed: Int, val failed: Int, val elapsedMs: Long) : ScanState
 }
 
 /**
@@ -39,6 +39,7 @@ class LibraryScanner(
 
     /** Scans every folder. Call it from a background dispatcher; concurrent calls run one at a time. */
     suspend fun scan(): ScanState.Done = mutex.withLock {
+        val started = now()
         var added = 0
         var removed = 0
         var failed = 0
@@ -75,7 +76,7 @@ class LibraryScanner(
             }
         }
         library.pruneOrphans()
-        return ScanState.Done(added, removed, failed).also { _state.value = it }
+        return ScanState.Done(added, removed, failed, now() - started).also { _state.value = it }
     }
 
     private fun save(folder: String, file: AudioFile, tagged: AudioTags, albumArt: MutableMap<MediaId, String?>) {

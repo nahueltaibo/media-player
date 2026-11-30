@@ -398,6 +398,37 @@ class StreamingTest {
     }
 
     @Test
+    fun clearingTheCacheKeepsPinnedAndPlayingFilesAndThePlayingTorrent() {
+        val cache = MediaCache(library, engine, files, { clock })
+        val ids = (1..3).map { MediaId("mb:track:x:$it") }
+        ids.forEachIndexed { i, id ->
+            files.files["/cache/$i"] = 100
+            library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/$i"), 100, pinned = i == 0, addedAtMs = 0))
+        }
+        engine.added["playing"] = torrent.copy(infoHash = "playing")
+        engine.added["idle"] = torrent.copy(infoHash = "idle")
+
+        cache.clear(playing = ids[2], playingHash = "playing")
+
+        assertEquals(setOf("/cache/0", "/cache/2"), files.files.keys)
+        assertEquals(listOf("playing"), engine.torrents())
+    }
+
+    @Test
+    fun aNewLimitIsSavedAndEnforcedAtOnce() {
+        val gb = 1L shl 30
+        files.files["/cache/big"] = 2 * gb
+        library.addSource(MediaId("mb:track:x:1"), StoredSource(MediaSource.CachedFile("/cache/big"), 2 * gb, false, 0))
+        val cache = MediaCache(library, engine, files, { clock })
+        assertEquals(MediaCache.DEFAULT_LIMIT_BYTES, cache.limitBytes)
+
+        cache.setLimit(gb, playing = null, playingHash = null)
+
+        assertTrue(files.files.isEmpty())
+        assertEquals(gb, MediaCache(library, engine, files, { clock }).limitBytes)
+    }
+
+    @Test
     fun missingCachedFileFallsBackToTheTorrent() {
         val id = MediaId("mb:track:x:1")
         library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/gone"), 1, false, 0))

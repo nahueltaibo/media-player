@@ -16,8 +16,33 @@ class MediaCache(
     private val streaming: Streaming,
     private val files: CacheFiles,
     private val now: () -> Long,
-    val limitBytes: Long = DEFAULT_LIMIT_BYTES,
+    limitBytes: Long? = null,
 ) {
+    var limitBytes: Long = limitBytes ?: library.setting(LIMIT_KEY)?.toLongOrNull() ?: DEFAULT_LIMIT_BYTES
+        private set
+
+    /** Saves a new limit and evicts down to it at once. */
+    fun setLimit(bytes: Long, playing: MediaId?, playingHash: String?) {
+        limitBytes = bytes
+        library.saveSetting(LIMIT_KEY, bytes.toString())
+        enforce(playing, playingHash)
+    }
+
+    /**
+     * Deletes every cached file that isn't pinned or playing, and every torrent but the
+     * playing one. Tracks stream again from their torrents when next played.
+     */
+    fun clear(playing: MediaId?, playingHash: String?) {
+        for (hash in streaming.torrents()) {
+            if (hash != playingHash) runCatching { streaming.remove(hash) }
+        }
+        for (entry in library.cacheEntries()) {
+            if (entry.pinned || entry.itemId == playing) continue
+            files.delete(entry.path)
+            library.removeSource(entry.itemId, MediaSource.CachedFile(entry.path))
+        }
+    }
+
     /** Moves a complete download into the cache as [id]'s file. */
     fun admit(id: MediaId, savedPath: String) {
         if (library.sources(id).any { it.source is MediaSource.CachedFile }) return
@@ -51,5 +76,10 @@ class MediaCache(
 
     companion object {
         const val DEFAULT_LIMIT_BYTES = 5L * 1024 * 1024 * 1024
+        private const val GB = 1024L * 1024 * 1024
+
+        /** The limits Settings offers. */
+        val LIMITS = listOf(1, 2, 5, 10, 20).map { it * GB }
+        private const val LIMIT_KEY = "cache.limit_bytes"
     }
 }

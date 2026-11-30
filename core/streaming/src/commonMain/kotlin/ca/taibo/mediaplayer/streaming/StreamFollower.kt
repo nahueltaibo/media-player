@@ -133,7 +133,12 @@ class StreamFollower(
                 done += id
                 continue
             }
-            val info = streaming.added(p.stream.infoHash) ?: continue
+            // Removed, as by Clear cache: the next play or fetch adds it again.
+            val info = streaming.added(p.stream.infoHash)
+            if (info == null) {
+                done += id
+                continue
+            }
             val size = info.files.firstOrNull { it.index == p.stream.file }?.sizeBytes ?: continue
             val have = streaming.stats(p.stream.infoHash).fileBytes.getOrNull(p.stream.file) ?: continue
             if (have < size) continue

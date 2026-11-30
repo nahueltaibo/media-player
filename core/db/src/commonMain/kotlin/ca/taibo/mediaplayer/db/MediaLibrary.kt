@@ -88,6 +88,7 @@ class MediaLibrary(private val db: MediaDatabase) {
     private val collection get() = db.collectionQueries
     private val queue get() = db.queueQueries
     private val stream get() = db.streamQueries
+    private val settings get() = db.settingsQueries
 
     /** Adds [item] or updates it in place. A [Book]'s chapters are replaced. */
     fun upsert(item: CatalogItem, nowMs: Long) = db.transaction {
@@ -310,6 +311,13 @@ class MediaLibrary(private val db: MediaDatabase) {
                 repeat = player.repeat_mode,
             ),
         )
+    }
+
+    fun setting(key: String): String? = settings.setting(key).executeAsOneOrNull()
+
+    /** Saves [value] under [key]; null removes it. */
+    fun saveSetting(key: String, value: String?) {
+        if (value == null) settings.removeSetting(key) else settings.saveSetting(key, value)
     }
 
     /** Runs [block] in one transaction, so a scan's many writes notify observers once. */

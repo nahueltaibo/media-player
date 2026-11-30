@@ -1,0 +1,15 @@
+-- App preferences, as text by key. Secrets never go here: the apps keep those in the system's
+-- key store.
+CREATE TABLE setting (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+setting:
+SELECT value FROM setting WHERE key = ?;
+
+saveSetting:
+INSERT OR REPLACE INTO setting(key, value) VALUES (?, ?);
+
+removeSetting:
+DELETE FROM setting WHERE key = ?;

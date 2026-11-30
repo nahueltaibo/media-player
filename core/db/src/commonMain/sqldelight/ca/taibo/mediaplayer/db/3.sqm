@@ -17,3 +17,7 @@ CREATE TABLE kept (
     collection TEXT NOT NULL PRIMARY KEY,
     kept_at INTEGER NOT NULL
 );
+CREATE TABLE setting (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);

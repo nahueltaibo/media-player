@@ -2,6 +2,8 @@ package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,7 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,6 +23,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import ca.taibo.mediaplayer.library.ScanState
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.Playable
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.ThemeMode
@@ -55,13 +63,24 @@ internal fun SettingsSheet(
     val scope = rememberCoroutineScope()
     fun rescan() = scope.launch(Dispatchers.Default) { services.scanner.scan() }
     var cacheUsed by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(Unit) {
+    var cacheLimit by remember { mutableStateOf(services.streaming?.cache?.limitBytes) }
+    var confirmClear by remember { mutableStateOf(false) }
+    suspend fun measure() {
         cacheUsed = services.streaming?.let { withContext(Dispatchers.Default) { it.cache.usedBytes() } }
+    }
+    LaunchedEffect(Unit) { measure() }
+    // What plays now stays, whatever the limit.
+    fun withPlaying(block: (MediaId?, String?) -> Unit) = scope.launch(Dispatchers.Default) {
+        val id = services.player.state.value.current?.track?.id
+        val hash = id?.let { (services.streaming?.sources?.playable(it) as? Playable.Stream)?.infoHash }
+        block(id, hash)
+        measure()
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.screen).padding(bottom = Space.xxl),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.screen).padding(bottom = Space.xxl),
             verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             Text("Settings", style = AppTheme.type.section, color = c.text)
@@ -114,14 +133,32 @@ internal fun SettingsSheet(
 
             val streaming = services.streaming
             val used = cacheUsed
-            if (streaming != null && used != null) {
+            val limit = cacheLimit
+            if (streaming != null && used != null && limit != null) {
                 Text("Downloads", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
                 Text(
-                    "${gigabytes(used)} of ${gigabytes(streaming.cache.limitBytes)} used. " +
-                        "Streamed songs stay here; the least recently played go first when it's full.",
+                    "${gigabytes(used)} of ${gigabytes(limit)} used. " +
+                        "Streamed songs stay here; the least recently played go first when it's full. " +
+                        "Albums and playlists kept offline are never removed.",
                     style = AppTheme.type.body,
                     color = c.text,
                 )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    MediaCache.LIMITS.forEachIndexed { index, bytes ->
+                        SegmentedButton(
+                            selected = bytes == limit,
+                            onClick = {
+                                cacheLimit = bytes
+                                withPlaying { id, hash -> streaming.cache.setLimit(bytes, id, hash) }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, MediaCache.LIMITS.size),
+                        ) { Text("${bytes shr 30} GB") }
+                    }
+                }
+                OutlinedButton(onClick = { confirmClear = true }) {
+                    Icon(Icons.Filled.DeleteSweep, contentDescription = null)
+                    Text("Clear cache", modifier = Modifier.padding(start = Space.xs))
+                }
             }
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
@@ -148,6 +185,29 @@ internal fun SettingsSheet(
             }
         }
     }
+    val streaming = services.streaming
+    if (confirmClear && streaming != null) {
+        ClearCacheDialog(
+            onConfirm = { withPlaying { id, hash -> streaming.cache.clear(id, hash) } },
+            onDismiss = { confirmClear = false },
+        )
+    }
+}
+
+@Composable
+private fun ClearCacheDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Clear cache?") },
+        text = { Text("Downloaded songs are removed and stream again when played. Kept albums and playlists and what is playing stay.") },
+        confirmButton = {
+            TextButton(onClick = {
+                onConfirm()
+                onDismiss()
+            }) { Text("Clear") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private fun gigabytes(bytes: Long): String {

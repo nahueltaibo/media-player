@@ -116,7 +116,14 @@ fun App(services: AppServices, about: List<String>) {
             }
         }
         if (settingsOpen) {
-            SettingsSheet(themeMode, onThemeMode = { themeMode = it }, services, about, onDismiss = { settingsOpen = false })
+            SettingsSheet(
+                themeMode, onThemeMode = { themeMode = it }, services, about,
+                onDismiss = { settingsOpen = false },
+                onDiagnostics = {
+                    settingsOpen = false
+                    navigator.open(Route.Diagnostics)
+                },
+            )
         }
     }
 }

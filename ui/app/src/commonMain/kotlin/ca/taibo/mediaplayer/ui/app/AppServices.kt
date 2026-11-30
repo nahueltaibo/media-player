@@ -1,8 +1,13 @@
 package ca.taibo.mediaplayer.ui.app
 
 import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.engine.MusicCatalog
+import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.SourceResolver
 
 /** What the screens need from the platform. Each app builds one at start-up. */
 class AppServices(
@@ -14,4 +19,15 @@ class AppServices(
     /** A short name for a folder, for Settings. */
     val folderLabel: (String) -> String,
     val now: () -> Long,
+    /** Null when the engine didn't load: the catalog and streaming stay hidden. */
+    val streaming: StreamingServices? = null,
+)
+
+/** The online side: the catalog, the engine and what ties them to the library. */
+class StreamingServices(
+    val engine: Streaming,
+    val catalog: MusicCatalog,
+    val sources: SourceResolver,
+    val resolver: AlbumResolver,
+    val cache: MediaCache,
 )

@@ -46,7 +46,8 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     val scope = rememberCoroutineScope()
 
     LazyColumn(contentPadding = padding) {
-        item { ScreenHeader("Music", onSettings) }
+        val search = services.streaming?.let { { navigator.open(Route.CatalogSearch) } }
+        item { ScreenHeader("Music", onSettings, onSearch = search) }
         if (scan is ScanState.Scanning) item { ScanProgress(scan as ScanState.Scanning) }
         val loaded = albums ?: return@LazyColumn
         if (loaded.isEmpty()) {
@@ -54,7 +55,11 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
                 EmptyState(
                     Icons.Filled.LibraryMusic,
                     "Add your music",
-                    "Pick a folder with your music. Artists, albums and playlists appear here as it's read.",
+                    if (search == null) {
+                        "Pick a folder with your music. Artists, albums and playlists appear here as it's read."
+                    } else {
+                        "Pick a folder with your music, or search for an artist to stream their albums."
+                    },
                     Modifier.padding(top = Space.xl),
                     action = "Add a music folder",
                     onAction = {

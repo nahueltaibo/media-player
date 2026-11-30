@@ -2,7 +2,7 @@
 
 One app for music, video, podcasts and audiobooks, shared with family as a sideloaded APK. It plays from your folders or streams from torrents, and torrents stay out of sight: you browse artists, shows and books, and the second play comes from the local cache.
 
-This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M1 is in: pick music folders and the app reads them into artists, albums, genres and playlists, then plays them in the background with lock-screen controls. Watch and Listen are still empty.
+This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M1 is in: pick music folders and the app reads them into artists, albums, genres and playlists, then plays them in the background with lock-screen controls. Streaming is in too: search an artist in the MusicBrainz catalog, open an album, and press Play to stream it from a torrent. Finished songs stay in a 5 GB cache, so the next play works offline. Watch and Listen are still empty.
 
 ## Build and run
 
@@ -46,6 +46,9 @@ graph TD
     UI --> Design[ui:design: theme, cards, shelves, mini player]
     UI --> Library[core:library: folder scanner, tags, covers]
     UI --> Playback[core:playback: player API, play history]
+    UI --> Streaming[core:streaming: album resolver, cache, playhead follower]
+    Streaming --> Engine
+    Streaming --> Playback
     Apps --> Player[player:android: Media3 service]
     Player --> Playback
     Library --> DB[core:db: SQLDelight library and search]
@@ -60,6 +63,8 @@ graph TD
 - **`mediaplayer-ffi`** is the only crate the app links. Everything it exports becomes Kotlin through UniFFI, generated at build time from the compiled library.
 - **`buildSrc/RustTasks.kt`** holds the Gradle tasks that run Cargo, cargo-ndk and the binding generator.
 - **Scanning** reads tags only from files that are new or changed since the last scan. Android reads folders through the system picker, so the app needs no storage permission.
+- **Streaming** finds an album's torrent by searching the Internet Archive and public indexes, then matches each track to a file by title or track number. The choice is remembered. Songs stream through a loopback HTTP server; once a file finishes it moves into the cache, and the least recently played files go first when the cache is over 5 GB.
+- **Diagnostics** is hidden: long-press the engine version in Settings to paste a magnet or `.torrent` link and watch peers, speed and pieces.
 - **Playback profiles** in `core:model` decide how the player behaves for each kind of media: resume, skip lengths, speeds, what plays next.
 
 ## Releases

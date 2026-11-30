@@ -19,9 +19,16 @@ kotlin {
             api(project(":ui:design"))
             api(project(":core:library"))
             api(project(":core:playback"))
+            api(project(":core:streaming"))
             implementation(libs.navigationevent.compose)
             implementation(libs.coil.compose)
             implementation(libs.reorderable)
+        }
+        androidMain.dependencies {
+            implementation(libs.coil.network)
+        }
+        getByName("desktopMain").dependencies {
+            implementation(libs.coil.network)
         }
     }
 }

@@ -76,9 +76,13 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
         if (tracks.isEmpty()) return
         scope.launch {
             val items = items(tracks)
+            if (items.isEmpty()) return@launch
+            val wanted = tracks.getOrNull(start)?.id
+            // Tracks without a source are left out, so the asked one may sit earlier in items.
+            val at = items.indexOfFirst { entries[it.mediaId]?.track?.id == wanted }.coerceAtLeast(0)
             withController { c ->
                 c.shuffleModeEnabled = shuffle
-                val first = if (shuffle && start == 0) items.indices.random() else start.coerceIn(items.indices)
+                val first = if (shuffle && start == 0) items.indices.random() else at
                 c.setMediaItems(items, first, 0)
                 c.prepare()
                 c.play()

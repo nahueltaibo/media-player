@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -57,20 +58,23 @@ import kotlinx.coroutines.launch
 
 /** The big title at the top of a tab's first page, with Settings beside it. */
 @Composable
-fun ScreenHeader(title: String, onSettings: () -> Unit) {
+fun ScreenHeader(title: String, onSettings: () -> Unit, onSearch: (() -> Unit)? = null) {
     val c = AppTheme.colors
     Row(
         Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.s, top = Space.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = AppTheme.type.display, color = c.text, modifier = Modifier.weight(1f))
+        if (onSearch != null) {
+            IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, contentDescription = "Search", tint = c.text) }
+        }
         IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = c.text) }
     }
 }
 
 /** A page's top bar: back, then the title. */
 @Composable
-private fun PageBar(title: String, navigator: Navigator, action: @Composable () -> Unit = {}) {
+internal fun PageBar(title: String, navigator: Navigator, action: @Composable () -> Unit = {}) {
     val c = AppTheme.colors
     Row(Modifier.fillMaxWidth().padding(top = Space.s, end = Space.s), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = navigator::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = c.text) }
@@ -101,6 +105,8 @@ fun MusicPage(route: Route, services: AppServices, navigator: Navigator, padding
         Route.Artists -> ArtistsPage(services, navigator, padding)
         Route.Genres -> GenresPage(services, navigator, padding)
         Route.Playlists -> PlaylistsPage(services, navigator, padding)
+        Route.CatalogSearch, is Route.CatalogArtist, is Route.CatalogAlbum -> CatalogPage(route, services, navigator, padding)
+        Route.Diagnostics -> DiagnosticsPage(services, navigator, padding)
     }
 }
 

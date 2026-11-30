@@ -77,13 +77,16 @@ fun TrackRow(
     services: AppServices,
     navigator: Navigator,
     number: Int? = null,
+    /** Where the track plays from, such as "Ready to stream", under its artist. */
+    badge: String? = null,
+    enabled: Boolean = true,
 ) {
     val c = AppTheme.colors
     val playing by services.player.state.collectAsState()
     val isCurrent = playing.current?.track?.id == track.id
     Row(
         Modifier.fillMaxWidth()
-            .clickable { services.player.playAll(context, start = context.indexOf(track).coerceAtLeast(0)) }
+            .clickable(enabled = enabled) { services.player.playAll(context, start = context.indexOf(track).coerceAtLeast(0)) }
             .padding(start = Space.screen, end = Space.xs, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -101,12 +104,12 @@ fun TrackRow(
             Text(
                 track.title,
                 style = AppTheme.type.title,
-                color = if (isCurrent) c.accentInk else c.text,
+                color = if (isCurrent) c.accentInk else if (enabled) c.text else c.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                listOfNotNull(track.artistName, track.albumTitle.takeIf { number == null }).joinToString(" · "),
+                listOfNotNull(track.artistName, track.albumTitle.takeIf { number == null }, badge).joinToString(" · "),
                 style = AppTheme.type.caption,
                 color = c.muted,
                 maxLines = 1,

@@ -1,0 +1,5 @@
+<!-- Single-colour layer for Android themed icons. Cut-outs are holes, since the launcher tints every opaque pixel. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <path fill-rule="evenodd" fill="#000" d="M31 36 H59 A4 4 0 0 1 63 40 V68 A4 4 0 0 1 59 72 H31 A4 4 0 0 1 27 68 V40 A4 4 0 0 1 31 36 Z M40 45.5 L40 62.5 L53.5 54 Z"/>
+  <path fill-rule="evenodd" fill="#000" d="M64.5 36.06 A18 18 0 0 1 64.5 71.94 Z M64.5 50.84 A3.5 3.5 0 0 1 64.5 57.16 Z"/>
+</svg>

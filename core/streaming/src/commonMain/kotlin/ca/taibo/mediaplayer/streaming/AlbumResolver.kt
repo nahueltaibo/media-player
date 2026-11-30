@@ -1,0 +1,206 @@
+package ca.taibo.mediaplayer.streaming
+
+import ca.taibo.mediaplayer.db.Finding
+import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
+import ca.taibo.mediaplayer.engine.StreamException
+import ca.taibo.mediaplayer.engine.Streaming
+import ca.taibo.mediaplayer.engine.TorrentFileInfo
+import ca.taibo.mediaplayer.engine.TorrentHit
+import ca.taibo.mediaplayer.engine.TorrentInfo
+import ca.taibo.mediaplayer.model.Album
+import ca.taibo.mediaplayer.model.Artist
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.sync.Mutex
+import kotlin.math.abs
+import kotlinx.coroutines.sync.withLock
+
+/** Catalog ids in the library, namespaced so they never meet local ones. */
+object CatalogIds {
+    fun artist(mbid: String) = MediaId("mb:artist:$mbid")
+
+    fun album(mbid: String) = MediaId("mb:album:$mbid")
+
+    fun track(albumMbid: String, recordingMbid: String) = MediaId("mb:track:$albumMbid:$recordingMbid")
+
+    fun isCatalog(id: MediaId) = id.value.startsWith("mb:")
+}
+
+/** Saves a catalog album and its tracks to the library, so they queue, like and log as local ones do. */
+fun MediaLibrary.saveCatalogAlbum(detail: CatalogAlbumDetail, nowMs: Long): Pair<Album, List<Track>> {
+    val artistId = detail.artistId?.let(CatalogIds::artist)
+    val album = Album(CatalogIds.album(detail.id), detail.title, artistId, detail.artistName, detail.year, detail.coverUrl)
+    val tracks = detail.tracks.map {
+        Track(
+            id = CatalogIds.track(detail.id, it.id),
+            title = it.title,
+            artistId = artistId,
+            artistName = it.artist,
+            albumId = album.id,
+            albumTitle = detail.title,
+            trackNumber = it.number,
+            discNumber = it.disc,
+            durationMs = it.durationMs,
+            artworkUrl = detail.coverUrl,
+        )
+    }
+    batch {
+        if (artistId != null) upsert(Artist(artistId, detail.artistName), nowMs)
+        upsert(album, nowMs)
+        tracks.forEach { upsert(it, nowMs) }
+    }
+    return album to tracks
+}
+
+/** Where an album's tracks stand. */
+sealed interface AlbumAvailability {
+    data object Unknown : AlbumAvailability
+
+    data object Checking : AlbumAvailability
+
+    /** [tracks] maps each track to whether it plays from the device, streams, or wasn't found. */
+    data class Known(val tracks: Map<MediaId, TrackAvailability>) : AlbumAvailability
+}
+
+enum class TrackAvailability { Downloaded, ReadyToStream, NotFound }
+
+/**
+ * Finds a torrent for a catalog album and the file of each track in it. Searches, adds the
+ * best few results in turn, and keeps the first in which most tracks are found. The choice is
+ * remembered: later plays use it without searching.
+ */
+class AlbumResolver(
+    private val library: MediaLibrary,
+    private val streaming: Streaming,
+    private val sources: SourceResolver,
+    private val now: () -> Long,
+) {
+    private val lock = Mutex()
+
+    /** Each track's availability from what is already known, without searching. */
+    fun availability(album: Album, tracks: List<Track>): AlbumAvailability =
+        if (library.finding(album.id) == null && tracks.none { local(it.id) }) AlbumAvailability.Unknown else known(tracks)
+
+    /** Resolves the album unless it already was; returns each track's availability. Blocks. */
+    suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
+        val finding = library.finding(album.id)
+        if (finding == null || (!finding.found && now() - finding.checkedAtMs > RETRY_MISSING_MS)) {
+            search(album, tracks)
+        }
+        known(tracks)
+    }
+
+    private fun known(tracks: List<Track>) = AlbumAvailability.Known(
+        tracks.associate { track ->
+            track.id to when (sources.playable(track.id)) {
+                is Playable.Local -> TrackAvailability.Downloaded
+                is Playable.Stream -> TrackAvailability.ReadyToStream
+                null -> TrackAvailability.NotFound
+            }
+        },
+    )
+
+    private fun local(id: MediaId) = sources.playable(id) is Playable.Local
+
+    private fun search(album: Album, tracks: List<Track>) {
+        val wanted = tracks.filterNot { local(it.id) }
+        val query = listOfNotNull(album.artistName, album.title).joinToString(" ")
+        val hits = runCatching { streaming.search(query, music = true) }.getOrElse { emptyList() }
+        for (hit in candidates(hits, album)) {
+            val info = runCatching { sources.open(hit.link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
+                if (e !is StreamException) throw e
+                null
+            } ?: continue
+            val matched = match(info, wanted)
+            if (matched.size >= needed(wanted.size)) {
+                save(album, wanted, info, matched)
+                return
+            }
+            runCatching { streaming.remove(info.infoHash) }
+            library.forgetTorrent(info.infoHash)
+        }
+        library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now()))
+    }
+
+    private fun save(album: Album, tracks: List<Track>, info: TorrentInfo, matched: Map<MediaId, Int>) {
+        val at = now()
+        library.batch {
+            library.saveFinding(album.id, Finding(true, info.infoHash, at))
+            for (track in tracks) {
+                val file = matched[track.id]
+                if (file != null) {
+                    val size = info.files.firstOrNull { it.index == file }?.sizeBytes
+                    library.addSource(track.id, StoredSource(MediaSource.TorrentFile(info.infoHash, file), size, false, at))
+                }
+                library.saveFinding(track.id, Finding(file != null, info.infoHash.takeIf { file != null }, at))
+            }
+        }
+    }
+
+    /** Each track's file: by title first, then by the track number at the start of a file name. */
+    fun match(info: TorrentInfo, tracks: List<Track>): Map<MediaId, Int> {
+        val audio = info.files.filter { it.audio }
+        val taken = mutableSetOf<Int>()
+        val matched = mutableMapOf<MediaId, Int>()
+        val multiDisc = tracks.mapNotNull { it.discNumber }.toSet().size > 1
+        // Numbers only mean the same track when the torrent holds about this album and no more.
+        val byNumber = abs(audio.size - tracks.size) <= 2
+        for (track in tracks) {
+            val byTitle = streaming.matchTrackFiles(track.title, info.name, audio).firstOrNull { it !in taken }
+            val file = byTitle ?: audio.takeIf { byNumber }?.firstOrNull { it.index !in taken && numbered(it, track, multiDisc) }?.index
+            if (file != null) {
+                taken += file
+                matched[track.id] = file
+            }
+        }
+        return matched
+    }
+
+    private fun numbered(file: TorrentFileInfo, track: Track, multiDisc: Boolean): Boolean {
+        val number = track.trackNumber ?: return false
+        val name = file.path.substringAfterLast('/')
+        val match = NUMBER.find(name) ?: return false
+        val disc = match.groupValues[1].toIntOrNull()
+        if (match.groupValues[2].toIntOrNull() != number) return false
+        if (!multiDisc) return true
+        val folderDisc = DISC.find(file.path)?.groupValues?.get(1)?.toIntOrNull()
+        return (disc ?: folderDisc) == (track.discNumber ?: 1)
+    }
+
+    /**
+     * The results worth adding: titled like the album, with peers or a web seed. Web seeds
+     * (server speed whatever the swarm) alternate with the most seeded, since an archive item
+     * is often another selection of the same songs.
+     */
+    fun candidates(hits: List<TorrentHit>, album: Album): List<TorrentHit> {
+        val titleWords = words(album.title)
+        val artistWords = album.artistName?.let(::words).orEmpty()
+        val fitting = hits
+            .filter { (it.seeders ?: 0) > 0 || it.webSeed }
+            .filter { hit ->
+                val have = words(hit.title)
+                titleWords.all { it in have } && (artistWords.isEmpty() || artistWords.any { it in have })
+            }
+        val seeded = fitting.filterNot { it.webSeed }.sortedByDescending { it.seeders ?: 0 }
+        val webSeeds = fitting.filter { it.webSeed }
+        return (0 until maxOf(seeded.size, webSeeds.size))
+            .flatMap { listOfNotNull(webSeeds.getOrNull(it), seeded.getOrNull(it)) }
+            .take(MAX_TRIES)
+    }
+
+    private companion object {
+        const val MAX_TRIES = 4
+        const val OPEN_TIMEOUT_SECS = 45
+        const val RETRY_MISSING_MS = 24L * 60 * 60 * 1000
+        val NUMBER = Regex("""^(?:(\d)[-._ ])?(\d{1,3})(?:\D|$)""")
+        val DISC = Regex("""(?i)(?:cd|disc|disk)\s*(\d+)""")
+
+        fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+
+        /** Most tracks: an album missing a bonus track still plays. */
+        fun needed(tracks: Int) = maxOf(1, (tracks * 6 + 9) / 10)
+    }
+}

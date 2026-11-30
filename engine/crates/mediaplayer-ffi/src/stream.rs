@@ -542,6 +542,24 @@ impl Streamer {
 }
 
 impl Streamer {
+    /// One file's media source and the runtime that drives it, for the desktop's audio output.
+    pub(crate) fn media(
+        &self,
+        info_hash: &str,
+        file: u32,
+    ) -> Result<
+        (
+            Arc<dyn torrentplayer_stream::MediaSource>,
+            tokio::runtime::Handle,
+        ),
+        StreamError,
+    > {
+        let (id, info) = self.lookup(info_hash)?;
+        let file = file_of(&info, file)?;
+        let source = self.runtime.block_on(self.engine.media_source(id, file))?;
+        Ok((source, self.runtime.handle().clone()))
+    }
+
     fn lookup(&self, info_hash: &str) -> Result<(TorrentId, TorrentInfo), StreamError> {
         let id = self
             .engine

@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.desktop
 
 import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -19,11 +20,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** Where a track's audio comes from on the desktop. */
+sealed interface AudioSource {
+    data class File(val path: String) : AudioSource
+
+    /** One file of an added torrent, played while it downloads. */
+    data class Stream(val infoHash: String, val file: Int) : AudioSource
+}
+
 /**
  * The desktop's [Player]: the queue lives here, and the engine's [AudioOutput] plays one file
- * at a time. Calls into the engine block, so every change runs on one background lane.
+ * or stream at a time. Calls into the engine block, so every change runs on one background lane.
+ * [resolve] may block while a torrent is added.
  */
-class DesktopPlayer(private val output: AudioOutput, private val resolve: (Track) -> String?) : Player {
+class DesktopPlayer(
+    private val output: AudioOutput,
+    private val streamer: Streamer? = null,
+    private val resolve: (Track) -> AudioSource?,
+) : Player {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lane = Mutex()
     private val _state = MutableStateFlow(PlayerState())
@@ -158,10 +172,15 @@ class DesktopPlayer(private val output: AudioOutput, private val resolve: (Track
 
     private fun load(startMs: Long, play: Boolean) {
         val entry = _state.value.current ?: return
-        val path = resolve(entry.track)
         try {
-            if (path == null) throw IllegalStateException("the file is no longer in your folders")
-            output.load(path, startMs.toULong())
+            when (val source = resolve(entry.track)) {
+                is AudioSource.File -> output.load(source.path, startMs.toULong())
+                is AudioSource.Stream -> {
+                    val engine = streamer ?: throw IllegalStateException("streaming is off")
+                    output.loadStream(engine, source.infoHash, source.file.toUInt(), startMs.toULong())
+                }
+                null -> throw IllegalStateException("the file is no longer in your folders")
+            }
             if (play) output.play()
             _state.value = _state.value.copy(error = null)
         } catch (e: AudioException) {
@@ -200,6 +219,8 @@ class DesktopPlayer(private val output: AudioOutput, private val resolve: (Track
             playing = status.playing,
             positionMs = status.positionMs.toLong(),
             durationMs = status.durationMs?.toLong() ?: _state.value.current?.track?.durationMs,
+            buffering = status.buffering,
+            error = status.error ?: _state.value.error,
         )
         if (status.finished && wasPlaying) advance(userAsked = false)
         wasPlaying = status.playing

@@ -8,7 +8,7 @@ import ca.taibo.mediaplayer.engine.ffi.TorrentFile
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
 import ca.taibo.mediaplayer.engine.ffi.matchTrackFiles
 
-private class NativeStreaming(private val streamer: Streamer) : Streaming {
+private class NativeStreaming(val streamer: Streamer) : Streaming {
     override fun open(link: String, timeoutSecs: Int) = call { streamer.open(link, timeoutSecs.toUInt()).toInfo() }
 
     override fun added(infoHash: String) = streamer.added(infoHash)?.toInfo()
@@ -100,6 +100,9 @@ private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
         )
     }
 }
+
+/** The generated engine object behind [this], for the desktop's audio output to stream from. */
+fun Streaming.nativeStreamer(): Streamer? = (this as? NativeStreaming)?.streamer
 
 actual fun startStreaming(dataDir: String): Streaming = try {
     NativeStreaming(Streamer(dataDir))

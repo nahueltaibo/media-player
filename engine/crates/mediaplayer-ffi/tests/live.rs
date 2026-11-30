@@ -1,6 +1,6 @@
 //! Calls the real catalog, search services and swarm. Run with `cargo test -- --ignored`.
 
-use mediaplayer_ffi::{Catalog, Streamer};
+use mediaplayer_ffi::{AudioOutput, Catalog, Streamer};
 
 #[test]
 #[ignore = "needs the network"]
@@ -116,4 +116,61 @@ fn a_complete_file_is_saved() {
     }
     let saved = saved.expect("saved");
     assert_eq!(std::fs::metadata(&saved).unwrap().len(), file.size_bytes);
+}
+
+#[test]
+#[ignore = "needs the network and an audio device"]
+fn a_stream_plays_on_the_desktop_within_seconds() {
+    let Ok(output) = AudioOutput::new() else {
+        println!("no audio device");
+        return;
+    };
+    output.set_volume(0.0);
+    let dir = tempfile::tempdir().unwrap();
+    let streamer = Streamer::new(dir.path().to_string_lossy().into_owned()).unwrap();
+    let summary = streamer
+        .open(
+            "https://archive.org/download/glenn-miller-orchestra-moonlight-serenade/glenn-miller-orchestra-moonlight-serenade_archive.torrent".into(),
+            90,
+        )
+        .unwrap();
+    let file = summary
+        .files
+        .iter()
+        .filter(|f| f.audio)
+        .max_by_key(|f| f.size_bytes)
+        .unwrap();
+    streamer
+        .play(summary.info_hash.clone(), file.index)
+        .unwrap();
+    let started = std::time::Instant::now();
+    output
+        .load_stream(streamer.clone(), summary.info_hash.clone(), file.index, 0)
+        .unwrap();
+    output.play();
+    let mut first_sound = None;
+    while started.elapsed() < std::time::Duration::from_secs(60) {
+        let status = output.status();
+        assert_eq!(status.error, None);
+        if status.position_ms >= 2_000 {
+            first_sound = Some(started.elapsed());
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let first_sound = first_sound.expect("2 s played within a minute");
+    println!(
+        "{} ({} bytes): 2 s played after {first_sound:?}",
+        file.path, file.size_bytes
+    );
+    // A seek far ahead plays from there while the rest downloads.
+    output.seek(60_000).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let status = output.status();
+    println!("after seeking to 60 s: {status:?}");
+    assert!(status.position_ms >= 60_000);
+    assert!(
+        first_sound < std::time::Duration::from_secs(15),
+        "{first_sound:?}"
+    );
 }

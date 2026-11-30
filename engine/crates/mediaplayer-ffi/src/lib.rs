@@ -9,6 +9,8 @@
 use torrentplayer_torrent::{TorrentSource, magnet_info_hash};
 
 mod audio;
+#[cfg(not(target_os = "android"))]
+mod audio_stream;
 mod catalog;
 mod stream;
 pub use audio::{AudioError, AudioOutput, AudioStatus};

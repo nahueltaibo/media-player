@@ -11,6 +11,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
+import ca.taibo.mediaplayer.engine.nativeStreamer
 import ca.taibo.mediaplayer.engine.openMusicCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
@@ -61,7 +62,7 @@ fun main() {
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
     val player = output.map { out ->
-        DesktopPlayer(out) { track -> streaming?.let { downloadFirst(it, track.id) } ?: (sources.playable(track.id) as? Playable.Local)?.path }
+        DesktopPlayer(out, engine.getOrNull()?.nativeStreamer()) { track -> audioSource(sources, track.id) }
     }.getOrElse { UnavailablePlayer() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     streaming?.let {
@@ -103,38 +104,19 @@ fun main() {
     }
 }
 
-/**
- * The desktop player reads files, not streams, so a streamed track downloads in full first,
- * at the top of the engine's priorities, then plays from the cache.
- */
-private fun downloadFirst(streaming: StreamingServices, id: MediaId): String? {
-    val stream = when (val p = streaming.sources.playable(id)) {
-        is Playable.Local -> return p.path
-        is Playable.Stream -> p
-        null -> return null
-    }
-    val engine = streaming.engine
-    val info = try {
-        streaming.sources.ensureAdded(stream.infoHash)
-    } catch (e: StreamException) {
-        throw IllegalStateException(e.message)
-    }
-    val size = info.files.firstOrNull { it.index == stream.file }?.sizeBytes ?: return null
-    engine.play(stream.infoHash, stream.file)
-    val deadline = System.currentTimeMillis() + DOWNLOAD_WAIT_MS
-    while (System.currentTimeMillis() < deadline) {
-        val have = engine.stats(stream.infoHash).fileBytes.getOrNull(stream.file) ?: 0
-        val saved = if (have >= size) engine.savedFile(stream.infoHash, stream.file) else null
-        if (saved != null) {
-            streaming.cache.admit(id, saved)
-            return (streaming.sources.playable(id) as? Playable.Local)?.path
+/** A cached or local file, else the track's torrent stream once its torrent is added. */
+private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = when (val p = sources.playable(id)) {
+    is Playable.Local -> AudioSource.File(p.path)
+    is Playable.Stream -> {
+        try {
+            sources.ensureAdded(p.infoHash)
+        } catch (e: StreamException) {
+            throw IllegalStateException(e.message)
         }
-        Thread.sleep(500)
+        AudioSource.Stream(p.infoHash, p.file)
     }
-    throw IllegalStateException("the download is too slow; try again in a minute")
+    null -> null
 }
-
-private const val DOWNLOAD_WAIT_MS = 5 * 60 * 1000L
 
 // Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires.
 private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {

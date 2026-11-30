@@ -1,4 +1,5 @@
-//! Audio output for the desktop app: one file at a time, decoded with symphonia through rodio.
+//! Audio output for the desktop app: one file or torrent stream at a time, decoded with symphonia
+//! through rodio.
 //!
 //! The audio device isn't `Send` on every platform, so a dedicated thread owns it and the
 //! [`AudioOutput`] handle talks to that thread over a channel. Android plays through Media3, so
@@ -6,6 +7,8 @@
 //! [`AudioOutput::new`] fails.
 
 use std::sync::{Arc, Mutex, mpsc};
+
+use crate::stream::Streamer;
 
 /// Why the audio output refused a request.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -37,12 +40,36 @@ pub struct AudioStatus {
     pub duration_ms: Option<u64>,
     /// The loaded file played to its end.
     pub finished: bool,
+    /// A stream is waiting for data while it should play.
+    pub buffering: bool,
+    /// Why a stream stopped, such as an unsupported format.
+    pub error: Option<String>,
+}
+
+impl AudioStatus {
+    fn idle() -> Self {
+        Self {
+            playing: false,
+            position_ms: 0,
+            duration_ms: None,
+            finished: false,
+            buffering: false,
+            error: None,
+        }
+    }
 }
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
 enum Command {
     Load {
         path: String,
+        start_ms: u64,
+        reply: mpsc::Sender<Result<(), AudioError>>,
+    },
+    LoadStream {
+        streamer: Arc<Streamer>,
+        info_hash: String,
+        file: u32,
         start_ms: u64,
         reply: mpsc::Sender<Result<(), AudioError>>,
     },
@@ -56,7 +83,7 @@ enum Command {
     Status(mpsc::Sender<AudioStatus>),
 }
 
-/// The desktop's audio device, playing one loaded file.
+/// The desktop's audio device, playing one loaded file or stream.
 #[derive(uniffi::Object)]
 pub struct AudioOutput {
     commands: Mutex<mpsc::Sender<Command>>,
@@ -98,6 +125,31 @@ impl AudioOutput {
         answer.recv().map_err(failed)?
     }
 
+    /// Replaces what's loaded with one file of an added torrent, paused at `start_ms`. It plays
+    /// as it downloads: [`AudioStatus::buffering`] says when it waits for data, and a format
+    /// it can't decode shows in [`AudioStatus::error`].
+    ///
+    /// # Errors
+    ///
+    /// Fails when the torrent isn't added or has no such file.
+    pub fn load_stream(
+        &self,
+        streamer: Arc<Streamer>,
+        info_hash: String,
+        file: u32,
+        start_ms: u64,
+    ) -> Result<(), AudioError> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::LoadStream {
+            streamer,
+            info_hash,
+            file,
+            start_ms,
+            reply,
+        })?;
+        answer.recv().map_err(failed)?
+    }
+
     /// Starts or resumes playback.
     pub fn play(&self) {
         let _ = self.send(Command::Play);
@@ -108,7 +160,7 @@ impl AudioOutput {
         let _ = self.send(Command::Pause);
     }
 
-    /// Moves to `position_ms` in the loaded file.
+    /// Moves to `position_ms` in what's loaded.
     ///
     /// # Errors
     ///
@@ -128,16 +180,10 @@ impl AudioOutput {
     #[must_use]
     pub fn status(&self) -> AudioStatus {
         let (reply, answer) = mpsc::channel();
-        let idle = AudioStatus {
-            playing: false,
-            position_ms: 0,
-            duration_ms: None,
-            finished: false,
-        };
         if self.send(Command::Status(reply)).is_err() {
-            return idle;
+            return AudioStatus::idle();
         }
-        answer.recv().unwrap_or(idle)
+        answer.recv().unwrap_or_else(|_| AudioStatus::idle())
     }
 }
 
@@ -170,17 +216,62 @@ impl AudioOutput {
 #[cfg(not(target_os = "android"))]
 mod device {
     use super::{AudioError, AudioStatus, Command, failed};
+    use crate::audio_stream::{self, AHEAD_CHUNKS, Format, Media, Shared, StreamSource};
     use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
-    use std::sync::mpsc;
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
+
+    /// How often the output thread looks for decoder threads that finished reading a header.
+    const EVENT_POLL: Duration = Duration::from_millis(50);
 
     fn millis(duration: Duration) -> u64 {
         u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
     }
 
-    struct Loaded {
-        player: Player,
+    /// A decoder thread read its stream's header: stream `id` can join the output.
+    struct Ready {
+        id: u64,
+        format: Result<Format, String>,
+    }
+
+    struct Stream {
+        id: u64,
+        shared: Arc<Shared>,
+        /// Handed to the source once the format is known.
+        chunks: Option<mpsc::Receiver<Chunks>>,
+        player: Option<Player>,
         duration: Option<Duration>,
+        /// What the user asked for, kept while the header is still loading.
+        playing: bool,
+        error: Option<String>,
+        media: (Arc<crate::stream::Streamer>, String, u32),
+    }
+
+    type Chunks = audio_stream::Chunk;
+
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            self.shared.stop();
+            if let Some(player) = &self.player {
+                player.stop();
+            }
+        }
+    }
+
+    enum Loaded {
+        File {
+            player: Player,
+            duration: Option<Duration>,
+        },
+        Stream(Stream),
+    }
+
+    struct Device {
+        sink: rodio::MixerDeviceSink,
+        loaded: Option<Loaded>,
+        volume: f32,
+        next_id: u64,
+        events: mpsc::Sender<Ready>,
     }
 
     pub(super) fn run(
@@ -197,82 +288,228 @@ mod device {
                 return;
             }
         };
-        let mut loaded: Option<Loaded> = None;
+        let (events, arrived) = mpsc::channel();
+        let mut device = Device {
+            sink,
+            loaded: None,
+            volume: 1.0,
+            next_id: 1,
+            events,
+        };
         // Ends when the AudioOutput, and with it the sender, is dropped.
-        while let Ok(command) = commands.recv() {
+        loop {
+            match commands.recv_timeout(EVENT_POLL) {
+                Ok(command) => device.handle(command),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            while let Ok(event) = arrived.try_recv() {
+                device.ready(event);
+            }
+        }
+    }
+
+    impl Device {
+        fn handle(&mut self, command: Command) {
             match command {
                 Command::Load {
                     path,
                     start_ms,
                     reply,
                 } => {
-                    if let Some(old) = loaded.take() {
-                        old.player.stop();
-                    }
-                    let result = open(&sink, &path, start_ms).map(|l| loaded = Some(l));
+                    self.unload();
+                    let result = self.open(&path, start_ms).map(|l| self.loaded = Some(l));
                     let _ = reply.send(result);
                 }
-                Command::Play => {
-                    if let Some(l) = &loaded {
-                        l.player.play();
-                    }
+                Command::LoadStream {
+                    streamer,
+                    info_hash,
+                    file,
+                    start_ms,
+                    reply,
+                } => {
+                    self.unload();
+                    let result = self.stream(streamer, info_hash, file, start_ms, false);
+                    let _ = reply.send(result);
                 }
-                Command::Pause => {
-                    if let Some(l) = &loaded {
-                        l.player.pause();
-                    }
-                }
+                Command::Play => self.set_playing(true),
+                Command::Pause => self.set_playing(false),
                 Command::Seek { position_ms, reply } => {
-                    let result = match &loaded {
-                        Some(l) => l
-                            .player
-                            .try_seek(Duration::from_millis(position_ms))
-                            .map_err(failed),
-                        None => Err(failed("nothing is loaded")),
-                    };
-                    let _ = reply.send(result);
+                    let _ = reply.send(self.seek(position_ms));
                 }
                 Command::SetVolume(volume) => {
-                    if let Some(l) = &loaded {
-                        l.player.set_volume(volume);
+                    self.volume = volume;
+                    match &self.loaded {
+                        Some(Loaded::File { player, .. }) => player.set_volume(volume),
+                        Some(Loaded::Stream(s)) => {
+                            if let Some(p) = &s.player {
+                                p.set_volume(volume);
+                            }
+                        }
+                        None => {}
                     }
                 }
                 Command::Status(reply) => {
-                    let status = match &loaded {
-                        Some(l) => AudioStatus {
-                            playing: !l.player.is_paused() && !l.player.empty(),
-                            position_ms: millis(l.player.get_pos()),
-                            duration_ms: l.duration.map(millis),
-                            finished: l.player.empty(),
-                        },
-                        None => AudioStatus {
-                            playing: false,
-                            position_ms: 0,
-                            duration_ms: None,
-                            finished: false,
-                        },
-                    };
-                    let _ = reply.send(status);
+                    let _ = reply.send(self.status());
                 }
             }
         }
-    }
 
-    fn open(
-        sink: &rodio::MixerDeviceSink,
-        path: &str,
-        start_ms: u64,
-    ) -> Result<Loaded, AudioError> {
-        let file = std::fs::File::open(path).map_err(failed)?;
-        let source = Decoder::try_from(file).map_err(failed)?;
-        let duration = source.total_duration();
-        let player = Player::connect_new(sink.mixer());
-        player.pause();
-        player.append(source);
-        if start_ms > 0 {
-            // A format that can't seek still plays, from the start.
-            let _ = player.try_seek(Duration::from_millis(start_ms));
+        fn unload(&mut self) {
+            if let Some(Loaded::File { player, .. }) = self.loaded.take() {
+                player.stop();
+            }
         }
-        Ok(Loaded { player, duration })
+
+        fn open(&self, path: &str, start_ms: u64) -> Result<Loaded, AudioError> {
+            let file = std::fs::File::open(path).map_err(failed)?;
+            let source = Decoder::try_from(file).map_err(failed)?;
+            let duration = source.total_duration();
+            let player = Player::connect_new(self.sink.mixer());
+            player.set_volume(self.volume);
+            player.pause();
+            player.append(source);
+            if start_ms > 0 {
+                // A format that can't seek still plays, from the start.
+                let _ = player.try_seek(Duration::from_millis(start_ms));
+            }
+            Ok(Loaded::File { player, duration })
+        }
+
+        /// Starts a decoder thread; the stream joins the output when its header is read.
+        fn stream(
+            &mut self,
+            streamer: Arc<crate::stream::Streamer>,
+            info_hash: String,
+            file: u32,
+            start_ms: u64,
+            playing: bool,
+        ) -> Result<(), AudioError> {
+            let (source, handle) = streamer.media(&info_hash, file).map_err(failed)?;
+            let id = self.next_id;
+            self.next_id += 1;
+            let shared = Shared::starting_at(start_ms);
+            let (tx, rx) = mpsc::sync_channel(AHEAD_CHUNKS);
+            let events = self.events.clone();
+            let media = Media {
+                _streamer: Arc::clone(&streamer),
+                source,
+                handle,
+            };
+            audio_stream::spawn(
+                media,
+                Arc::clone(&shared),
+                tx,
+                Box::new(move |format| {
+                    let _ = events.send(Ready { id, format });
+                }),
+            )
+            .map_err(failed)?;
+            self.loaded = Some(Loaded::Stream(Stream {
+                id,
+                shared,
+                chunks: Some(rx),
+                player: None,
+                duration: None,
+                playing,
+                error: None,
+                media: (streamer, info_hash, file),
+            }));
+            Ok(())
+        }
+
+        fn ready(&mut self, event: Ready) {
+            let Some(Loaded::Stream(s)) = &mut self.loaded else {
+                return;
+            };
+            if s.id != event.id {
+                return;
+            }
+            match (event.format, s.chunks.take()) {
+                (Ok(format), Some(chunks)) => {
+                    let player = Player::connect_new(self.sink.mixer());
+                    player.set_volume(self.volume);
+                    player.pause();
+                    player.append(StreamSource::new(Arc::clone(&s.shared), chunks, format));
+                    if s.playing {
+                        player.play();
+                    }
+                    s.duration = format.duration;
+                    s.player = Some(player);
+                }
+                (Err(reason), _) => s.error = Some(reason),
+                (Ok(_), None) => {}
+            }
+        }
+
+        fn set_playing(&mut self, playing: bool) {
+            match &mut self.loaded {
+                Some(Loaded::File { player, .. }) => {
+                    if playing {
+                        player.play();
+                    } else {
+                        player.pause();
+                    }
+                }
+                Some(Loaded::Stream(s)) => {
+                    s.playing = playing;
+                    if let Some(p) = &s.player {
+                        if playing {
+                            p.play();
+                        } else {
+                            p.pause();
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+
+        fn seek(&mut self, position_ms: u64) -> Result<(), AudioError> {
+            match &self.loaded {
+                Some(Loaded::File { player, .. }) => player
+                    .try_seek(Duration::from_millis(position_ms))
+                    .map_err(failed),
+                Some(Loaded::Stream(s)) => {
+                    // A stream that played to its end has no decoder left: start one there.
+                    if s.player.as_ref().is_some_and(Player::empty) {
+                        let (streamer, hash, file) = s.media.clone();
+                        let playing = s.playing;
+                        self.loaded = None;
+                        return self.stream(streamer, hash, file, position_ms, playing);
+                    }
+                    s.shared.seek(position_ms);
+                    Ok(())
+                }
+                None => Err(failed("nothing is loaded")),
+            }
+        }
+
+        fn status(&self) -> AudioStatus {
+            match &self.loaded {
+                Some(Loaded::File { player, duration }) => AudioStatus {
+                    playing: !player.is_paused() && !player.empty(),
+                    position_ms: millis(player.get_pos()),
+                    duration_ms: duration.map(millis),
+                    finished: player.empty(),
+                    buffering: false,
+                    error: None,
+                },
+                Some(Loaded::Stream(s)) => {
+                    let finished = s.player.as_ref().is_some_and(Player::empty);
+                    let error = s.error.clone().or_else(|| s.shared.error());
+                    let waiting = s.player.is_none() || s.shared.underrun();
+                    AudioStatus {
+                        playing: s.playing && !finished && !waiting,
+                        position_ms: s.shared.position_ms(),
+                        duration_ms: s.duration.map(millis),
+                        finished,
+                        buffering: s.playing && !finished && waiting && error.is_none(),
+                        error,
+                    }
+                }
+                None => AudioStatus::idle(),
+            }
+        }
     }
 }

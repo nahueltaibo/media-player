@@ -42,12 +42,22 @@ data class SavedPosition(val index: Int, val positionMs: Long, val shuffle: Bool
 
 data class SavedQueue(val tracks: List<Track>, val position: SavedPosition)
 
+/** A torrent the app streamed from: [link] adds it again after a restart. */
+data class StoredTorrent(val infoHash: String, val link: String, val name: String)
+
+/** What the resolver found for a catalog item: a torrent, or that none fits. */
+data class Finding(val found: Boolean, val infoHash: String?, val checkedAtMs: Long)
+
+/** A cached file, with when it was last played, or cached if never. */
+data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
+
 /** The local library: every catalog item the app knows, where its bytes are, and what was played. */
 class MediaLibrary(private val db: MediaDatabase) {
     private val media get() = db.mediaQueries
     private val playback get() = db.playbackQueries
     private val collection get() = db.collectionQueries
     private val queue get() = db.queueQueries
+    private val stream get() = db.streamQueries
 
     /** Adds [item] or updates it in place. A [Book]'s chapters are replaced. */
     fun upsert(item: CatalogItem, nowMs: Long) = db.transaction {
@@ -263,6 +273,37 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     /** Runs [block] in one transaction, so a scan's many writes notify observers once. */
     fun batch(block: () -> Unit) = db.transaction { block() }
+
+    fun saveTorrent(torrent: StoredTorrent, nowMs: Long) =
+        stream.saveTorrent(Torrent(torrent.infoHash, torrent.link, torrent.name, nowMs))
+
+    fun torrent(infoHash: String): StoredTorrent? =
+        stream.torrent(infoHash).executeAsOneOrNull()?.let { StoredTorrent(it.info_hash, it.link, it.name) }
+
+    fun forgetTorrent(infoHash: String) = stream.forgetTorrent(infoHash)
+
+    fun saveFinding(id: MediaId, finding: Finding) = stream.saveResolution(
+        Resolution(id.value, if (finding.found) "found" else "missing", finding.infoHash, finding.checkedAtMs),
+    )
+
+    fun finding(id: MediaId): Finding? = stream.resolution(id.value).executeAsOneOrNull()?.toFinding()
+
+    /** Findings for [parent]'s children, such as an album's tracks, by item. */
+    fun findingsUnder(parent: MediaId): Map<MediaId, Finding> =
+        stream.resolutionsUnder(parent.value).executeAsList().associate { MediaId(it.item_id) to it.toFinding() }
+
+    /** Every cached file, least recently played first. */
+    fun cacheEntries(): List<CacheEntry> = stream.cacheEntries().executeAsList().map {
+        CacheEntry(MediaId(it.item_id), it.location, it.size_bytes ?: 0, it.pinned != 0L, it.last_used)
+    }
+
+    /** Info hashes whose torrent still has to serve a file that isn't cached yet. */
+    fun torrentsInUse(): Set<String> = stream.torrentsInUse().executeAsList().toSet()
+
+    /** Fires when any item's sources change, for availability badges. */
+    fun sourcesChanged(): Flow<Unit> = stream.cacheEntries().asFlow().map { }
+
+    private fun Resolution.toFinding() = Finding(state == "found", info_hash, checked_at)
 
     @Suppress("UNCHECKED_CAST")
     private fun <T : CatalogItem> Query<Item>.listFlow(): Flow<List<T>> =

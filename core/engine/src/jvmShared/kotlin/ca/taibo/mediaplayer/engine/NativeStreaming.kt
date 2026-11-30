@@ -1,0 +1,124 @@
+package ca.taibo.mediaplayer.engine
+
+import ca.taibo.mediaplayer.engine.ffi.Catalog
+import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
+import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
+import ca.taibo.mediaplayer.engine.ffi.Streamer
+import ca.taibo.mediaplayer.engine.ffi.TorrentFile
+import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
+import ca.taibo.mediaplayer.engine.ffi.matchTrackFiles
+
+private class NativeStreaming(private val streamer: Streamer) : Streaming {
+    override fun open(link: String, timeoutSecs: Int) = call { streamer.open(link, timeoutSecs.toUInt()).toInfo() }
+
+    override fun added(infoHash: String) = streamer.added(infoHash)?.toInfo()
+
+    override fun streamUrl(infoHash: String, file: Int) = call { streamer.streamUrl(infoHash, file.toUInt()) }
+
+    override fun play(infoHash: String, file: Int) = call { streamer.play(infoHash, file.toUInt()) }
+
+    override fun reportPosition(positionMs: Long, durationMs: Long?) =
+        streamer.reportPosition(positionMs.coerceAtLeast(0).toULong(), durationMs?.coerceAtLeast(0)?.toULong())
+
+    override fun stopPlayback() = streamer.stopPlayback()
+
+    override fun stats(infoHash: String) = call {
+        val s = streamer.stats(infoHash)
+        TorrentStats(
+            state = s.state,
+            downloadBps = s.downloadBps.toLong(),
+            uploadBps = s.uploadBps.toLong(),
+            peersLive = s.peersLive.toInt(),
+            peersSeen = s.peersSeen.toInt(),
+            fileBytes = s.fileBytes.map { it.toLong() },
+            pieces = s.pieces.map { it.toInt() },
+            error = s.error,
+        )
+    }
+
+    override fun savedFile(infoHash: String, file: Int) = call { streamer.savedFile(infoHash, file.toUInt()) }
+
+    override fun download(infoHash: String, file: Int) = call { streamer.download(infoHash, file.toUInt()) }
+
+    override fun remove(infoHash: String) = call { streamer.remove(infoHash) }
+
+    override fun torrents(): List<String> = streamer.torrents()
+
+    override fun storeBytes() = streamer.storeBytes().toLong()
+
+    override fun search(query: String, music: Boolean) = call {
+        streamer.search(query, music).map {
+            TorrentHit(
+                it.title, it.link, it.infoHash, it.sizeBytes?.toLong(), it.seeders?.toInt(), it.webSeed, it.score,
+            )
+        }
+    }
+
+    override fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int> =
+        matchTrackFiles(
+            title, torrentTitle,
+            files.map { TorrentFile(it.index.toUInt(), it.path, it.sizeBytes.toULong(), it.audio, it.video) },
+        ).map { it.index.toInt() }
+
+    private fun <T> call(block: () -> T): T = try {
+        block()
+    } catch (e: FfiStreamException) {
+        throw StreamException(e.reason(), timedOut = e is FfiStreamException.TimedOut, notFound = e is FfiStreamException.NotFound)
+    }
+
+    private fun TorrentSummary.toInfo() = TorrentInfo(
+        infoHash, name,
+        files.map { TorrentFileInfo(it.index.toInt(), it.path, it.sizeBytes.toLong(), it.audio, it.video) },
+    )
+}
+
+private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
+    override fun searchArtists(query: String) = call {
+        catalog.searchArtists(query).map { CatalogArtist(it.id, it.name, it.disambiguation, it.country) }
+    }
+
+    override fun artistAlbums(artistId: String) = call {
+        catalog.artistAlbums(artistId).map { CatalogAlbum(it.id, it.title, it.year, it.kind, it.coverUrl) }
+    }
+
+    override fun album(albumId: String) = call {
+        val a = catalog.album(albumId)
+        CatalogAlbumDetail(
+            a.id, a.title, a.artistId, a.artistName, a.year, a.coverUrl,
+            a.tracks.map { CatalogTrack(it.id, it.title, it.disc.toInt(), it.number.toInt(), it.durationMs?.toLong(), it.artist) },
+        )
+    }
+
+    private fun <T> call(block: () -> T): T = try {
+        block()
+    } catch (e: FfiCatalogException) {
+        throw CatalogException(
+            when (e) {
+                is FfiCatalogException.Refused -> e.reason
+                is FfiCatalogException.Failed -> e.reason
+            },
+        )
+    }
+}
+
+actual fun startStreaming(dataDir: String): Streaming = try {
+    NativeStreaming(Streamer(dataDir))
+} catch (e: FfiStreamException) {
+    throw StreamException(e.reason())
+} catch (e: Throwable) {
+    throw EngineUnavailableException(e)
+}
+
+actual fun openMusicCatalog(): MusicCatalog = try {
+    NativeCatalog(Catalog())
+} catch (e: Throwable) {
+    throw EngineUnavailableException(e)
+}
+
+// UniFFI's own message is "reason=…"; the field holds the sentence to show.
+private fun FfiStreamException.reason(): String = when (this) {
+    is FfiStreamException.Refused -> reason
+    is FfiStreamException.NotFound -> reason
+    is FfiStreamException.TimedOut -> reason
+    is FfiStreamException.Failed -> reason
+}

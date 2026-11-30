@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             pickFolder = ::pickFolder,
             folderLabel = app.folders::label,
             now = System::currentTimeMillis,
+            streaming = app.streaming,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
         val engine = runCatching { "Streaming engine ${loadStreamingEngine().version}" }
             .getOrElse { "Streaming engine didn't load: ${it.cause?.message ?: it.message}" }
         val app = packageManager.getPackageInfo(packageName, 0).versionName
-        return listOf(engine, "App $app")
+        val streaming = (application as MediaPlayerApp).streamingError?.let { "Streaming is off: $it" }
+        return listOfNotNull(engine, "App $app", streaming)
     }
 }

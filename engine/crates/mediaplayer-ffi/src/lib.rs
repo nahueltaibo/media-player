@@ -9,7 +9,16 @@
 use torrentplayer_torrent::{TorrentSource, magnet_info_hash};
 
 mod audio;
+mod catalog;
+mod stream;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
+pub use catalog::{
+    Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
+};
+pub use stream::{
+    StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary, TrackFileMatch,
+    match_track_files,
+};
 
 uniffi::setup_scaffolding!();
 

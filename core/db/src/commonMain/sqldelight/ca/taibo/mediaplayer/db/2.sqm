@@ -1,0 +1,13 @@
+-- M1 to S3: torrents to re-add after a restart and the resolver's findings.
+CREATE TABLE torrent (
+    info_hash TEXT NOT NULL PRIMARY KEY,
+    link TEXT NOT NULL,
+    name TEXT NOT NULL,
+    added_at INTEGER NOT NULL
+);
+CREATE TABLE resolution (
+    item_id TEXT NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    checked_at INTEGER NOT NULL
+);

@@ -3,7 +3,10 @@ package ca.taibo.mediaplayer.player
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -17,7 +20,13 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val music = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+        // A torrent stream may wait for peers before its first bytes, far past Media3's 8 s.
+        val http = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
+        val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(sources)
             .setAudioAttributes(music, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -42,3 +51,5 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 }
+
+private const val STREAM_READ_TIMEOUT_MS = 60_000

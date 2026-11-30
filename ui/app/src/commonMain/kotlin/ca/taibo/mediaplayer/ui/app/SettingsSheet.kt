@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,12 +20,16 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -42,12 +47,17 @@ internal fun SettingsSheet(
     services: AppServices,
     about: List<String>,
     onDismiss: () -> Unit,
+    onDiagnostics: () -> Unit,
 ) {
     val c = AppTheme.colors
     val folders by remember { services.library.folders() }.collectAsState(emptyList())
     val scan by services.scanner.state.collectAsState()
     val scope = rememberCoroutineScope()
     fun rescan() = scope.launch(Dispatchers.Default) { services.scanner.scan() }
+    var cacheUsed by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) {
+        cacheUsed = services.streaming?.let { withContext(Dispatchers.Default) { it.cache.usedBytes() } }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
         Column(
@@ -102,6 +112,18 @@ internal fun SettingsSheet(
             }
             if (status != null) Text(status, style = AppTheme.type.caption, color = c.muted)
 
+            val streaming = services.streaming
+            val used = cacheUsed
+            if (streaming != null && used != null) {
+                Text("Downloads", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
+                Text(
+                    "${gigabytes(used)} of ${gigabytes(streaming.cache.limitBytes)} used. " +
+                        "Streamed songs stay here; the least recently played go first when it's full.",
+                    style = AppTheme.type.body,
+                    color = c.text,
+                )
+            }
+
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 ThemeMode.entries.forEachIndexed { index, mode ->
@@ -113,7 +135,22 @@ internal fun SettingsSheet(
                 }
             }
             Text("About", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
-            about.forEach { Text(it, style = AppTheme.type.body, color = c.text) }
+            // A long press on the build lines opens the hidden torrent diagnostics.
+            about.forEach {
+                Text(
+                    it,
+                    style = AppTheme.type.body,
+                    color = c.text,
+                    modifier = Modifier.pointerInput(services.streaming) {
+                        if (services.streaming != null) detectTapGestures(onLongPress = { onDiagnostics() })
+                    },
+                )
+            }
         }
     }
+}
+
+private fun gigabytes(bytes: Long): String {
+    val tenths = bytes * 10 / (1L shl 30)
+    return "${tenths / 10}.${tenths % 10} GB"
 }

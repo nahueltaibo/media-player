@@ -27,6 +27,15 @@ sealed interface Route {
     data object Genres : Route
 
     data object Playlists : Route
+
+    data object CatalogSearch : Route
+
+    data class CatalogArtist(val id: String, val name: String) : Route
+
+    data class CatalogAlbum(val id: String, val title: String) : Route
+
+    /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
+    data object Diagnostics : Route
 }
 
 class Navigator {

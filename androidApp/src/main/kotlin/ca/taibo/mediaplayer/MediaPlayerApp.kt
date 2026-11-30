@@ -3,14 +3,21 @@ package ca.taibo.mediaplayer
 import android.app.Application
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.SafFolderReader
-import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.player.Media3Player
+import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.FileCache
+import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.SourceResolver
+import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +35,11 @@ class MediaPlayerApp : Application() {
         private set
     lateinit var player: Media3Player
         private set
+    /** Null when the engine didn't load; the app then plays local music only. */
+    var streaming: StreamingServices? = null
+        private set
+    var streamingError: String? = null
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -37,8 +49,18 @@ class MediaPlayerApp : Application() {
             library, folders, RetrieverTagReader(this), FileArtworkStore(File(filesDir, "artwork")),
             now = System::currentTimeMillis,
         )
-        player = Media3Player(this) { track ->
-            library.sources(track.id).firstNotNullOfOrNull { (it.source as? MediaSource.UserFile)?.path }
+        val files = FileCache(File(noBackupFilesDir, "media-cache"))
+        val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath) }
+            .onFailure { streamingError = it.cause?.message ?: it.message }
+            .getOrNull()
+        val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
+        player = Media3Player(this) { track -> sources.uri(track.id) }
+        if (engine != null) {
+            val cache = MediaCache(library, engine, files, System::currentTimeMillis)
+            streaming = StreamingServices(
+                engine, openMusicCatalog(), sources, AlbumResolver(library, engine, sources, System::currentTimeMillis), cache,
+            )
+            StreamFollower(engine, sources, cache).follow(player, scope)
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)

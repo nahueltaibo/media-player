@@ -27,6 +27,17 @@ data class TorrentHit(
     val score: Int,
 )
 
+/** When the app serves torrent pieces to other peers. */
+enum class UploadPolicy { Off, WhilePlaying, Always }
+
+/** How the engine may use the network. Limits are bytes per second; null is unlimited. */
+data class NetworkRules(
+    val downloadsPaused: Boolean = false,
+    val upload: UploadPolicy = UploadPolicy.Always,
+    val downloadLimitBps: Long? = null,
+    val uploadLimitBps: Long? = null,
+)
+
 /** A streaming call failed; [message] is safe to show. [timedOut] means nothing answered in time. */
 class StreamException(message: String, val timedOut: Boolean = false, val notFound: Boolean = false) : Exception(message)
 
@@ -60,6 +71,9 @@ interface Streaming {
     fun torrents(): List<String>
 
     fun storeBytes(): Long
+
+    /** Takes effect at once, for every torrent. */
+    fun setRules(rules: NetworkRules)
 
     fun search(query: String, music: Boolean): List<TorrentHit>
 

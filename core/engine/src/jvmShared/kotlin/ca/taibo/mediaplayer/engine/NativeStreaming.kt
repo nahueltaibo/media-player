@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.engine.ffi.TorrentFile
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
+import ca.taibo.mediaplayer.engine.ffi.UploadPolicy as FfiUploadPolicy
 import ca.taibo.mediaplayer.engine.ffi.matchTrackFiles
 
 private class NativeStreaming(val streamer: Streamer) : Streaming {
@@ -45,6 +46,19 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
     override fun torrents(): List<String> = streamer.torrents()
 
     override fun storeBytes() = streamer.storeBytes().toLong()
+
+    override fun setRules(rules: NetworkRules) = streamer.setRules(
+        ca.taibo.mediaplayer.engine.ffi.NetworkRules(
+            downloadsPaused = rules.downloadsPaused,
+            upload = when (rules.upload) {
+                UploadPolicy.Off -> FfiUploadPolicy.OFF
+                UploadPolicy.WhilePlaying -> FfiUploadPolicy.WHILE_PLAYING
+                UploadPolicy.Always -> FfiUploadPolicy.ALWAYS
+            },
+            downloadLimitBps = rules.downloadLimitBps?.coerceIn(1, UInt.MAX_VALUE.toLong())?.toUInt(),
+            uploadLimitBps = rules.uploadLimitBps?.coerceIn(1, UInt.MAX_VALUE.toLong())?.toUInt(),
+        ),
+    )
 
     override fun search(query: String, music: Boolean) = call {
         streamer.search(query, music).map {

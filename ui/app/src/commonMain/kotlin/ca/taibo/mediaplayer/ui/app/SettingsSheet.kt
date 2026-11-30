@@ -161,6 +161,8 @@ internal fun SettingsSheet(
                 }
             }
 
+            services.streaming?.let { NetworkSettings(it.rules) }
+
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 ThemeMode.entries.forEachIndexed { index, mode ->

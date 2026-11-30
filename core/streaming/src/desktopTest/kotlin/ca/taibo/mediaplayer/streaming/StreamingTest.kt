@@ -6,6 +6,8 @@ import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
 import ca.taibo.mediaplayer.engine.CatalogTrack
+import ca.taibo.mediaplayer.engine.NetworkRules
+import ca.taibo.mediaplayer.engine.UploadPolicy
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.engine.TorrentFileInfo
@@ -16,7 +18,14 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -73,6 +82,12 @@ private class FakeStreaming : Streaming {
     override fun torrents() = added.keys.toList()
 
     override fun storeBytes() = store
+
+    var appliedRules = NetworkRules()
+
+    override fun setRules(rules: NetworkRules) {
+        appliedRules = rules
+    }
 
     var searchFails = false
     var searches = 0
@@ -426,6 +441,31 @@ class StreamingTest {
 
         assertTrue(files.files.isEmpty())
         assertEquals(gb, MediaCache(library, engine, files, { clock }).limitBytes)
+    }
+
+    @Test
+    fun wifiOnlyPausesDownloadsOnMobileDataAndSettingsPersist() = runTest {
+        val unmetered = MutableStateFlow(false)
+        val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)
+        assertEquals(RuleSettings(), rules.settings.value)
+        assertFalse(rules.waitingForWifi.first())
+
+        val chosen = RuleSettings(wifiOnly = true, upload = UploadPolicy.WhilePlaying, downloadLimitBps = 1024, uploadLimitBps = null)
+        rules.update(chosen)
+
+        assertTrue(rules.waitingForWifi.first())
+        assertEquals(NetworkRules(true, UploadPolicy.WhilePlaying, 1024, null), rules.rules(chosen, unmetered = false))
+        assertFalse(rules.rules(chosen, unmetered = true).downloadsPaused)
+        assertEquals(chosen, StreamRules(library, engine, unmetered, true).settings.value)
+        val job = launch(Dispatchers.Default) { rules.follow(this) }
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while (!engine.appliedRules.downloadsPaused) delay(10) }
+        }
+        unmetered.value = true
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while (engine.appliedRules.downloadsPaused) delay(10) }
+        }
+        job.cancel()
     }
 
     @Test

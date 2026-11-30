@@ -28,6 +28,8 @@ import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamRules
+import kotlinx.coroutines.flow.MutableStateFlow
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -57,7 +59,9 @@ fun main() {
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
         val follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
-        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower)
+        // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
+        val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
+        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
@@ -66,6 +70,7 @@ fun main() {
     }.getOrElse { UnavailablePlayer() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     streaming?.let {
+        it.rules.follow(scope)
         it.follower.follow(player, scope)
         it.keeper.follow(scope)
     }

@@ -10,6 +10,7 @@ import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamRules
 
 /** What the screens need from the platform. Each app builds one at start-up. */
 class AppServices(
@@ -34,4 +35,5 @@ class StreamingServices(
     val cache: MediaCache,
     val keeper: OfflineKeeper,
     val follower: StreamFollower,
+    val rules: StreamRules,
 )

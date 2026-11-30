@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +62,9 @@ class MediaPlayerApp : Application() {
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
             val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
-            streaming = StreamingServices(engine, openMusicCatalog(), sources, resolver, cache, keeper, follower)
+            val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
+            streaming = StreamingServices(engine, openMusicCatalog(), sources, resolver, cache, keeper, follower, rules)
+            rules.follow(scope)
             follower.follow(player, scope)
             keeper.follow(scope)
         }

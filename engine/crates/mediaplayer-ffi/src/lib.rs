@@ -18,8 +18,8 @@ pub use catalog::{
     Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
 };
 pub use stream::{
-    StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary, TrackFileMatch,
-    match_track_files,
+    NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
+    TrackFileMatch, UploadPolicy, match_track_files,
 };
 
 uniffi::setup_scaffolding!();

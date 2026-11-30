@@ -157,6 +157,31 @@ pub struct TrackFileMatch {
     pub score: u32,
 }
 
+/// When the app serves torrent pieces to other peers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum UploadPolicy {
+    /// Never.
+    Off,
+    /// Only the torrent being played, while it plays.
+    WhilePlaying,
+    /// Every added torrent.
+    #[default]
+    Always,
+}
+
+/// How the engine may use the network. Applies to every torrent, added now or later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
+pub struct NetworkRules {
+    /// Downloads nothing, playback included, as on mobile data with Wi-Fi only on.
+    pub downloads_paused: bool,
+    /// Who gets uploads.
+    pub upload: UploadPolicy,
+    /// Bytes per second for everything together; `None` is unlimited.
+    pub download_limit_bps: Option<u32>,
+    /// Bytes per second for everything together; `None` is unlimited.
+    pub upload_limit_bps: Option<u32>,
+}
+
 /// The file being played and its prioritization.
 struct Current {
     info_hash: String,
@@ -174,6 +199,7 @@ pub struct Streamer {
     swarm_dir: PathBuf,
     published: Mutex<HashMap<(String, usize), String>>,
     current: Mutex<Option<Current>>,
+    rules: Mutex<NetworkRules>,
 }
 
 impl std::fmt::Debug for Streamer {
@@ -280,6 +306,7 @@ impl Streamer {
             swarm_dir: root.join("torrentplayer-swarm"),
             published: Mutex::new(HashMap::new()),
             current: Mutex::new(None),
+            rules: Mutex::new(NetworkRules::default()),
         }))
     }
 
@@ -302,7 +329,11 @@ impl Streamer {
             .await
         });
         match added {
-            Ok(info) => Ok(summary(&info?)),
+            Ok(info) => {
+                let info = info?;
+                self.apply_rules();
+                Ok(summary(&info))
+            }
             Err(_) => Err(StreamError::TimedOut {
                 reason: "No peer sent the torrent's details in time.".to_owned(),
             }),
@@ -364,6 +395,7 @@ impl Streamer {
             file,
             playback,
         });
+        self.apply_rules();
         Ok(())
     }
 
@@ -382,6 +414,24 @@ impl Streamer {
     /// Stops prioritizing the file being played. Its download carries on in the background.
     pub fn stop_playback(&self) {
         *self.current() = None;
+        self.apply_rules();
+    }
+
+    /// Replaces the network rules; they take effect at once.
+    pub fn set_rules(&self, rules: NetworkRules) {
+        let limit = |bps: Option<u32>| bps.and_then(std::num::NonZeroU32::new);
+        *self.rules.lock().unwrap_or_else(PoisonError::into_inner) = rules;
+        self.runtime.block_on(self.engine.set_rate_limits(
+            limit(rules.download_limit_bps),
+            limit(rules.upload_limit_bps),
+        ));
+        self.apply_rules();
+    }
+
+    /// The rules in force.
+    #[must_use]
+    pub fn rules(&self) -> NetworkRules {
+        *self.rules.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The torrent's live statistics. Also schedules complete audio and video files to be
@@ -542,6 +592,32 @@ impl Streamer {
 }
 
 impl Streamer {
+    /// Pauses or resumes every torrent and sets who uploads, from the rules and what plays.
+    /// librqbit can't stop uploading one torrent, so there only pausing applies.
+    fn apply_rules(&self) {
+        let rules = self.rules();
+        let playing = self.current().as_ref().map(|c| c.info_hash.clone());
+        for id in self.engine.torrent_ids() {
+            let Ok(info) = self.engine.info(id) else {
+                continue;
+            };
+            let upload = match rules.upload {
+                UploadPolicy::Off => false,
+                UploadPolicy::Always => true,
+                UploadPolicy::WhilePlaying => {
+                    playing.as_deref() == Some(info.info_hash.to_ascii_lowercase().as_str())
+                }
+            };
+            let _ = self.engine.set_upload_enabled(id, upload);
+            if let Err(error) = self
+                .runtime
+                .block_on(self.engine.set_paused(id, rules.downloads_paused))
+            {
+                tracing::warn!(%error, "couldn't pause or resume a torrent");
+            }
+        }
+    }
+
     /// One file's media source and the runtime that drives it, for the desktop's audio output.
     pub(crate) fn media(
         &self,
@@ -624,6 +700,21 @@ mod tests {
         assert!(b[32..].iter().all(|p| *p == 0));
         assert_eq!(buckets(&[true; 3]).len(), PIECE_BUCKETS);
         assert_eq!(buckets(&[]), vec![0; PIECE_BUCKETS]);
+    }
+
+    #[test]
+    fn rules_apply_to_the_engine_and_default_to_uploading() {
+        let dir = tempfile::tempdir().unwrap();
+        let streamer = Streamer::new(dir.path().to_string_lossy().into_owned()).unwrap();
+        assert_eq!(streamer.rules().upload, UploadPolicy::Always);
+        let rules = NetworkRules {
+            downloads_paused: true,
+            upload: UploadPolicy::WhilePlaying,
+            download_limit_bps: Some(500_000),
+            upload_limit_bps: Some(0),
+        };
+        streamer.set_rules(rules);
+        assert_eq!(streamer.rules(), rules);
     }
 
     #[test]

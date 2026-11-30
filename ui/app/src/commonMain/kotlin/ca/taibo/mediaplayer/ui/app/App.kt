@@ -68,11 +68,12 @@ fun App(services: AppServices, about: List<String>) {
                 bottomBar = {
                     Column {
                         val current = playing.current
+                        val waiting = waitingForWifi(services)
                         if (current != null) {
                             MiniPlayer(
                                 MiniPlayerState(
                                     current.track.title,
-                                    current.track.artistName,
+                                    if (waiting) WAITING_FOR_WIFI else current.track.artistName,
                                     playing.playing,
                                     playing.durationMs?.takeIf { it > 0 }?.let { playing.positionMs.toFloat() / it },
                                 ),

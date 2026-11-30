@@ -1,0 +1,48 @@
+-- Torrents the app has streamed from, so a restart can add them again by their original link.
+CREATE TABLE torrent (
+    info_hash TEXT NOT NULL PRIMARY KEY,
+    link TEXT NOT NULL,
+    name TEXT NOT NULL,
+    added_at INTEGER NOT NULL
+);
+
+-- What the resolver last found for a catalog album or track: state is found or missing.
+CREATE TABLE resolution (
+    item_id TEXT NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL,
+    info_hash TEXT,
+    checked_at INTEGER NOT NULL
+);
+
+saveTorrent:
+INSERT OR REPLACE INTO torrent(info_hash, link, name, added_at) VALUES ?;
+
+torrent:
+SELECT * FROM torrent WHERE info_hash = ?;
+
+forgetTorrent:
+DELETE FROM torrent WHERE info_hash = ?;
+
+saveResolution:
+INSERT OR REPLACE INTO resolution(item_id, state, info_hash, checked_at) VALUES ?;
+
+resolution:
+SELECT * FROM resolution WHERE item_id = ?;
+
+resolutionsUnder:
+SELECT resolution.* FROM resolution JOIN item ON item.id = resolution.item_id WHERE item.parent_id = ?;
+
+-- Cached files, least recently played first; a file never played counts from when it was cached.
+cacheEntries:
+SELECT source.item_id, source.location, source.size_bytes, source.pinned,
+       coalesce(p.last, source.added_at) AS last_used
+FROM source
+LEFT JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p
+    ON p.item_id = source.item_id
+WHERE source.kind = 'cache'
+ORDER BY last_used ASC;
+
+-- Info hashes still used by a source that hasn't been cached yet.
+torrentsInUse:
+SELECT DISTINCT location FROM source WHERE kind = 'torrent'
+AND item_id NOT IN (SELECT item_id FROM source WHERE kind = 'cache');

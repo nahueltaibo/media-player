@@ -15,13 +15,26 @@ name = "mediaplayer_ffi"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+torrentplayer-prioritize.workspace = true
+torrentplayer-search.workspace = true
+torrentplayer-stream.workspace = true
 torrentplayer-torrent.workspace = true
+tracing.workspace = true
 uniffi.workspace = true
+url.workspace = true
 
 # Desktop audio output; Android plays through Media3 instead.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rodio = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true, features = ["blocking"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,627 @@
+//! Torrent streaming for the app: adds torrents, serves their files over the loopback server,
+//! steers downloads to the playhead, and searches for torrents.
+//!
+//! Every method blocks the calling thread on the engine's own runtime, so Kotlin calls them
+//! from a background dispatcher.
+
+// UniFFI hands exported functions owned strings.
+#![allow(clippy::needless_pass_by_value)]
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use torrentplayer_search::{
+    CombinedProvider, EmberglowProvider, InternetArchiveProvider, Query, SearchProvider,
+};
+use torrentplayer_stream::{ServerConfig, StreamServer};
+use torrentplayer_torrent::{
+    EngineError, FileKind, Playback, StreamEngine, StreamEngineConfig, TorrentId, TorrentInfo,
+    TorrentSource, TorrentState,
+};
+
+/// How many buckets [`StreamStats::pieces`] has, whatever the torrent's piece count.
+const PIECE_BUCKETS: usize = 64;
+
+/// Why a streaming call failed. Every message is safe to show.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum StreamError {
+    /// The link or query was refused before anything was fetched.
+    #[error("{reason}")]
+    Refused {
+        /// A sentence the app can show.
+        reason: String,
+    },
+    /// The torrent isn't added, or has no such file.
+    #[error("{reason}")]
+    NotFound {
+        /// A sentence the app can show.
+        reason: String,
+    },
+    /// Nothing answered in time: no peers for a magnet link, or a slow search.
+    #[error("{reason}")]
+    TimedOut {
+        /// A sentence the app can show.
+        reason: String,
+    },
+    /// The engine, the server or a search service failed.
+    #[error("{reason}")]
+    Failed {
+        /// A sentence the app can show.
+        reason: String,
+    },
+}
+
+impl From<EngineError> for StreamError {
+    fn from(error: EngineError) -> Self {
+        match error {
+            EngineError::MetadataTimeout => Self::TimedOut {
+                reason: error.to_string(),
+            },
+            EngineError::UnknownTorrent | EngineError::UnknownFile => Self::NotFound {
+                reason: error.to_string(),
+            },
+            EngineError::Source(_)
+            | EngineError::UnsafePath(_)
+            | EngineError::TooManyFiles
+            | EngineError::InvalidTorrent(_) => Self::Refused {
+                reason: error.to_string(),
+            },
+            EngineError::Unsupported(reason) => Self::Failed {
+                reason: reason.to_owned(),
+            },
+            // librqbit's messages may hold local paths.
+            EngineError::Engine(detail) => {
+                tracing::warn!(%detail, "engine error");
+                Self::Failed {
+                    reason: "The torrent engine failed.".to_owned(),
+                }
+            }
+        }
+    }
+}
+
+/// One file of a torrent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TorrentFile {
+    /// The engine's index for the file.
+    pub index: u32,
+    /// Path inside the torrent, `/`-separated.
+    pub path: String,
+    /// Length in bytes.
+    pub size_bytes: u64,
+    /// Whether the extension is one the players can try as audio.
+    pub audio: bool,
+    /// Whether the extension is one the players can try as video.
+    pub video: bool,
+}
+
+/// An added torrent.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TorrentSummary {
+    /// Lowercase hex info hash.
+    pub info_hash: String,
+    /// Display name.
+    pub name: String,
+    /// Files, padding excluded.
+    pub files: Vec<TorrentFile>,
+}
+
+/// What a torrent is doing, for the diagnostics screen and the cache.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StreamStats {
+    /// `starting`, `live`, `paused` or `error`.
+    pub state: String,
+    /// Bytes per second.
+    pub download_bps: u64,
+    /// Bytes per second.
+    pub upload_bps: u64,
+    /// Peers connected now.
+    pub peers_live: u32,
+    /// Peers learned about.
+    pub peers_seen: u32,
+    /// Verified bytes per file, indexed like [`TorrentFile::index`].
+    pub file_bytes: Vec<u64>,
+    /// Share of pieces present, 0 to 100, in 64 equal runs of the torrent.
+    pub pieces: Vec<u8>,
+    /// The engine's message when the torrent stopped with an error.
+    pub error: Option<String>,
+}
+
+/// A torrent search result.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TorrentHit {
+    /// The result's title, cleaned of control characters.
+    pub title: String,
+    /// A magnet or `.torrent` link [`Streamer::open`] accepts.
+    pub link: String,
+    /// Lowercase hex info hash, when the result gives one.
+    pub info_hash: Option<String>,
+    /// Total size in bytes, when known.
+    pub size_bytes: Option<u64>,
+    /// Seeders, when known.
+    pub seeders: Option<u32>,
+    /// Served by a web seed too (Internet Archive items), so it plays without peers.
+    pub web_seed: bool,
+    /// The search crate's rank score; higher is better.
+    pub score: i32,
+}
+
+/// A file that matches a track title, best first.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TrackFileMatch {
+    /// The file's index in the torrent.
+    pub index: u32,
+    /// Higher is better.
+    pub score: u32,
+}
+
+/// The file being played and its prioritization.
+struct Current {
+    info_hash: String,
+    file: usize,
+    playback: Playback,
+}
+
+/// The streaming engine, its loopback server and torrent search.
+#[derive(uniffi::Object)]
+pub struct Streamer {
+    runtime: tokio::runtime::Runtime,
+    engine: StreamEngine,
+    server: StreamServer,
+    search: CombinedProvider,
+    swarm_dir: PathBuf,
+    published: Mutex<HashMap<(String, usize), String>>,
+    current: Mutex<Option<Current>>,
+}
+
+impl std::fmt::Debug for Streamer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Streamer").finish_non_exhaustive()
+    }
+}
+
+fn failed(reason: &str) -> StreamError {
+    StreamError::Failed {
+        reason: reason.to_owned(),
+    }
+}
+
+fn file_of(info: &TorrentInfo, index: u32) -> Result<usize, StreamError> {
+    let index = usize::try_from(index).map_err(|_| failed("bad file index"))?;
+    if info.files.iter().any(|f| f.index == index) {
+        Ok(index)
+    } else {
+        Err(StreamError::NotFound {
+            reason: "The torrent has no such file.".to_owned(),
+        })
+    }
+}
+
+fn summary(info: &TorrentInfo) -> TorrentSummary {
+    TorrentSummary {
+        info_hash: info.info_hash.to_ascii_lowercase(),
+        name: info.name.clone(),
+        files: info
+            .files
+            .iter()
+            .map(|f| TorrentFile {
+                index: u32::try_from(f.index).unwrap_or(u32::MAX),
+                path: f.path.clone(),
+                size_bytes: f.len,
+                audio: f.kind == FileKind::Audio,
+                video: f.kind == FileKind::Video,
+            })
+            .collect(),
+    }
+}
+
+/// Folds a piece bitfield into [`PIECE_BUCKETS`] percentages.
+fn buckets(have: &[bool]) -> Vec<u8> {
+    if have.is_empty() {
+        return vec![0; PIECE_BUCKETS];
+    }
+    (0..PIECE_BUCKETS)
+        .map(|b| {
+            let start = b * have.len() / PIECE_BUCKETS;
+            let end = ((b + 1) * have.len() / PIECE_BUCKETS)
+                .max(start + 1)
+                .min(have.len());
+            let present = have[start..end].iter().filter(|p| **p).count();
+            u8::try_from(present * 100 / (end - start)).unwrap_or(100)
+        })
+        .collect()
+}
+
+#[uniffi::export]
+impl Streamer {
+    /// Starts the engine with its files under `data_dir`, and the loopback server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StreamError::Failed`] if the folder, the engine or the server can't start.
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -> Result<Arc<Self>, StreamError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .thread_name("engine")
+            .enable_all()
+            .build()
+            .map_err(|_| failed("The engine's threads didn't start."))?;
+        let root = PathBuf::from(data_dir);
+        let mut config = StreamEngineConfig::new(root.clone());
+        config.dht_state_dir = Some(root.clone());
+        let (engine, server) = runtime.block_on(async {
+            let engine = StreamEngine::start(config).await?;
+            let server = StreamServer::start(ServerConfig::default())
+                .await
+                .map_err(|_| EngineError::Unsupported("The stream server didn't start."))?;
+            Ok::<_, EngineError>((engine, server))
+        })?;
+        // Some providers' clients need the runtime while they are built.
+        let guard = runtime.enter();
+        let search = CombinedProvider::new(vec![
+            Box::new(InternetArchiveProvider::with_client(
+                url::Url::parse(torrentplayer_search::ARCHIVE_BASE_URL)
+                    .map_err(|_| failed("bad archive address"))?,
+                InternetArchiveProvider::client_builder()
+                    .build()
+                    .map_err(|_| failed("The search client didn't start."))?,
+            )),
+            Box::new(EmberglowProvider::new().map_err(|e| failed(&e.to_string()))?),
+        ]);
+        drop(guard);
+        Ok(Arc::new(Self {
+            runtime,
+            engine,
+            server,
+            search,
+            swarm_dir: root.join("torrentplayer-swarm"),
+            published: Mutex::new(HashMap::new()),
+            current: Mutex::new(None),
+        }))
+    }
+
+    /// Adds a torrent from a magnet or `.torrent` link, waiting up to `timeout_secs` for its
+    /// metadata. Adding one that is already added returns it at once.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::Refused`] for a bad link or an unsafe torrent, [`StreamError::TimedOut`]
+    /// when no peer sends the metadata in time.
+    pub fn open(&self, link: String, timeout_secs: u32) -> Result<TorrentSummary, StreamError> {
+        let source = TorrentSource::parse_link(&link).map_err(|e| StreamError::Refused {
+            reason: e.to_string(),
+        })?;
+        let added = self.runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(timeout_secs.into()),
+                self.engine.add(source),
+            )
+            .await
+        });
+        match added {
+            Ok(info) => Ok(summary(&info?)),
+            Err(_) => Err(StreamError::TimedOut {
+                reason: "No peer sent the torrent's details in time.".to_owned(),
+            }),
+        }
+    }
+
+    /// The torrent with this info hash, if it is added.
+    #[must_use]
+    pub fn added(&self, info_hash: String) -> Option<TorrentSummary> {
+        let id = self.engine.torrent_with_hash(&info_hash)?;
+        self.engine.info(id).ok().map(|info| summary(&info))
+    }
+
+    /// A loopback URL that streams one file, downloading what the player reads. The URL holds
+    /// a secret token: don't log it.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn stream_url(&self, info_hash: String, file: u32) -> Result<String, StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let key = (info.info_hash.to_ascii_lowercase(), file);
+        if let Some(url) = self.published().get(&key) {
+            return Ok(url.clone());
+        }
+        let source = self.runtime.block_on(self.engine.media_source(id, file))?;
+        let url = self.server.publish(source).url;
+        self.published().insert(key, url.clone());
+        Ok(url)
+    }
+
+    /// Makes `file` the one being played: its pieces at the playhead come first. Replaces the
+    /// file played before.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn play(&self, info_hash: String, file: u32) -> Result<(), StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let hash = info.info_hash.to_ascii_lowercase();
+        if self
+            .current()
+            .as_ref()
+            .is_some_and(|c| c.info_hash == hash && c.file == file)
+        {
+            return Ok(());
+        }
+        // The previous playback stops prioritizing when dropped.
+        *self.current() = None;
+        let playback = self.runtime.block_on(self.engine.start_playback(
+            id,
+            file,
+            torrentplayer_prioritize::Config::default(),
+        ))?;
+        *self.current() = Some(Current {
+            info_hash: hash,
+            file,
+            playback,
+        });
+        Ok(())
+    }
+
+    /// Reports the player's position in the file being played. Seeks take effect at once.
+    pub fn report_position(&self, position_ms: u64, duration_ms: Option<u64>) {
+        #[allow(clippy::cast_precision_loss)]
+        let seconds = |ms: u64| ms as f64 / 1000.0;
+        if let Some(current) = self.current().as_ref() {
+            let _guard = self.runtime.enter();
+            current
+                .playback
+                .update(seconds(position_ms), duration_ms.map(seconds));
+        }
+    }
+
+    /// Stops prioritizing the file being played. Its download carries on in the background.
+    pub fn stop_playback(&self) {
+        *self.current() = None;
+    }
+
+    /// The torrent's live statistics. Also schedules complete audio and video files to be
+    /// saved as normal files (see [`Streamer::saved_file`]).
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added.
+    pub fn stats(&self, info_hash: String) -> Result<StreamStats, StreamError> {
+        let (id, _) = self.lookup(&info_hash)?;
+        let (stats, have) = self.runtime.block_on(self.engine.stats_and_have(id))?;
+        // Saving runs as a task on the engine's runtime.
+        let guard = self.runtime.enter();
+        self.engine.save_completed_files(id, &have)?;
+        drop(guard);
+        Ok(StreamStats {
+            state: match stats.state {
+                TorrentState::Initializing => "starting",
+                TorrentState::Live => "live",
+                TorrentState::Paused => "paused",
+                TorrentState::Error => "error",
+            }
+            .to_owned(),
+            download_bps: stats.download_bps,
+            upload_bps: stats.upload_bps,
+            peers_live: stats.peers_live,
+            peers_seen: stats.peers_seen,
+            file_bytes: stats.file_progress,
+            pieces: buckets(&have),
+            // The engine's message may hold local paths.
+            error: stats
+                .error
+                .map(|_| "The torrent stopped with an error.".to_owned()),
+        })
+    }
+
+    /// Where the complete file was saved as a normal file, once it has been. The app may move
+    /// it: the engine plays from its own piece store, not from this copy.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn saved_file(&self, info_hash: String, file: u32) -> Result<Option<String>, StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let status = self
+            .runtime
+            .block_on(self.engine.file_save_status(id, file))?;
+        Ok(status.path.map(|p| p.to_string_lossy().into_owned()))
+    }
+
+    /// Downloads a whole file in the background, after whatever is being played.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn download(&self, info_hash: String, file: u32) -> Result<(), StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        Ok(self.runtime.block_on(self.engine.download_file(id, file))?)
+    }
+
+    /// Removes a torrent and deletes its downloaded pieces. Saved files the app moved away
+    /// are kept.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::Failed`] if the engine fails to stop it.
+    pub fn remove(&self, info_hash: String) -> Result<(), StreamError> {
+        let hash = info_hash.to_ascii_lowercase();
+        if self.current().as_ref().is_some_and(|c| c.info_hash == hash) {
+            *self.current() = None;
+        }
+        self.published().retain(|(h, _), _| *h != hash);
+        if let Some(id) = self.engine.torrent_with_hash(&hash) {
+            self.runtime.block_on(self.engine.remove(id))?;
+        }
+        // Only a 40-hex name can name a folder inside the store.
+        if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let dir = self.swarm_dir.join(&hash);
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir)
+                    .map_err(|_| failed("The torrent's files couldn't be deleted."))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Info hashes of the added torrents.
+    #[must_use]
+    pub fn torrents(&self) -> Vec<String> {
+        self.engine
+            .torrent_ids()
+            .into_iter()
+            .filter_map(|id| self.engine.info(id).ok())
+            .map(|info| info.info_hash.to_ascii_lowercase())
+            .collect()
+    }
+
+    /// Bytes the engine's piece store takes on disk, saved files included.
+    #[must_use]
+    pub fn store_bytes(&self) -> u64 {
+        fn size(path: &std::path::Path) -> u64 {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return 0;
+            };
+            entries
+                .filter_map(Result::ok)
+                .map(|e| match e.file_type() {
+                    Ok(t) if t.is_dir() => size(&e.path()),
+                    Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+                    _ => 0,
+                })
+                .sum()
+        }
+        size(&self.swarm_dir)
+    }
+
+    /// Searches public torrent indexes and the Internet Archive, best result first. `music`
+    /// limits the search to audio categories.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::Refused`] for a bad query, [`StreamError::Failed`] when every service
+    /// fails.
+    pub fn search(&self, query: String, music: bool) -> Result<Vec<TorrentHit>, StreamError> {
+        let refused = |e: torrentplayer_search::SearchError| StreamError::Refused {
+            reason: e.to_string(),
+        };
+        let mut query = Query::parse(&query).map_err(refused)?;
+        if music {
+            query = query.with_categories(&[3000]).map_err(refused)?;
+        }
+        let response = self
+            .runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(30), self.search.search(&query)).await
+            })
+            .map_err(|_| StreamError::TimedOut {
+                reason: "The search took too long.".to_owned(),
+            })?
+            .map_err(|e| failed(&e.to_string()))?;
+        Ok(response
+            .results
+            .into_iter()
+            .filter(|r| !r.suspicious)
+            .map(|r| TorrentHit {
+                link: r.magnet.clone().unwrap_or_else(|| r.link.clone()),
+                title: r.title,
+                info_hash: r.info_hash.map(|h| h.to_ascii_lowercase()),
+                size_bytes: r.size_bytes,
+                seeders: r.seeders,
+                web_seed: r.web_seed,
+                score: r.watch_score,
+            })
+            .collect())
+    }
+}
+
+impl Streamer {
+    fn lookup(&self, info_hash: &str) -> Result<(TorrentId, TorrentInfo), StreamError> {
+        let id = self
+            .engine
+            .torrent_with_hash(info_hash)
+            .ok_or_else(|| StreamError::NotFound {
+                reason: "The torrent isn't added.".to_owned(),
+            })?;
+        Ok((id, self.engine.info(id)?))
+    }
+
+    fn published(&self) -> std::sync::MutexGuard<'_, HashMap<(String, usize), String>> {
+        self.published
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn current(&self) -> std::sync::MutexGuard<'_, Option<Current>> {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Streamer {
+    fn drop(&mut self) {
+        *self.current() = None;
+        self.runtime.block_on(self.engine.shutdown());
+    }
+}
+
+/// The files among `files` whose names match `title` (a track title, perhaps with its artist),
+/// best first. `torrent_title` counts as part of every path. Pass audio files only.
+#[uniffi::export]
+#[must_use]
+pub fn match_track_files(
+    title: String,
+    torrent_title: String,
+    files: Vec<TorrentFile>,
+) -> Vec<TrackFileMatch> {
+    torrentplayer_search::tracks::match_tracks(
+        &title,
+        &torrent_title,
+        files.iter().map(|f| (f.index as usize, f.path.as_str())),
+    )
+    .into_iter()
+    .map(|m| TrackFileMatch {
+        index: u32::try_from(m.index).unwrap_or(u32::MAX),
+        score: m.score,
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buckets_fold_pieces_into_percentages() {
+        let mut have = vec![false; 128];
+        have[..64].fill(true);
+        let b = buckets(&have);
+        assert_eq!(b.len(), PIECE_BUCKETS);
+        assert!(b[..32].iter().all(|p| *p == 100));
+        assert!(b[32..].iter().all(|p| *p == 0));
+        assert_eq!(buckets(&[true; 3]).len(), PIECE_BUCKETS);
+        assert_eq!(buckets(&[]), vec![0; PIECE_BUCKETS]);
+    }
+
+    #[test]
+    fn track_files_match_by_title() {
+        let file = |index, path: &str| TorrentFile {
+            index,
+            path: path.to_owned(),
+            size_bytes: 1,
+            audio: true,
+            video: false,
+        };
+        let matches = match_track_files(
+            "Time".to_owned(),
+            "Pink Floyd - The Dark Side of the Moon".to_owned(),
+            vec![file(0, "01 - Speak to Me.flac"), file(3, "04 - Time.flac")],
+        );
+        assert_eq!(matches.first().map(|m| m.index), Some(3));
+    }
+}

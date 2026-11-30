@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application>
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="ca.taibo.mediaplayer.player.cast.CastOptionsProvider" />
         <service
             android:name="ca.taibo.mediaplayer.player.PlaybackService"
             android:exported="true"

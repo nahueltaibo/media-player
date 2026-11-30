@@ -19,6 +19,7 @@ const USER_AGENT: &str = concat!("MediaPlayer/", env!("CARGO_PKG_VERSION"));
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SPACING: Duration = Duration::from_millis(1100);
 const RETRIES: u32 = 3;
+const TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Why a catalog call failed. Every message is safe to show.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -328,7 +329,7 @@ impl Catalog {
     /// [`CatalogError::Failed`] if the HTTP client can't start.
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, CatalogError> {
-        Self::build(API.to_owned(), SPACING)
+        Self::build(API.to_owned(), SPACING, TIMEOUT)
     }
 
     /// Drops any search still queued or waiting for an answer.
@@ -411,34 +412,63 @@ impl Catalog {
     }
 }
 
-async fn read_json<T: serde::de::DeserializeOwned>(
-    mut response: reqwest::Response,
-) -> Result<T, CatalogError> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| failed("The music catalog's answer was cut off."))?
-    {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_RESPONSE_BYTES {
-            return Err(failed("The music catalog sent too much."));
+/// Why one request got no answer.
+enum Miss {
+    Busy,
+    Slow,
+    Unreachable,
+    Dropped,
+    Final(CatalogError),
+}
+
+impl Miss {
+    fn of(e: &reqwest::Error) -> Self {
+        // A connect timeout means no route to the catalog, not a slow catalog.
+        if e.is_connect() {
+            Self::Unreachable
+        } else if e.is_timeout() {
+            Self::Slow
+        } else {
+            Self::Dropped
         }
     }
-    serde_json::from_slice(&body)
-        .map_err(|_| failed("The music catalog sent something unreadable."))
+
+    fn into_error(self) -> CatalogError {
+        match self {
+            Self::Busy => failed("The music catalog is busy. Try again in a moment."),
+            Self::Slow => failed("The music catalog is too slow right now. Try again in a moment."),
+            Self::Unreachable => failed("The music catalog didn't answer. Check the connection."),
+            Self::Dropped => failed("The music catalog hung up. Try again in a moment."),
+            Self::Final(e) => e,
+        }
+    }
+}
+
+async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, Miss> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| Miss::of(&e))? {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_RESPONSE_BYTES {
+            return Err(Miss::Final(failed("The music catalog sent too much.")));
+        }
+    }
+    Ok(body)
+}
+
+fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, CatalogError> {
+    serde_json::from_slice(body).map_err(|_| failed("The music catalog sent something unreadable."))
 }
 
 impl Catalog {
-    fn build(api: String, spacing: Duration) -> Result<Arc<Self>, CatalogError> {
+    fn build(api: String, spacing: Duration, timeout: Duration) -> Result<Arc<Self>, CatalogError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|_| failed("The catalog client didn't start."))?;
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout((timeout / 2).min(Duration::from_secs(10)))
+            .timeout(timeout)
             .build()
             .map_err(|_| failed("The catalog client didn't start."))?;
         Ok(Arc::new(Self {
@@ -485,23 +515,40 @@ impl Catalog {
         .map_err(|_| failed("bad catalog address"))?;
         // A busy answer (503) means slow down: wait longer each time, then give up.
         let mut wait = self.spacing;
-        for attempt in 0..=RETRIES {
+        let mut busy = 0;
+        let mut retried = false;
+        loop {
             if let Some(at) = *last {
                 tokio::time::sleep(wait.saturating_sub(at.elapsed())).await;
             }
             *last = Some(Instant::now());
-            let response =
-                self.client.get(url.clone()).send().await.map_err(|_| {
-                    failed("The music catalog didn't answer. Check the connection.")
-                })?;
-            match response.status().as_u16() {
-                200 => return read_json(response).await,
-                503 if attempt < RETRIES => wait *= 2,
-                503 => return Err(failed("The music catalog is busy. Try again in a moment.")),
-                _ => return Err(failed("The music catalog refused the request.")),
+            match self.attempt(&url).await {
+                Ok(body) => return parse(&body),
+                Err(Miss::Busy) if busy < RETRIES => {
+                    busy += 1;
+                    wait *= 2;
+                }
+                // MusicBrainz often answers a second try that the first one timed out on.
+                Err(Miss::Slow | Miss::Unreachable | Miss::Dropped) if !retried => retried = true,
+                Err(miss) => return Err(miss.into_error()),
             }
         }
-        Err(failed("The music catalog is busy. Try again in a moment."))
+    }
+
+    async fn attempt(&self, url: &url::Url) -> Result<Vec<u8>, Miss> {
+        let response = self
+            .client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|e| Miss::of(&e))?;
+        match response.status().as_u16() {
+            200 => read_body(response).await,
+            503 => Err(Miss::Busy),
+            _ => Err(Miss::Final(failed(
+                "The music catalog refused the request.",
+            ))),
+        }
     }
 }
 
@@ -557,18 +604,22 @@ mod tests {
         assert_eq!(detail.tracks[1].artist, "Pink Floyd");
     }
 
-    /// A local stand-in for `MusicBrainz` that logs each request's query string. Paths whose
-    /// query contains `slow` answer after `slow`.
-    fn stub(slow: Duration) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    /// A local stand-in for `MusicBrainz` that logs each request line and answers after
+    /// `delay(index, line)`.
+    fn stub(
+        delay: impl Fn(usize, &str) -> Duration + Send + Sync + 'static,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let api = format!("http://{}/ws/2", listener.local_addr().unwrap());
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
+        let delay = Arc::new(delay);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let log = Arc::clone(&log);
+                let delay = Arc::clone(&delay);
                 std::thread::spawn(move || {
                     let mut head = Vec::new();
                     let mut byte = [0];
@@ -580,10 +631,12 @@ mod tests {
                         .next()
                         .unwrap_or("")
                         .to_owned();
-                    log.lock().unwrap().push(line.clone());
-                    if line.contains("slow") {
-                        std::thread::sleep(slow);
-                    }
+                    let index = {
+                        let mut log = log.lock().unwrap();
+                        log.push(line.clone());
+                        log.len() - 1
+                    };
+                    std::thread::sleep(delay(index, &line));
                     let body = r#"{"artists":[],"release-groups":[]}"#;
                     let _ = write!(
                         stream,
@@ -596,6 +649,82 @@ mod tests {
         (api, seen)
     }
 
+    fn slow(line: &str, delay: Duration) -> Duration {
+        if line.contains("slow") {
+            delay
+        } else {
+            Duration::ZERO
+        }
+    }
+
+    fn quick(api: String) -> Arc<Catalog> {
+        Catalog::build(api, Duration::from_millis(10), Duration::from_millis(300)).unwrap()
+    }
+
+    fn reason(result: Result<Vec<CatalogArtist>, CatalogError>) -> String {
+        match result {
+            Err(CatalogError::Failed { reason }) => reason,
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_dropped_connection_is_tried_once_more() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/ws/2", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (i, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let mut head = [0; 1024];
+                let _ = stream.read(&mut head);
+                // The first connection hangs up without an answer, as a loaded MusicBrainz does.
+                if i > 0 {
+                    let body = r#"{"artists":[]}"#;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            }
+        });
+        assert!(quick(api).search_artists("arjona".to_owned()).is_ok());
+    }
+
+    #[test]
+    fn a_timed_out_request_is_tried_once_more() {
+        let (api, seen) = stub(|i, _| {
+            if i == 0 {
+                Duration::from_secs(2)
+            } else {
+                Duration::ZERO
+            }
+        });
+        assert!(quick(api).search_artists("arjona".to_owned()).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn two_timeouts_say_the_catalog_is_slow() {
+        let (api, seen) = stub(|_, _| Duration::from_secs(2));
+        let why = reason(quick(api).search_artists("arjona".to_owned()));
+        assert!(why.contains("too slow"), "{why}");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_unreachable_catalog_says_check_the_connection() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let catalog = quick(format!("http://127.0.0.1:{port}/ws/2"));
+        let why = reason(catalog.search_artists("arjona".to_owned()));
+        assert!(why.contains("Check the connection"), "{why}");
+    }
+
     const ARTIST: &str = "83d91898-7763-47d7-b03b-b92132375c47";
 
     fn sent(seen: &std::sync::Mutex<Vec<String>>, needle: &str) -> bool {
@@ -604,8 +733,8 @@ mod tests {
 
     #[test]
     fn a_queued_search_is_dropped_unsent_when_a_newer_one_arrives() {
-        let (api, seen) = stub(Duration::from_millis(600));
-        let catalog = Catalog::build(api, Duration::from_millis(10)).unwrap();
+        let (api, seen) = stub(|_, line| slow(line, Duration::from_millis(600)));
+        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT).unwrap();
         // Holds the queue: the artist id stands in for a slow artist page.
         let busy = {
             let c = Arc::clone(&catalog);
@@ -627,8 +756,8 @@ mod tests {
 
     #[test]
     fn a_newer_search_ends_one_in_flight_and_frees_the_queue() {
-        let (api, _) = stub(Duration::from_secs(10));
-        let catalog = Catalog::build(api, Duration::from_millis(10)).unwrap();
+        let (api, _) = stub(|_, line| slow(line, Duration::from_secs(10)));
+        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT).unwrap();
         let started = Instant::now();
         let stale = {
             let c = Arc::clone(&catalog);

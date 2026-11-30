@@ -103,6 +103,37 @@ class AlbumResolver(
         known(tracks)
     }
 
+    /** The torrents considered for [album], in the order they are tried. */
+    fun versions(album: Album): List<TorrentCandidate> = library.candidates(album.id)
+
+    /**
+     * Uses the torrent at [link] for [album], as the user picked it: any number of matched
+     * tracks will do. Returns null on success, else a sentence to show.
+     */
+    suspend fun choose(album: Album, tracks: List<Track>, link: String): String? = lock.withLock {
+        val candidate = library.candidates(album.id).firstOrNull { it.link == link } ?: return@withLock "That version is gone."
+        val info = open(link)
+        if (info == null) {
+            library.saveCandidate(album.id, candidate.copy(state = CandidateState.Unreachable))
+            return@withLock "No peer sent that torrent's details in time."
+        }
+        val wanted = tracks.filterNot { local(it.id) }
+        val matched = match(info, wanted)
+        if (matched.isEmpty()) {
+            library.saveCandidate(album.id, candidate.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = 0))
+            drop(info.infoHash)
+            return@withLock "None of the album's tracks are in that torrent."
+        }
+        save(album, wanted, info, matched, candidate.copy(infoHash = info.infoHash, matched = matched.size))
+        null
+    }
+
+    /** Searches again now, whatever was found before. Keeps the current torrent if nothing better fits. */
+    suspend fun retry(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
+        search(album, tracks)
+        known(tracks)
+    }
+
     override suspend fun replace(track: MediaId, stalledHash: String): Boolean = lock.withLock {
         val albumId = (library.item(track) as? Track)?.albumId ?: return@withLock false
         val album = library.item(albumId) as? Album ?: return@withLock false
@@ -127,14 +158,17 @@ class AlbumResolver(
 
     private suspend fun search(album: Album, tracks: List<Track>) {
         val query = listOfNotNull(album.artistName, album.title).joinToString(" ")
-        val hits = runCatching { streaming.search(query, music = true) }.getOrElse { emptyList() }
-        val ranked = candidates(hits, album).mapIndexed { i, hit ->
+        val hits = runCatching { streaming.search(query, music = true) }.getOrNull()
+        val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }
+        val found = candidates(hits.orEmpty(), album)
+        val ranked = found.mapIndexed { i, hit ->
             TorrentCandidate(hit.link, hit.title, hit.seeders, hit.webSeed, hit.sizeBytes, i, CandidateState.Untried, hit.infoHash)
         }
-        library.saveCandidates(album.id, ranked)
-        if (tryCandidates(album, tracks, ranked) == null) {
-            library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now()))
-        }
+        // The torrent in use stays listed, last, even when this search no longer returns it.
+        val kept = chosen?.takeIf { c -> found.none { it.link == c.link } }?.copy(rank = ranked.size)
+        library.saveCandidates(album.id, ranked + listOfNotNull(kept))
+        if (tryCandidates(album, tracks, ranked) != null || kept != null) return
+        library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now()))
     }
 
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val matched: Map<MediaId, Int>, val bps: Long)

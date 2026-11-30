@@ -21,8 +21,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -188,10 +190,16 @@ private fun CatalogAlbumPage(
         if (availability is AlbumAvailability.Unknown) availability = AlbumAvailability.Checking
         availability = withContext(Dispatchers.IO) { streaming.resolver.resolve(album, tracks) }
     }
+    var versionsOpen by remember(route) { mutableStateOf(false) }
     LazyColumn(contentPadding = padding) {
         item {
             PageBar("", navigator) {
-                (saved as? Load.Done)?.let { KeepOfflineButton(OfflineKey.album(it.value.first.id), services) }
+                (saved as? Load.Done)?.let {
+                    IconButton(onClick = { versionsOpen = true }) {
+                        Icon(Icons.Filled.SwapHoriz, contentDescription = "Choose another version", tint = AppTheme.colors.text)
+                    }
+                    KeepOfflineButton(OfflineKey.album(it.value.first.id), services)
+                }
             }
         }
         when (saved) {
@@ -218,6 +226,10 @@ private fun CatalogAlbumPage(
                 }
             }
         }
+    }
+    val done = (saved as? Load.Done)?.value
+    if (versionsOpen && done != null) {
+        VersionSheet(done.first, done.second, services, onChanged = { availability = it }, onDismiss = { versionsOpen = false })
     }
 }
 

@@ -74,7 +74,14 @@ private class FakeStreaming : Streaming {
 
     override fun storeBytes() = store
 
-    override fun search(query: String, music: Boolean) = hits
+    var searchFails = false
+    var searches = 0
+
+    override fun search(query: String, music: Boolean): List<TorrentHit> {
+        searches++
+        if (searchFails) throw StreamException("search down")
+        return hits
+    }
 
     override fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int> {
         val wanted = title.lowercase()
@@ -218,6 +225,26 @@ class StreamingTest {
         assertEquals(null, follower.stalled(waiting))
         clock += 25_000
         assertEquals(null, follower.stalled(waiting))
+    }
+
+    @Test
+    fun choosingAnotherVersionReplacesTheTracksSources() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.torrentsByLink["magnet:a"] = torrent.copy(infoHash = "a")
+        engine.torrentsByLink["magnet:b"] = torrent.copy(infoHash = "b", files = torrent.files.take(2))
+        engine.hits = listOf(
+            hit("Glenn Miller - Moonlight Serenade", "magnet:a", seeders = 50),
+            hit("Glenn Miller - Moonlight Serenade", "magnet:b", seeders = 5),
+        )
+        resolver.resolve(album, tracks)
+
+        // The user's pick needs only one matching track.
+        assertEquals(null, resolver.choose(album, tracks, "magnet:b"))
+
+        assertEquals(Playable.Stream("b", 1), sources.playable(tracks[0].id))
+        assertEquals(null, sources.playable(tracks[1].id))
+        val states = resolver.versions(album).associate { it.link to it.state }
+        assertEquals(mapOf("magnet:a" to CandidateState.Fits, "magnet:b" to CandidateState.Chosen), states)
     }
 
     @Test

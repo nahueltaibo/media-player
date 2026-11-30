@@ -260,8 +260,8 @@ private fun AlbumHeader(album: Album, availability: AlbumAvailability, navigator
             style = AppTheme.type.label,
             color = c.muted,
             modifier = Modifier.clickable(enabled = artist != null) {
-                val mbid = artist?.value?.removePrefix("mb:artist:")
-                if (mbid != null && CatalogIds.isCatalog(artist)) navigator.open(Route.CatalogArtist(mbid, album.artistName ?: ""))
+                val id = artist?.let(CatalogIds::catalogId)
+                if (id != null) navigator.open(Route.CatalogArtist(id, album.artistName ?: ""))
             }.padding(vertical = Space.xs),
         )
         val summary = when (availability) {

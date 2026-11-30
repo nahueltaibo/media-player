@@ -1,6 +1,6 @@
 //! Calls the real catalog, search services and swarm. Run with `cargo test -- --ignored`.
 
-use mediaplayer_ffi::{AudioOutput, Catalog, NetworkSetup, Streamer};
+use mediaplayer_ffi::{AudioOutput, Catalog, NetworkSetup, Streamer, WebCatalog, WebSource};
 
 #[test]
 #[ignore = "needs the network"]
@@ -185,4 +185,24 @@ fn a_stream_plays_on_the_desktop_within_seconds() {
         first_sound < std::time::Duration::from_secs(15),
         "{first_sound:?}"
     );
+}
+
+#[test]
+#[ignore = "needs the network"]
+fn web_catalogs_find_an_artist_and_an_album() {
+    for source in [WebSource::Deezer, WebSource::Itunes] {
+        let catalog = WebCatalog::new(source, None).unwrap();
+        let artists = catalog.search_artists("Ricardo Arjona".into()).unwrap();
+        let artist = artists.iter().find(|a| a.name == "Ricardo Arjona").unwrap();
+        let albums = catalog.artist_albums(artist.id.clone()).unwrap();
+        assert!(albums.len() >= 10, "{source:?}: {} albums", albums.len());
+        let detail = catalog.album(albums[0].id.clone()).unwrap();
+        assert!(!detail.tracks.is_empty());
+        println!(
+            "{source:?}: {} albums; {} has {} tracks",
+            albums.len(),
+            detail.title,
+            detail.tracks.len()
+        );
+    }
 }

@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.ui.app
 
+import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.engine.Streaming
@@ -27,6 +28,8 @@ class AppServices(
     val now: () -> Long,
     /** Null when the engine didn't load: the catalog and streaming stay hidden. */
     val streaming: StreamingServices? = null,
+    /** Null where casting isn't set up; the cast button stays hidden. */
+    val casting: Casting? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

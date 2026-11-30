@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":core:engine"))
     implementation(project(":core:db"))
     implementation(project(":core:streaming"))
+    implementation(project(":core:cast"))
     implementation(compose.desktop.currentOs)
     implementation(libs.coroutines.swing)
     // The generated engine bindings expose JNA types.

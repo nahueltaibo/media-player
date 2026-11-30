@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
             folderLabel = app.folders::label,
             now = System::currentTimeMillis,
             streaming = app.streaming,
+            casting = app.casting,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

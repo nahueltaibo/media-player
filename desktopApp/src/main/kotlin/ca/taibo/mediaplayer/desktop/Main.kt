@@ -9,6 +9,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import ca.taibo.mediaplayer.cast.Casting
+import ca.taibo.mediaplayer.cast.DlnaFinder
+import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
@@ -67,10 +70,14 @@ fun main() {
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
-    val player = output.map { out ->
+    val local = output.map { out ->
         DesktopPlayer(out, engine.getOrNull()?.nativeStreamer()) { track -> audioSource(sources, track.id) }
     }.getOrElse { UnavailablePlayer() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Google Cast needs Google's sender SDK, which exists only for Android, so desktop casts to DLNA.
+    val castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val casting = Casting(local, listOf(DlnaFinder(castScope)), TrackPublisher(sources, engine.getOrNull()), castScope)
+    val player = casting.player
     streaming?.let {
         it.rules.follow(scope)
         it.follower.follow(player, scope)
@@ -87,6 +94,7 @@ fun main() {
         folderLabel = folders::label,
         now = System::currentTimeMillis,
         streaming = streaming,
+        casting = casting,
     )
     application {
         Window(

@@ -50,8 +50,15 @@ resolutionsUnder:
 SELECT resolution.* FROM resolution JOIN item ON item.id = resolution.item_id WHERE item.parent_id = ?;
 
 -- Cached files, least recently played first; a file never played counts from when it was cached.
+-- A file is pinned on its own or by a kept album or playlist.
 cacheEntries:
-SELECT source.item_id, source.location, source.size_bytes, source.pinned,
+SELECT source.item_id, source.location, source.size_bytes,
+       source.pinned OR source.item_id IN (
+           SELECT item.id FROM item WHERE item.parent_id IN (SELECT collection FROM kept)
+           UNION
+           SELECT playlist_item.item_id FROM playlist_item
+           JOIN kept ON kept.collection = 'playlist:' || playlist_item.playlist_id
+       ) AS pinned,
        coalesce(p.last, source.added_at) AS last_used
 FROM source
 LEFT JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p

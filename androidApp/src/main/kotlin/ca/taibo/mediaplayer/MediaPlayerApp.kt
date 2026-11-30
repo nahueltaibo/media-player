@@ -15,6 +15,7 @@ import ca.taibo.mediaplayer.player.Media3Player
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.ui.app.StreamingServices
@@ -57,10 +58,12 @@ class MediaPlayerApp : Application() {
         player = Media3Player(this) { track -> sources.uri(track.id) }
         if (engine != null) {
             val cache = MediaCache(library, engine, files, System::currentTimeMillis)
-            streaming = StreamingServices(
-                engine, openMusicCatalog(), sources, AlbumResolver(library, engine, sources, System::currentTimeMillis), cache,
-            )
-            StreamFollower(engine, sources, cache, System::currentTimeMillis, streaming?.resolver).follow(player, scope)
+            val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
+            val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
+            val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
+            streaming = StreamingServices(engine, openMusicCatalog(), sources, resolver, cache, keeper, follower)
+            follower.follow(player, scope)
+            keeper.follow(scope)
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)

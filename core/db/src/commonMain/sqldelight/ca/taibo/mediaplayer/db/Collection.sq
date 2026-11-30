@@ -34,6 +34,13 @@ CREATE TABLE liked (
     liked_at INTEGER NOT NULL
 );
 
+-- Albums (by item id) and playlists ('playlist:' and their id) kept offline: their tracks
+-- download in full and their cached files are never evicted.
+CREATE TABLE kept (
+    collection TEXT NOT NULL PRIMARY KEY,
+    kept_at INTEGER NOT NULL
+);
+
 folders:
 SELECT * FROM folder ORDER BY uri;
 
@@ -104,3 +111,21 @@ SELECT count(*) FROM liked WHERE item_id = ?;
 
 likedTracks:
 SELECT item.* FROM liked JOIN item ON item.id = liked.item_id ORDER BY liked.liked_at DESC;
+
+keep:
+INSERT OR REPLACE INTO kept(collection, kept_at) VALUES (?, ?);
+
+unkeep:
+DELETE FROM kept WHERE collection = ?;
+
+isKept:
+SELECT count(*) FROM kept WHERE collection = ?;
+
+keptTracks:
+SELECT item.* FROM item WHERE item.kind = 'track' AND (
+    item.parent_id IN (SELECT collection FROM kept)
+    OR item.id IN (
+        SELECT playlist_item.item_id FROM playlist_item
+        JOIN kept ON kept.collection = 'playlist:' || playlist_item.playlist_id
+    )
+);

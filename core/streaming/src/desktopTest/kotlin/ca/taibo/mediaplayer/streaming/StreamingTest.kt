@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.streaming
 
 import ca.taibo.mediaplayer.db.CandidateState
+import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
@@ -282,6 +283,35 @@ class StreamingTest {
         follower.collect()
         assertIs<Playable.Local>(sources.playable(tracks[1].id))
         assertIs<Playable.Stream>(sources.playable(tracks[2].id))
+    }
+
+    @Test
+    fun aKeptAlbumDownloadsEveryTrackAndStaysUntilUnkept() = runTest {
+        val (album, tracks) = library.saveCatalogAlbum(detail, clock)
+        engine.torrentsByLink["magnet:good"] = torrent
+        engine.hits = listOf(hit("Glenn Miller Moonlight Serenade", "magnet:good"))
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 150)
+        val follower = StreamFollower(engine, sources, cache, { clock })
+        val keeper = OfflineKeeper(library, resolver, follower, sources) { clock }
+        val key = OfflineKey.album(album.id)
+
+        keeper.setKept(key, true)
+        // Never resolved: the keeper finds the torrent first.
+        keeper.sync()
+        assertTrue(engine.downloads.containsAll(listOf("hash1" to 1, "hash1" to 2, "hash1" to 3)))
+        assertEquals(OfflineProgress(0, 3), keeper.progress(tracks))
+
+        (1..3).forEach {
+            engine.progress["hash1" to it] = 100
+            files.files["/engine/hash1/$it.flac"] = 100
+        }
+        follower.collect()
+
+        // 300 bytes against a 150 limit, all kept.
+        assertTrue(keeper.progress(tracks).complete)
+        keeper.setKept(key, false)
+        cache.enforce(playing = null, playingHash = null)
+        assertEquals(1, tracks.count { sources.playable(it.id) is Playable.Local })
     }
 
     @Test

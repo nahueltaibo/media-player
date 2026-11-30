@@ -13,3 +13,7 @@ CREATE TABLE candidate (
     peers INTEGER,
     PRIMARY KEY (album_id, link)
 );
+CREATE TABLE kept (
+    collection TEXT NOT NULL PRIMARY KEY,
+    kept_at INTEGER NOT NULL
+);

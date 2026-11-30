@@ -24,6 +24,7 @@ import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.ui.app.StreamingServices
@@ -52,7 +53,10 @@ fun main() {
     val sources = SourceResolver(library, engine.getOrNull(), files, System::currentTimeMillis)
     val streaming = engine.getOrNull()?.let {
         val cache = MediaCache(library, it, files, System::currentTimeMillis)
-        StreamingServices(it, openMusicCatalog(), sources, AlbumResolver(library, it, sources, System::currentTimeMillis), cache)
+        val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
+        val follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
+        val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
+        StreamingServices(it, openMusicCatalog(), sources, resolver, cache, keeper, follower)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
@@ -60,7 +64,10 @@ fun main() {
         DesktopPlayer(out) { track -> streaming?.let { downloadFirst(it, track.id) } ?: (sources.playable(track.id) as? Playable.Local)?.path }
     }.getOrElse { UnavailablePlayer() }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    streaming?.let { StreamFollower(it.engine, sources, it.cache, System::currentTimeMillis, it.resolver).follow(player, scope) }
+    streaming?.let {
+        it.follower.follow(player, scope)
+        it.keeper.follow(scope)
+    }
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
     val services = AppServices(

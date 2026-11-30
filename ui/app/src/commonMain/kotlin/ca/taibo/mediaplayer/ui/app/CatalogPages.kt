@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.engine.CatalogAlbum
 import ca.taibo.mediaplayer.engine.CatalogArtist
 import ca.taibo.mediaplayer.model.Album
@@ -188,7 +189,11 @@ private fun CatalogAlbumPage(
         availability = withContext(Dispatchers.IO) { streaming.resolver.resolve(album, tracks) }
     }
     LazyColumn(contentPadding = padding) {
-        item { PageBar("", navigator) }
+        item {
+            PageBar("", navigator) {
+                (saved as? Load.Done)?.let { KeepOfflineButton(OfflineKey.album(it.value.first.id), services) }
+            }
+        }
         when (saved) {
             Load.Loading -> item { Spinner() }
             is Load.Failed -> item { Message(saved.message) }
@@ -197,6 +202,11 @@ private fun CatalogAlbumPage(
                 val known = (availability as? AlbumAvailability.Known)?.tracks.orEmpty()
                 val playable = tracks.filter { known[it.id].let { a -> a != null && a != TrackAvailability.NotFound } }
                 item { AlbumHeader(album, availability, navigator) }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        OfflineStatus(OfflineKey.album(album.id), tracks, services)
+                    }
+                }
                 item { PlayButtons(playable, services, Modifier.padding(vertical = Space.m)) }
                 itemsIndexed(tracks, key = { _, t -> t.id.value }) { i, track ->
                     TrackRow(

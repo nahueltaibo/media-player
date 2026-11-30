@@ -68,6 +68,13 @@ data class TorrentCandidate(
     val peers: Int? = null,
 )
 
+/** Library keys of what can be kept offline. */
+object OfflineKey {
+    fun album(id: MediaId) = id.value
+
+    fun playlist(id: Long) = "playlist:$id"
+}
+
 /** A cached file, with when it was last played, or cached if never. */
 data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
 
@@ -221,6 +228,17 @@ class MediaLibrary(private val db: MediaDatabase) {
         items.forEachIndexed { i, item -> collection.insertPlaylistItem(id, (start + i).toLong(), item.value) }
     }
 
+    /** Keeps [collection] offline, or stops; it is an [OfflineKey]. */
+    fun setKept(collection: String, kept: Boolean, nowMs: Long) {
+        if (kept) this.collection.keep(collection, nowMs) else this.collection.unkeep(collection)
+    }
+
+    fun isKept(collection: String): Flow<Boolean> =
+        this.collection.isKept(collection).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
+
+    /** Tracks of every kept album and playlist. */
+    fun keptTracks(): List<Track> = collection.keptTracks().executeAsList().map { it.toItem() as Track }
+
     // Folders and what the scanner saw in them.
 
     fun folders(): Flow<List<String>> = collection.folders().asFlow().mapToList(Dispatchers.Default)
@@ -335,7 +353,7 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     /** Every cached file, least recently played first. */
     fun cacheEntries(): List<CacheEntry> = stream.cacheEntries().executeAsList().map {
-        CacheEntry(MediaId(it.item_id), it.location, it.size_bytes ?: 0, it.pinned != 0L, it.last_used)
+        CacheEntry(MediaId(it.item_id), it.location, it.size_bytes ?: 0, it.pinned, it.last_used)
     }
 
     /** Info hashes whose torrent still has to serve a file that isn't cached yet. */

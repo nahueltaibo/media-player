@@ -5,10 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import org.jetbrains.skia.Image
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.cast.DlnaFinder
 import ca.taibo.mediaplayer.cast.TrackPublisher
@@ -100,6 +103,7 @@ fun main() {
         Window(
             onCloseRequest = ::exitApplication,
             title = "Media Player",
+            icon = appIcon,
             state = rememberWindowState(width = 420.dp, height = 820.dp),
         ) {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
@@ -149,3 +153,9 @@ private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {
     val chooser = JFileChooser().apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY }
     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile.absolutePath else null
 }
+
+private val appIcon = BitmapPainter(
+    Image.makeFromEncoded(
+        Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")!!.use { it.readBytes() },
+    ).toComposeImageBitmap(),
+)

@@ -30,6 +30,8 @@ compose.desktop {
             targetFormats(TargetFormat.Msi)
             packageName = "MediaPlayer"
             packageVersion = "0.2.0"
+            windows.iconFile.set(project.file("icons/MediaPlayer.ico"))
+            linux.iconFile.set(project.file("icons/MediaPlayer.png"))
         }
     }
 }

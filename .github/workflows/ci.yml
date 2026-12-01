@@ -24,11 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Rust needs a C compiler and linker, and desktop audio output needs ALSA's headers.
+      # Rust needs a C compiler and linker, desktop audio output needs ALSA's headers, and FFmpeg needs make and xz.
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev xz-utils
 
       - uses: actions/setup-java@v5
         with:
@@ -65,6 +65,13 @@ jobs:
       - name: Engine tests
         working-directory: engine
         run: cargo test --workspace --all-features --locked
+
+      # The FFmpeg decoder takes minutes per ABI. :player:ffmpeg:buildFfmpeg keys builds by its inputs inside.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/ffmpeg
+          key: ffmpeg-${{ hashFiles('player/ffmpeg/build-ffmpeg.sh', 'gradle/libs.versions.toml') }}
+          restore-keys: ffmpeg-
 
       - uses: gradle/actions/setup-gradle@v5
 

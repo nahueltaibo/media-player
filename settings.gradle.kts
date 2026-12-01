@@ -25,6 +25,7 @@ include(
     ":core:streaming",
     ":core:cast",
     ":player:android",
+    ":player:ffmpeg",
     ":ui:design",
     ":ui:app",
     ":androidApp",

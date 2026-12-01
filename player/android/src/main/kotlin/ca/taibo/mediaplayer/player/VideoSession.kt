@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
@@ -80,7 +81,10 @@ class VideoSession(
             val subtitles = sources.filterIsInstance<MediaSource.Subtitle>().map(::subtitleOf)
             val media = MediaItem.Builder().setUri(uriOf(file.path)).setMediaId(item.id.value)
                 .setSubtitleConfigurations(subtitles).build()
-            val exo = ExoPlayer.Builder(context)
+            // FFmpeg first, since phones rarely decode DTS or TrueHD and some lack AC-3.
+            val renderers = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            val exo = ExoPlayer.Builder(context, renderers)
                 .setAudioAttributes(movieAudio, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(item.profile.skipBackMs)

@@ -6,7 +6,7 @@ This is a rebuild. The previous plugin-based app lives on the [`legacy`](https:/
 
 ## Build and run
 
-You need JDK 17, the Android SDK (platform 37) with NDK 27.1.12297006, Rust (`rust-toolchain.toml` pins the version) and cargo-ndk.
+You need JDK 17, the Android SDK (platform 37) with NDK 27.1.12297006, Rust (`rust-toolchain.toml` pins the version) and cargo-ndk. The FFmpeg audio decoder also needs `bash`, `make`, `curl`, `git` and `xz` on Linux or macOS, or Docker on Windows.
 
 ```powershell
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
@@ -25,6 +25,8 @@ adb install -r androidApp\build\outputs\apk\debug\androidApp-debug.apk
 ```
 
 Gradle builds the Rust engine itself. The first build takes a few minutes per ABI; set `rustAbis=arm64-v8a` in `~/.gradle/gradle.properties` to build only the one your phone needs.
+
+Gradle also builds FFmpeg with Media3's FFmpeg extension (`player/ffmpeg/build-ffmpeg.sh`), so videos with AC-3, E-AC-3, DTS and TrueHD audio play with sound. On Windows it runs the script in an `ubuntu:24.04` container, since FFmpeg's configure needs a POSIX shell and make; Docker Desktop must be running, and the Linux NDK is kept in the `media-player-ndk` Docker volume (about 2 GB; `docker volume rm media-player-ndk` frees it). Builds land in `.cache/ffmpeg`, so the next one only copies them, and CI caches that folder.
 
 Run the tests:
 
@@ -51,6 +53,7 @@ graph TD
     Streaming --> Playback
     Apps --> Player[player:android: Media3 service]
     Player --> Playback
+    Player --> Ffmpeg[player:ffmpeg: FFmpeg decoder for Dolby and DTS audio]
     Library --> DB[core:db: SQLDelight library and search]
     Playback --> DB
     DB --> Model[core:model: media kinds and playback profiles]
@@ -77,4 +80,4 @@ Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_P
 
 ## Licenses
 
-The app is private. The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.
+The app is private. It bundles FFmpeg (LGPL-2.1-or-later) for video audio; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.

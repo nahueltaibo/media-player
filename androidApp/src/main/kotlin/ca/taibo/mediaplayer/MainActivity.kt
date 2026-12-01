@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             casting = app.casting,
             video = app.video,
             videoSurface = { VideoSurface(app.video) },
+            licences = { withContext(Dispatchers.IO) { readLicences() } },
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
@@ -105,6 +106,11 @@ class MainActivity : ComponentActivity() {
             if (out.size() > MAX_TEXT_FILE) return null
         }
         out.toByteArray().decodeToString()
+    }
+
+    private fun readLicences(): String {
+        val files = assets.list("licenses").orEmpty().sortedBy { it != "NOTICE.txt" }
+        return files.joinToString("\n\n") { assets.open("licenses/$it").use { s -> s.readBytes().decodeToString() } }
     }
 
     private fun aboutLines(): List<String> {

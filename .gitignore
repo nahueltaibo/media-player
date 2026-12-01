@@ -1,6 +1,7 @@
 .gradle/
 .kotlin/
 .tmp/
+.cache/
 build/
 local.properties
 .idea/

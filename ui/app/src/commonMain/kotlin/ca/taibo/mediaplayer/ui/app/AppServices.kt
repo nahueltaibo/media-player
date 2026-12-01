@@ -37,6 +37,8 @@ class AppServices(
     val video: VideoPlayback? = null,
     /** Draws [video]'s picture full screen. */
     val videoSurface: (@Composable (VideoPlayback) -> Unit)? = null,
+    /** Reads the open-source notices the app ships; null where it ships none. */
+    val licences: (suspend () -> String)? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

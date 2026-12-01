@@ -9,7 +9,7 @@ kotlin {
     android {
         namespace = "ca.taibo.mediaplayer.core.db"
         compileSdk = 37
-        minSdk = 26
+        minSdk = libs.versions.minSdk.get().toInt()
     }
     jvm("desktop")
 

@@ -7,7 +7,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        minSdk = 26
+        minSdk = libs.versions.minSdk.get().toInt()
     }
 
     // Media3 builds items through android.net.Uri, which the plain JVM test jar only stubs.
@@ -23,6 +23,8 @@ dependencies {
     api(project(":core:playback"))
     api(project(":core:cast"))
     implementation(libs.media3.exoplayer)
+    // DefaultRenderersFactory finds FfmpegAudioRenderer by reflection.
+    runtimeOnly(project(":player:ffmpeg"))
     implementation(libs.media3.session)
     implementation(libs.coroutines.android)
     implementation(libs.coroutines.guava)

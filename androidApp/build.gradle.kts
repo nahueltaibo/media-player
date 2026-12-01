@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
-val minSdkVersion = 26
+val minSdkVersion = libs.versions.minSdk.get().toInt()
 
 android {
     namespace = "ca.taibo.mediaplayer"

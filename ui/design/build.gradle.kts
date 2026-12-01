@@ -10,7 +10,7 @@ kotlin {
     android {
         namespace = "ca.taibo.mediaplayer.ui.design"
         compileSdk = 37
-        minSdk = 26
+        minSdk = libs.versions.minSdk.get().toInt()
         // Compose resources (the bundled fonts) ship as Android assets.
         androidResources { enable = true }
     }

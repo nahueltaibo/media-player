@@ -106,6 +106,22 @@ class LibraryScannerTest {
         assertTrue(library.artists().first().isEmpty())
     }
 
+    private fun addVideo(uri: String, size: Long = 100, subtitles: List<String> = emptyList()) {
+        files.removeAll { it.uri == uri }
+        val parts = uri.split('/').filter { it.isNotEmpty() }
+        files += AudioFile(uri, parts.last(), size, 1, isVideo = true, subtitles = subtitles, folders = parts.drop(1).dropLast(1))
+    }
+
+    @Test
+    fun videosNeverBecomeTracks() = runTest {
+        library.addFolder("/music", 1)
+        add("/music/a.mp3", AudioTags(title = "A", artist = "X", album = "One"))
+        addVideo("/music/clip.mkv")
+        scanner.scan()
+        assertEquals(listOf("A"), library.tracks().first().map { it.title })
+        assertEquals(1, reads)
+    }
+
     @Test
     fun albumArtistGroupsCompilations() = runTest {
         library.addFolder("/music", 1)

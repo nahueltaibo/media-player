@@ -45,7 +45,7 @@ class LibraryScanner(
         var failed = 0
         val work = library.folderList().map { folder ->
             val known = library.scannedFiles(folder).associateBy { it.uri }
-            val found = runCatching { folders.audioFiles(folder) }.getOrElse { emptyList() }
+            val found = runCatching { folders.audioFiles(folder) }.getOrElse { emptyList() }.filterNot { it.isVideo }
             val changed = found.filter { file ->
                 val seen = known[file.uri]
                 seen == null || seen.sizeBytes != file.sizeBytes || seen.modifiedAtMs != file.modifiedAtMs

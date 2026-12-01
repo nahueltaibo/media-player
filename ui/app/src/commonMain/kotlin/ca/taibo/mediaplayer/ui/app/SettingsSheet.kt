@@ -85,7 +85,7 @@ internal fun SettingsSheet(
         ) {
             Text("Settings", style = AppTheme.type.section, color = c.text)
 
-            Text("Music folders", style = AppTheme.type.label, color = c.muted)
+            Text("Folders", style = AppTheme.type.label, color = c.muted)
             if (folders.isEmpty()) Text("No folders yet.", style = AppTheme.type.body, color = c.text)
             folders.forEach { folder ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

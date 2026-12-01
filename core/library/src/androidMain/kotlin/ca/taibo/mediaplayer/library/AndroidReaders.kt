@@ -11,13 +11,13 @@ class SafFolderReader(private val context: Context) : FolderReader {
     override fun audioFiles(folder: String): List<AudioFile> {
         val tree = Uri.parse(folder)
         val out = mutableListOf<AudioFile>()
-        walk(tree, DocumentsContract.getTreeDocumentId(tree), out)
+        walk(tree, DocumentsContract.getTreeDocumentId(tree), emptyList(), out)
         return out
     }
 
     private data class Child(val id: String, val name: String, val mime: String, val size: Long, val modified: Long)
 
-    private fun walk(tree: Uri, documentId: String, out: MutableList<AudioFile>) {
+    private fun walk(tree: Uri, documentId: String, path: List<String>, out: MutableList<AudioFile>) {
         val children = mutableListOf<Child>()
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
         val columns = arrayOf(
@@ -32,17 +32,29 @@ class SafFolderReader(private val context: Context) : FolderReader {
         val cover = pickCover(children.map { it.name })
             ?.let { name -> children.first { it.name == name } }
             ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.id).toString() }
+        val names = children.map { it.name }
+        fun uriOf(child: Child) = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString()
         for (child in children) {
-            when {
-                child.mime == Document.MIME_TYPE_DIR -> walk(tree, child.id, out)
-                child.mime.startsWith("audio/") || isAudioName(child.name) -> out += AudioFile(
-                    uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString(),
-                    name = child.name,
-                    sizeBytes = child.size,
-                    modifiedAtMs = child.modified,
-                    coverUri = cover,
-                )
+            if (child.mime == Document.MIME_TYPE_DIR) {
+                walk(tree, child.id, path + child.name, out)
+                continue
             }
+            val type = mediaTypeOf(child.name, child.mime) ?: continue
+            val subtitles = if (type == MediaFileType.Video) {
+                sidecarsOf(child.name, names).map { name -> uriOf(children.first { it.name == name }) }
+            } else {
+                emptyList()
+            }
+            out += AudioFile(
+                uri = uriOf(child),
+                name = child.name,
+                sizeBytes = child.size,
+                modifiedAtMs = child.modified,
+                coverUri = cover,
+                isVideo = type == MediaFileType.Video,
+                subtitles = subtitles,
+                folders = path,
+            )
         }
     }
 

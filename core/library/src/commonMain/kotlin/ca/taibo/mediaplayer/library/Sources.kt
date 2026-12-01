@@ -1,15 +1,22 @@
 package ca.taibo.mediaplayer.library
 
-/** An audio file found in a picked folder. [coverUri] is a cover image next to it, if any. */
+/**
+ * An audio or video file found in a picked folder. [coverUri] is a cover image next to it, if any.
+ * A video carries the URIs of its sidecar [subtitles], and [folders] names the folders from the
+ * picked one down to the file's, which can name a show and season.
+ */
 data class AudioFile(
     val uri: String,
     val name: String,
     val sizeBytes: Long,
     val modifiedAtMs: Long,
     val coverUri: String? = null,
+    val isVideo: Boolean = false,
+    val subtitles: List<String> = emptyList(),
+    val folders: List<String> = emptyList(),
 )
 
-/** Lists audio files in a picked folder and its subfolders. */
+/** Lists audio files, and videos where the platform plays them, in a picked folder and its subfolders. */
 interface FolderReader {
     fun audioFiles(folder: String): List<AudioFile>
 
@@ -51,6 +58,37 @@ internal val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "oga", 
 internal val coverNames = listOf("cover", "folder", "front", "album")
 
 internal fun isAudioName(name: String) = name.substringAfterLast('.', "").lowercase() in audioExtensions
+
+internal val videoExtensions = setOf("mp4", "mkv", "webm", "m4v", "mov", "avi")
+
+internal val subtitleExtensions = setOf("srt", "vtt")
+
+/**
+ * Whether a file is audio, video or neither. The extension decides first, because some
+ * providers report `.m4a` as `video/mp4`; the [mime] type decides only for unknown extensions.
+ */
+internal fun mediaTypeOf(name: String, mime: String): MediaFileType? {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when {
+        ext in audioExtensions -> MediaFileType.Audio
+        ext in videoExtensions -> MediaFileType.Video
+        ext in subtitleExtensions -> null
+        mime.startsWith("audio/") -> MediaFileType.Audio
+        mime.startsWith("video/") -> MediaFileType.Video
+        else -> null
+    }
+}
+
+internal enum class MediaFileType { Audio, Video }
+
+/** Sidecar subtitles of [video] among its folder's file names: `clip.srt`, `clip.en.srt`, `clip.en.forced.vtt`. */
+internal fun sidecarsOf(video: String, names: Collection<String>): List<String> {
+    val base = video.substringBeforeLast('.')
+    return names.filter { n ->
+        n.substringAfterLast('.', "").lowercase() in subtitleExtensions &&
+            (n.substringBeforeLast('.') == base || n.startsWith("$base."))
+    }.sorted()
+}
 
 /** The cover image among a folder's file names, preferring cover.jpg over folder.jpg and so on. */
 internal fun pickCover(names: Collection<String>): String? = names

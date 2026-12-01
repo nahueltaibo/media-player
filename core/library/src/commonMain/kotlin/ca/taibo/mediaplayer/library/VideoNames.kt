@@ -64,8 +64,6 @@ fun parseVideoName(path: String): VideoName {
 
 private const val UNKNOWN_SHOW = "Unknown show"
 
-private val videoExtensions = setOf("mp4", "mkv", "webm", "m4v", "mov", "avi")
-
 private fun stripExtension(name: String): String {
     val ext = name.substringAfterLast('.', "")
     return if (ext.lowercase() in videoExtensions) name.substringBeforeLast('.') else name

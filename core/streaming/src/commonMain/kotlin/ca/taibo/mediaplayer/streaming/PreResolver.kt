@@ -8,19 +8,25 @@ import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Where discovery stands, for the diagnostics page. */
@@ -32,14 +38,8 @@ data class DiscoveryStats(
 )
 
 /**
- * Resolves suggested albums ahead of time, so the Music home row shows only albums that play.
- * It runs while the app is open, on an unmetered network, while nothing streams and privacy
- * lets traffic through ([allowed]), and only when Settings has it on.
- *
- * Each run re-checks Verified albums older than [RECHECK_AFTER_MS], then, while fewer than
- * [ROW_TARGET] are Verified, resolves up to [RESOLVES_PER_RUN] of the best Searched ones,
- * [RESOLVES_PER_DAY] a day. A resolved torrent leaves the engine at once; its sources and
- * link stay, so a play adds it back.
+ * Resolves suggested albums ahead of time, within daily budgets, so the For you row shows only
+ * albums that play. It runs while Settings has it on and [allowed] holds, and stops when either ends.
  */
 class PreResolver(
     private val library: MediaLibrary,
@@ -48,15 +48,17 @@ class PreResolver(
     private val resolver: AlbumResolver,
     private val discovery: Discovery,
     private val log: DiscoveryLog,
+    /** An unmetered network, nothing streaming and privacy letting traffic through. */
     private val allowed: StateFlow<Boolean>,
     /** Torrents the player still needs, which a clean-up must not remove. */
     private val busyHashes: suspend () -> Set<String>,
     private val now: () -> Long,
 ) {
-    private val _enabled = MutableStateFlow(library.setting(ENABLED) != "false")
+    private val _enabled = MutableStateFlow(library.setting(ENABLED) == "true")
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
     private val running = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var resolvesThisRun = 0
 
     fun setEnabled(on: Boolean) {
         library.saveSetting(ENABLED, on.toString())
@@ -70,9 +72,20 @@ class PreResolver(
     suspend fun run() {
         if (!canRun() || !running.tryLock()) return
         try {
-            discovery.refresh(stop = { !canRun() })
-            recheckVerified()
-            resolveSearched()
+            coroutineScope {
+                val work = launch {
+                    discovery.refresh(stop = { !canRun() })
+                    resolvesThisRun = 0
+                    recheckVerified()
+                    resolveSearched()
+                }
+                val stop = launch {
+                    combine(_enabled, allowed) { on, ok -> on && ok }.first { !it }
+                    work.cancel()
+                }
+                work.join()
+                stop.cancel()
+            }
         } finally {
             running.unlock()
         }
@@ -81,28 +94,26 @@ class PreResolver(
     private suspend fun recheckVerified() {
         val due = library.suggestions(SuggestionState.Verified).filter { now() - it.checkedAtMs >= RECHECK_AFTER_MS }
         for (s in due.take(RECHECKS_PER_RUN)) {
-            if (!canRun()) return
             val (album, tracks) = saved(s) ?: continue
-            val ok = cleaningUp { runCatching { resolver.recheck(album, tracks) }.getOrDefault(false) }
+            val ok = background { run -> resolver.recheck(album, tracks, run, fallback = budgetLeft()) } ?: return
             library.setSuggestionState(s.albumId, if (ok) SuggestionState.Verified else SuggestionState.Stale, now())
         }
     }
 
     private suspend fun resolveSearched() {
-        val t = now()
-        if (verifiedCount(t) >= ROW_TARGET) return
-        val budget = minOf(RESOLVES_PER_RUN, RESOLVES_PER_DAY - log.resolvesToday())
-        if (budget <= 0) return
-        for (s in queue(t).take(budget)) {
-            if (!canRun() || log.resolvesToday() >= RESOLVES_PER_DAY) return
+        for (s in queue(now())) {
+            if (rowCount() >= ROW_TARGET || !budgetLeft()) return
+            // A first resolve searches for the album and for its artist.
+            if (log.searchesToday() + 2 > Discovery.MAX_SEARCHES_PER_DAY && s.state != SuggestionState.Stale) return
             val (album, tracks) = saved(s) ?: continue
-            log.countResolve()
             log.count(DiscoveryTotal.Attempted)
-            val ok = cleaningUp {
-                runCatching {
-                    if (s.state == SuggestionState.Stale) resolver.recheck(album, tracks) else resolver.preResolve(album, tracks)
-                }.getOrDefault(false)
-            }
+            val ok = background { run ->
+                if (s.state == SuggestionState.Stale) {
+                    resolver.recheck(album, tracks, run, fallback = true)
+                } else {
+                    resolver.preResolve(album, tracks, run)
+                }
+            } ?: return
             val state = when {
                 ok -> SuggestionState.Verified
                 s.state == SuggestionState.Stale -> SuggestionState.Stale
@@ -110,14 +121,41 @@ class PreResolver(
             }
             library.setSuggestionState(s.albumId, state, now())
             if (ok) log.count(DiscoveryTotal.Verified)
-            if (verifiedCount(now()) >= ROW_TARGET) return
         }
     }
 
+    private fun budgetLeft() = resolvesThisRun < RESOLVES_PER_RUN && log.resolvesToday() < RESOLVES_PER_DAY
+
     /**
-     * Searched albums best first, then Stale ones due another try, favouring artists with fewer
-     * than [PER_ARTIST] Verified so the row isn't one artist's.
+     * Runs one background resolve, then charges its searches and tries to the budgets and removes
+     * the torrents it added. Null when a user call or a lost condition cancelled it.
      */
+    private suspend fun background(block: suspend (BackgroundRun) -> Boolean): Boolean? {
+        val run = BackgroundRun(::discard)
+        try {
+            return block(run)
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            return null
+        } catch (_: Exception) {
+            return false
+        } finally {
+            withContext(NonCancellable) {
+                repeat(run.searches) { log.countSearch() }
+                if (run.triedOthers || run.searches > 0) {
+                    resolvesThisRun++
+                    log.countResolve()
+                }
+                run.close().forEach { discard(it) }
+            }
+        }
+    }
+
+    private suspend fun discard(hash: String) {
+        if (hash !in busyHashes()) runCatching { streaming.remove(hash) }
+    }
+
+    /** Searched albums best first, then Stale ones due another try, artists short of two Verified first. */
     private fun queue(t: Long): List<SuggestedAlbum> {
         val verified = library.suggestions(SuggestionState.Verified).groupingBy { Discovery.normalized(it.artistName) }.eachCount()
         val searched = library.suggestions(SuggestionState.Searched).filter { t - it.checkedAtMs < Discovery.SEARCHED_TTL_MS }
@@ -128,8 +166,10 @@ class PreResolver(
         )
     }
 
-    private fun verifiedCount(t: Long) =
-        library.suggestions(SuggestionState.Verified).count { t - it.checkedAtMs < VERIFIED_TTL_MS }
+    /** How many albums the row could show from fresh Verified ones. */
+    private fun rowCount() = capped(
+        library.suggestions(SuggestionState.Verified).filter { now() - it.checkedAtMs < VERIFIED_TTL_MS },
+    ).size
 
     /**
      * The album and its tracks as library items, saved from the catalog if needed. The
@@ -149,28 +189,18 @@ class PreResolver(
         return library.saveCatalogAlbum(detail, now())
     }
 
-    /** Runs [block], then removes the torrents it added to the engine, unless the player took them up. */
-    private suspend fun <T> cleaningUp(block: suspend () -> T): T {
-        val before = runCatching { streaming.torrents().toSet() }.getOrDefault(emptySet())
-        try {
-            return block()
-        } finally {
-            val busy = busyHashes()
-            runCatching { streaming.torrents() }.getOrDefault(emptyList())
-                .filter { it !in before && it !in busy }
-                .forEach { runCatching { streaming.remove(it) } }
-        }
-    }
+    /** Up to [ROW_SIZE] albums to show, best first; only ones on the device while switched off. */
+    fun row(): List<SuggestedAlbum> =
+        capped(library.shownSuggestions(now() - VERIFIED_TTL_MS, streams = _enabled.value)).take(ROW_SIZE)
 
-    /** Up to [ROW_SIZE] albums to show, best first and at most [PER_ARTIST] per artist. */
-    fun row(): List<SuggestedAlbum> {
+    private fun capped(suggestions: List<SuggestedAlbum>): List<SuggestedAlbum> {
         val perArtist = HashMap<String, Int>()
-        return library.shownSuggestions(now() - VERIFIED_TTL_MS).filter {
+        return suggestions.filter {
             val key = Discovery.normalized(it.artistName)
             val n = perArtist[key] ?: 0
             perArtist[key] = n + 1
             n < PER_ARTIST
-        }.take(ROW_SIZE)
+        }
     }
 
     fun stats() = DiscoveryStats(

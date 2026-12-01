@@ -17,14 +17,19 @@ import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 
@@ -105,6 +110,35 @@ fun interface StreamFallback {
 }
 
 /**
+ * One background resolve: the torrents it added, for its caller to remove, and the searches it
+ * spent. A torrent whose open finishes after [close] goes to [discard] instead.
+ */
+class BackgroundRun(private val discard: suspend (String) -> Unit) {
+    private val mutex = Mutex()
+    private val hashes = mutableSetOf<String>()
+    private var closed = false
+
+    @Volatile
+    var searches = 0
+        internal set
+
+    /** True when a re-check went on to try other torrents: a full resolve's worth of work. */
+    @Volatile
+    var triedOthers = false
+        internal set
+
+    internal suspend fun opened(hash: String) {
+        if (mutex.withLock { if (!closed) hashes += hash; closed }) discard(hash)
+    }
+
+    /** The torrents added so far; later ones are discarded as they come. */
+    suspend fun close(): Set<String> = mutex.withLock {
+        closed = true
+        hashes.toSet()
+    }
+}
+
+/**
  * Finds a torrent for a catalog album and the file of each track in it. Searches for the album
  * and for the artist, whose discographies often hold albums no torrent of their own does. Adds
  * the best results a few at a time and keeps the first in which most tracks are found and data
@@ -122,12 +156,21 @@ class AlbumResolver(
 ) : StreamFallback {
     private val lock = Mutex()
 
+    @Volatile
+    private var background: Job? = null
+
+    @Volatile
+    private var run: BackgroundRun? = null
+
+    // Blocking engine calls run apart, so cancelling a background resolve frees the lock at once.
+    private val detached = CoroutineScope(SupervisorJob() + opening)
+
     /** Each track's availability from what is already known, without searching. */
     fun availability(album: Album, tracks: List<Track>): AlbumAvailability =
         if (library.finding(album.id) == null && tracks.none { local(it.id) }) AlbumAvailability.Unknown else known(tracks)
 
     /** Resolves the album unless it already was; returns each track's availability. Blocks. */
-    suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
+    suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability = foreground {
         val finding = library.finding(album.id)
         val retryAfter = if (finding?.searchFailed == true) RETRY_FAILED_MS else RETRY_MISSING_MS
         if (finding == null || (!finding.found && now() - finding.checkedAtMs > retryAfter)) {
@@ -143,63 +186,98 @@ class AlbumResolver(
      * Uses the torrent at [link] for [album], as the user picked it: any number of matched
      * tracks will do. Returns null on success, else a sentence to show.
      */
-    suspend fun choose(album: Album, tracks: List<Track>, link: String): String? = lock.withLock {
-        val candidate = library.candidates(album.id).firstOrNull { it.link == link } ?: return@withLock "That version is gone."
+    suspend fun choose(album: Album, tracks: List<Track>, link: String): String? = foreground {
+        val candidate = library.candidates(album.id).firstOrNull { it.link == link } ?: return@foreground "That version is gone."
         val info = open(link)
         if (info == null) {
             library.saveCandidate(album.id, candidate.copy(state = CandidateState.Unreachable))
-            return@withLock "No peer sent that torrent's details in time."
+            return@foreground "No peer sent that torrent's details in time."
         }
         val wanted = tracks.filterNot { local(it.id) }
         val matched = match(info, wanted)
         if (matched.isEmpty()) {
             library.saveCandidate(album.id, candidate.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = 0))
             drop(info.infoHash)
-            return@withLock "None of the album's tracks are in that torrent."
+            return@foreground "None of the album's tracks are in that torrent."
         }
         save(album, wanted, info, matched, candidate.copy(infoHash = info.infoHash, matched = matched.size))
         null
     }
 
     /** Searches again now, whatever was found before. Keeps the current torrent if nothing better fits. */
-    suspend fun retry(album: Album, tracks: List<Track>): AlbumAvailability = lock.withLock {
+    suspend fun retry(album: Album, tracks: List<Track>): AlbumAvailability = foreground {
         search(album, tracks)
         known(tracks)
     }
 
-    override suspend fun replace(track: MediaId, stalledHash: String): Boolean = lock.withLock {
-        val albumId = (library.item(track) as? Track)?.albumId ?: return@withLock false
-        val album = library.item(albumId) as? Album ?: return@withLock false
+    override suspend fun replace(track: MediaId, stalledHash: String): Boolean = foreground {
+        val albumId = (library.item(track) as? Track)?.albumId ?: return@foreground false
+        val album = library.item(albumId) as? Album ?: return@foreground false
         val tracks = library.children(albumId).filterIsInstance<Track>()
-        val replaced = tryCandidates(album, tracks, others(albumId, stalledHash), Bar.Play) != null
-        // A suggestion is shown only while it plays well: a stall takes it off the row.
-        if (!replaced && library.suggestion(albumId) != null) {
+        val picked = tryCandidates(album, tracks, others(albumId, stalledHash), Bar.Play)
+        // A stall takes a suggestion off the row unless its new torrent has a suggestion's peers.
+        if (library.suggestion(albumId) != null && (picked?.peers ?: 0) < MIN_PEERS) {
             library.setSuggestionState(albumId, SuggestionState.Stale, now())
             DiscoveryLog.count(library, DiscoveryTotal.Stalled)
         }
-        replaced
+        picked != null
     }
 
     /**
-     * Resolves a suggested album in the background. True only when a torrent matching most
-     * tracks sends data fast with at least [MIN_PEERS] live peers. An album found before is
-     * checked as [recheck] does.
+     * Resolves a suggested album in the background: true only for a fast torrent with most tracks
+     * and [MIN_PEERS] live peers. Any user call cancels it. An album found before is re-checked.
      */
-    suspend fun preResolve(album: Album, tracks: List<Track>): Boolean = lock.withLock {
-        if (library.finding(album.id)?.found == true) return@withLock recheckLocked(album, tracks)
-        search(album, tracks, Bar.Suggest) != null
+    suspend fun preResolve(album: Album, tracks: List<Track>, run: BackgroundRun): Boolean = inBackground(run) {
+        if (library.finding(album.id)?.found == true) {
+            recheckLocked(album, tracks, fallback = true)
+        } else {
+            search(album, tracks, Bar.Suggest) != null
+        }
     }
 
     /**
-     * Checks that the album's torrent still has [MIN_PEERS] live peers, from its details alone,
-     * without downloading. When it hasn't, tries the album's other torrents as [preResolve] would.
+     * Checks from its details alone that the album's torrent still has [MIN_PEERS] live peers.
+     * Failing that, and with [fallback], tries the album's other torrents as [preResolve] would.
      */
-    suspend fun recheck(album: Album, tracks: List<Track>): Boolean = lock.withLock { recheckLocked(album, tracks) }
+    suspend fun recheck(album: Album, tracks: List<Track>, run: BackgroundRun, fallback: Boolean): Boolean =
+        inBackground(run) { recheckLocked(album, tracks, fallback) }
 
-    /** True when a discography of [artist]'s already fit one of their albums. */
-    fun hasCollection(artist: MediaId): Boolean = library.setting(collectionKey(artist)) != null
+    /** The discography that last fit one of [artist]'s albums, if any. */
+    fun rememberedCollection(artist: MediaId): TorrentHit? {
+        val saved = library.setting(collectionKey(artist)) ?: return null
+        val link = saved.substringBefore('\n')
+        return TorrentHit(saved.substringAfter('\n', link), link, null, null, null, false, 0)
+    }
 
-    private suspend fun recheckLocked(album: Album, tracks: List<Track>): Boolean {
+    /** True when a remembered discography's years span [album]'s. */
+    fun spansAlbum(hit: TorrentHit, album: Album) = isCollection(hit.title, album) && spans(hit.title, album.year)
+
+    /** User calls first stop any background resolve, so they never wait minutes for the lock. */
+    private suspend fun <T> foreground(block: suspend () -> T): T {
+        background?.cancel()
+        return lock.withLock { block() }
+    }
+
+    private suspend fun <T> inBackground(run: BackgroundRun, block: suspend () -> T): T = coroutineScope {
+        val job = async {
+            lock.withLock {
+                this@AlbumResolver.run = run
+                try {
+                    block()
+                } finally {
+                    this@AlbumResolver.run = null
+                }
+            }
+        }
+        background = job
+        try {
+            job.await()
+        } finally {
+            if (background === job) background = null
+        }
+    }
+
+    private suspend fun recheckLocked(album: Album, tracks: List<Track>, fallback: Boolean): Boolean {
         val hash = library.finding(album.id)?.takeIf { it.found }?.infoHash
         if (hash != null) {
             val link = library.candidates(album.id).firstOrNull { it.infoHash == hash }?.link
@@ -207,6 +285,8 @@ class AlbumResolver(
             val info = open(link)
             if (info != null && livePeers(info.infoHash) >= MIN_PEERS) return true
         }
+        if (!fallback) return false
+        run?.triedOthers = true
         return tryCandidates(album, tracks, others(album.id, hash), Bar.Suggest) != null
     }
 
@@ -244,10 +324,11 @@ class AlbumResolver(
     private suspend fun search(album: Album, tracks: List<Track>, bar: Bar = Bar.Play): TorrentCandidate? {
         // An album query alone misses albums that only come inside a discography.
         val queries = listOfNotNull(listOfNotNull(album.artistName, album.title).joinToString(" "), album.artistName).distinct()
-        val answers = queries.map { q -> runCatching { streaming.search(q, music = true) }.getOrNull() }
+        run?.let { it.searches += queries.size }
+        val answers = queries.map { q -> blocking { runCatching { streaming.search(q, music = true) }.getOrNull() } }
         val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.flatten()?.distinctBy { it.link }
         val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }
-        val remembered = rememberedCollection(album)
+        val remembered = album.artistId?.let(::rememberedCollection)
         val found = listOfNotNull(remembered) + candidates(hits.orEmpty(), album).filter { it.link != remembered?.link }
         val ranked = found.mapIndexed { i, hit ->
             TorrentCandidate(hit.link, hit.title, hit.seeders, hit.webSeed, hit.sizeBytes, i, CandidateState.Untried, hit.infoHash)
@@ -266,9 +347,8 @@ class AlbumResolver(
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val matched: Map<MediaId, Int>, val bps: Long)
 
     /**
-     * What a torrent must do to be chosen. [Play] is for an album the user opened: most tracks,
-     * and the fastest fit when none is fast. [Suggest] shows an album unasked, so it wants
-     * nearly every track, a fast probe and [MIN_PEERS] live peers.
+     * What a torrent must do to be chosen. [Play] takes the fastest fit when none is fast;
+     * [Suggest], for albums shown unasked, wants nearly every track, speed and [MIN_PEERS] peers.
      */
     private enum class Bar(val share: Int, val minPeers: Int, val slowFits: Boolean) {
         Play(6, 0, true),
@@ -291,7 +371,7 @@ class AlbumResolver(
         val wanted = tracks.filterNot { local(it.id) }
         var slowest: Fit? = null
         for (batch in candidates.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
-            val opened = coroutineScope { batch.map { c -> async(opening) { open(c.link) } }.awaitAll() }
+            val opened = coroutineScope { batch.map { c -> async { open(c.link) } }.awaitAll() }
             for ((i, c) in batch.withIndex()) {
                 val info = opened[i]
                 if (info == null) {
@@ -337,10 +417,21 @@ class AlbumResolver(
         return fit.candidate
     }
 
-    private fun open(link: String): TorrentInfo? = runCatching { sources.open(link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
-        if (e !is StreamException) throw e
-        null
+    private suspend fun open(link: String): TorrentInfo? {
+        val run = run
+        return blocking {
+            val info = runCatching { sources.open(link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
+                if (e !is StreamException) throw e
+                null
+            }
+            info?.let { run?.opened(it.infoHash) }
+            info
+        }
     }
+
+    // Without a dispatcher, as in tests, the call runs inline.
+    private suspend fun <T> blocking(block: suspend () -> T): T =
+        if (opening[ContinuationInterceptor] == null) block() else detached.async { block() }.await()
 
     private fun drop(infoHash: String) {
         runCatching { streaming.remove(infoHash) }
@@ -392,13 +483,6 @@ class AlbumResolver(
                 library.saveFinding(track.id, Finding(file != null, info.infoHash.takeIf { file != null }, at))
             }
         }
-    }
-
-    /** The discography that last fit one of this artist's albums, to try first. */
-    private fun rememberedCollection(album: Album): TorrentHit? {
-        val saved = album.artistId?.let { library.setting(collectionKey(it)) } ?: return null
-        val link = saved.substringBefore('\n')
-        return TorrentHit(saved.substringAfter('\n', link), link, null, null, null, false, 0)
     }
 
     /**

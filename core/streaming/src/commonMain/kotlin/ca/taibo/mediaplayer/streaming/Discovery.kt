@@ -37,7 +37,8 @@ class DiscoveryLog(private val library: MediaLibrary, private val now: () -> Lon
     /** When the candidate pool was last built, or null. */
     fun poolBuiltAt(): Long? = library.setting(POOL_AT)?.toLongOrNull()
 
-    fun poolBuilt() = library.saveSetting(POOL_AT, now().toString())
+    /** Records a build at [atMs]; an earlier time makes the next build come sooner. */
+    fun poolBuilt(atMs: Long = now()) = library.saveSetting(POOL_AT, atMs.toString())
 
     // Stored as "<day>:<count>", so a new day starts from zero.
     private fun today(key: String): Int {
@@ -64,12 +65,8 @@ class DiscoveryLog(private val library: MediaLibrary, private val now: () -> Lon
 data class Seed(val artistId: MediaId, val name: String, val affinity: Double)
 
 /**
- * Builds suggestion candidates and checks them against torrent search:
- * - Gaps: albums missing from the library by the artists the user plays most.
- * - Similar: albums by ListenBrainz neighbours of those artists, weighted below gaps.
- *
- * One torrent search per artist tells which candidates are worth a full resolve; those turn
- * Searched, the rest Missing until [MISSING_RETRY_MS] passes.
+ * Suggests albums missing from the user's top artists, and their ListenBrainz neighbours'
+ * albums, then checks each artist with one torrent search: a live hit makes an album Searched.
  */
 class Discovery(
     private val library: MediaLibrary,
@@ -96,12 +93,18 @@ class Discovery(
             }
             .take(limit)
 
+    /** Builds the pool; stopped early, it tries again within [RETRY_STOPPED_MS], not a day. */
     fun buildPool(stop: () -> Boolean = { false }) {
+        val complete = fillPool(stop)
+        log.poolBuilt(if (complete) now() else now() - DiscoveryLog.DAY_MS + RETRY_STOPPED_MS)
+    }
+
+    private fun fillPool(stop: () -> Boolean): Boolean {
         val seeds = seeds()
-        val top = seeds.maxOfOrNull { it.affinity }?.takeIf { it > 0 } ?: return
+        val top = seeds.maxOfOrNull { it.affinity }?.takeIf { it > 0 } ?: return true
         val owned = library.ownedAlbums().map { (artist, title) -> albumKey(artist, title) }.toSet()
         for (seed in seeds) {
-            if (stop()) return
+            if (stop()) return false
             val catalogId = catalogIdOf(seed) ?: continue
             val albums = albumsOf(catalogId) ?: continue
             for (a in albums) {
@@ -111,29 +114,28 @@ class Discovery(
             }
         }
         for ((similar, seed, closeness) in similarArtists(seeds, stop)) {
-            if (stop()) return
+            if (stop()) return false
             val albums = albumsOf(similar.mbid)?.filter { it.kind == "Album" }?.take(SIMILAR_ALBUMS) ?: continue
             for (a in albums) {
                 if (albumKey(similar.name, a.title) in owned) continue
                 add(a, SuggestionOrigin.Similar, seed, similar.name, similar.mbid, seed.affinity / top * closeness * SIMILAR_WEIGHT)
             }
         }
-        log.poolBuilt()
+        return !stop()
     }
 
     private data class Neighbour(val similar: ca.taibo.mediaplayer.engine.SimilarArtist, val seed: Seed, val closeness: Double)
 
-    /**
-     * Up to [SIMILAR_PER_SEED] neighbours of each of the first [SIMILAR_SEEDS] seeds with a
-     * MusicBrainz id, leaving out artists the user already has. [closeness] runs 0 to 1.
-     */
+    /** Up to [SIMILAR_PER_SEED] new neighbours of each of the first [SIMILAR_SEEDS] seeds with a MusicBrainz id. */
     private fun similarArtists(seeds: List<Seed>, stop: () -> Boolean): List<Neighbour> {
         val have = library.ownedArtists().map { normalized(it.second) }.toMutableSet()
         seeds.forEach { have += normalized(it.name) }
         val picked = mutableListOf<Neighbour>()
-        for (seed in seeds.take(SIMILAR_SEEDS)) {
-            if (stop()) break
+        var asked = 0
+        for (seed in seeds) {
+            if (asked == SIMILAR_SEEDS || stop()) break
             val mbid = mbidOf(seed) ?: continue
+            asked++
             val similar = try {
                 catalog.similarArtists(mbid)
             } catch (_: CatalogException) {
@@ -187,11 +189,7 @@ class Discovery(
         return ArtistLink(mbid, catalogId, now()).also { library.saveArtistLink(seed.artistId, it) }
     }
 
-    /**
-     * One torrent search per artist, best candidates first, while fewer than [POOL_TARGET] are
-     * Searched and today's [MAX_SEARCHES_PER_DAY] last. An artist whose discography already fit
-     * one album needs no search.
-     */
+    /** One torrent search per artist, best first, while the Searched pool and today's searches last. */
     fun searchChecks(stop: () -> Boolean = { false }) {
         val t = now()
         val all = library.suggestions()
@@ -202,21 +200,27 @@ class Discovery(
             if (searched >= POOL_TARGET || stop()) return
             val first = group.first()
             val artistId = CatalogIds.artist(first.catalogArtistId)
-            val remembered = resolver.hasCollection(artistId)
-            val hits = if (remembered) {
-                emptyList()
-            } else {
+            val remembered = listOfNotNull(resolver.rememberedCollection(artistId))
+            fun covered(s: SuggestedAlbum, hits: List<TorrentHit>): Boolean {
+                val album = Album(s.albumId, s.title, artistId, s.artistName, s.year)
+                // A discography that fit before counts only where its years span the album.
+                return resolver.candidates(hits + remembered, album)
+                    .any { alive(it) || (it in remembered && resolver.spansAlbum(it, album)) }
+            }
+            var hits: List<TorrentHit>? = emptyList()
+            if (group.any { !covered(it, emptyList()) }) {
                 if (log.searchesToday() >= MAX_SEARCHES_PER_DAY) return
                 log.countSearch()
-                try {
+                hits = try {
                     streaming.search(first.artistName, music = true)
                 } catch (_: StreamException) {
-                    continue
+                    null
                 }
             }
             for (s in group) {
-                val album = Album(s.albumId, s.title, artistId, s.artistName, s.year)
-                val alive = remembered || resolver.candidates(hits, album).any(::alive)
+                val alive = covered(s, hits.orEmpty())
+                // A failed search says nothing about the albums it should have checked.
+                if (!alive && hits == null) continue
                 library.setSuggestionState(s.albumId, if (alive) SuggestionState.Searched else SuggestionState.Missing, t)
                 if (alive) searched++
             }
@@ -239,6 +243,7 @@ class Discovery(
         const val HALF_LIFE_MS = 30 * DiscoveryLog.DAY_MS
         private const val SIGNAL_WINDOW_MS = 365 * DiscoveryLog.DAY_MS
         private const val LINK_RETRY_MS = 30 * DiscoveryLog.DAY_MS
+        private const val RETRY_STOPPED_MS = 60 * 60_000L
 
         const val LIKE_WEIGHT = 1.0
         const val PLAYLIST_WEIGHT = 0.5

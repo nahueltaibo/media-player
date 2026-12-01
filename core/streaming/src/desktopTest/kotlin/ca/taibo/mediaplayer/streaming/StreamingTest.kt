@@ -97,7 +97,10 @@ internal class FakeStreaming : Streaming {
         return networkHealth()
     }
 
-    override fun networkHealth() = NetworkHealth("direct", "direct", null, null, trafficAllowed = true, killSwitchEngaged = false)
+    /** Null makes the health check fail. */
+    var health: NetworkHealth? = NetworkHealth("direct", "direct", null, null, trafficAllowed = true, killSwitchEngaged = false)
+
+    override fun networkHealth() = health ?: throw StreamException("engine stopped")
 
     override fun setRules(rules: NetworkRules) {
         appliedRules = rules
@@ -106,8 +109,12 @@ internal class FakeStreaming : Streaming {
     var searchFails = false
     var searches = 0
 
+    /** Runs during each search, as other parts of the app do work meanwhile. */
+    var onSearch: () -> Unit = {}
+
     override fun search(query: String, music: Boolean): List<TorrentHit> {
         searches++
+        onSearch()
         if (searchFails) throw StreamException("search down")
         return hits
     }

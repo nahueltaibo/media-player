@@ -108,7 +108,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             val log = DiscoveryLog(library, System::currentTimeMillis)
             val discovery = Discovery(library, catalog, engine, resolver, log, System::currentTimeMillis)
             // Background checks use Wi-Fi only, whatever the Wi-Fi only setting says.
-            val allowed = combine(unmetered, follower.isStreaming, gate.held) { free, playing, held -> free && !playing && !held }
+            val allowed = combine(unmetered, follower.isStreaming, gate.trafficAllowed) { free, playing, open -> free && !playing && open }
                 .stateIn(scope, SharingStarted.Eagerly, false)
             val preResolver = PreResolver(
                 library, catalog, engine, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,

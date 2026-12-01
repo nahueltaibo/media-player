@@ -17,39 +17,50 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Whether torrents can play now, for [MediaLibrary.streams]: not while downloads wait for
- * Wi-Fi, nor while privacy holds traffic, as under `PrivacyMode.Hold` or a down kill switch.
- * Without an engine the app sets the library's flag off itself.
+ * Sets [MediaLibrary.streams]: off while downloads wait for Wi-Fi or privacy holds traffic, as
+ * under `PrivacyMode.Hold` or a down kill switch. Without an engine the app turns it off itself.
  */
 class StreamGate(
     private val library: MediaLibrary,
     private val streaming: Streaming,
     private val waitingForWifi: Flow<Boolean>,
 ) {
-    private val _held = MutableStateFlow(false)
+    // Both start closed: until the engine answers, nothing says traffic may flow.
+    private val _held = MutableStateFlow(true)
+    private val _trafficAllowed = MutableStateFlow(false)
 
-    /** True while the privacy mode lets no traffic through. */
+    /** True while privacy lets no traffic through. A mode still connecting doesn't count. */
     val held: StateFlow<Boolean> = _held.asStateFlow()
+
+    /** True only while traffic flows now, for background work that must not wait on a connection. */
+    val trafficAllowed: StateFlow<Boolean> = _trafficAllowed.asStateFlow()
 
     fun follow(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
+            poll()
+            launch(Dispatchers.Default) {
+                combine(waitingForWifi, _held) { waiting, held -> !waiting && !held }
+                    .distinctUntilChanged()
+                    .collect(library::setStreams)
+            }
             while (isActive) {
-                _held.value = runCatching { held(streaming.networkHealth()) }.getOrDefault(false)
                 delay(POLL_MS)
+                poll()
             }
         }
-        scope.launch(Dispatchers.Default) {
-            combine(waitingForWifi, _held) { waiting, held -> !waiting && !held }
-                .distinctUntilChanged()
-                .collect(library::setStreams)
-        }
+    }
+
+    internal fun poll() {
+        val health = runCatching { streaming.networkHealth() }.getOrNull()
+        _held.value = health == null || held(health)
+        _trafficAllowed.value = health?.trafficAllowed == true
     }
 
     companion object {
         private const val POLL_MS = 5_000L
 
-        // A mode still connecting at start-up lets traffic through in seconds; hiding streams
-        // for that moment would only make lists flicker.
+        // A mode connecting at start-up lets traffic through in seconds; hiding streams for
+        // that moment would only make lists flicker.
         fun held(health: NetworkHealth) = !health.trafficAllowed && health.state != "connecting"
     }
 }

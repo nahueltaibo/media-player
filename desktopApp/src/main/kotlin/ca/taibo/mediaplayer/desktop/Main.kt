@@ -85,7 +85,7 @@ fun main() {
         val log = DiscoveryLog(library, System::currentTimeMillis)
         val discovery = Discovery(library, catalog, it, resolver, log, System::currentTimeMillis)
         // Counted as unmetered, as the rules above do.
-        val allowed = combine(follower.isStreaming, gate.held) { playing, held -> !playing && !held }
+        val allowed = combine(follower.isStreaming, gate.trafficAllowed) { playing, open -> !playing && open }
             .stateIn(scope, SharingStarted.Eagerly, false)
         val preResolver = PreResolver(
             library, catalog, it, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,

@@ -22,8 +22,13 @@ import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.engine.NetworkHealth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -60,12 +65,16 @@ class DiscoveryTest {
     private val catalog = FakeCatalog()
     private var clock = 100 * DiscoveryLog.DAY_MS
     private val sources = SourceResolver(library, engine, FakeFiles()) { clock }
-    private val resolver = AlbumResolver(library, engine, sources, { clock }, wait = {}, opening = EmptyCoroutineContext)
+
+    /** While true, probes and re-checks wait until cancelled, as a slow swarm keeps them waiting. */
+    private var slow = false
+    private val resolver = AlbumResolver(library, engine, sources, { clock }, wait = { if (slow) awaitCancellation() }, opening = EmptyCoroutineContext)
     private val log = DiscoveryLog(library) { clock }
     private val discovery = Discovery(library, catalog, engine, resolver, log) { clock }
     private val allowed = MutableStateFlow(true)
     private val busy = mutableSetOf<String>()
     private val pre = PreResolver(library, catalog, engine, resolver, discovery, log, allowed, { busy.toSet() }) { clock }
+        .also { it.setEnabled(true) }
 
     private val glenn = Artist(MediaId("dz:artist:1"), "Glenn Miller")
     private val owned = Album(MediaId("dz:album:10"), "Moonlight Serenade", glenn.id, glenn.title)
@@ -198,19 +207,61 @@ class DiscoveryTest {
     }
 
     @Test
-    fun aRememberedDiscographyNeedsNoSearchAndTheDailyCapHolds() {
+    fun aRememberedDiscographySpanningTheAlbumsNeedsNoSearch() {
+        listener()
+        discovery.buildPool()
+        library.saveSetting("collection:${glenn.id.value}", "magnet:disco\nGlenn Miller Discography 1935-1944")
+        discovery.searchChecks()
+        assertEquals(0, engine.searches)
+        assertTrue(library.suggestions().all { it.state == SuggestionState.Searched })
+    }
+
+    @Test
+    fun aRememberedDiscographyWithoutYearsStillNeedsASearch() {
         listener()
         discovery.buildPool()
         library.saveSetting("collection:${glenn.id.value}", "magnet:disco\nGlenn Miller Discography")
         discovery.searchChecks()
-        assertEquals(0, engine.searches)
-        assertTrue(library.suggestions().all { it.state == SuggestionState.Searched })
+        assertEquals(1, engine.searches)
+        assertTrue(library.suggestions().all { it.state == SuggestionState.Missing })
+    }
 
-        library.saveSetting("collection:${glenn.id.value}", null)
-        clock += Discovery.SEARCHED_TTL_MS
+    @Test
+    fun theDailySearchCapHolds() {
+        listener()
+        discovery.buildPool()
         repeat(Discovery.MAX_SEARCHES_PER_DAY) { log.countSearch() }
         discovery.searchChecks()
         assertEquals(0, engine.searches)
+        assertTrue(library.suggestions().all { it.state == SuggestionState.Candidate })
+    }
+
+    @Test
+    fun anEmptyOrStoppedBuildDoesntRepeatAtOnce() {
+        discovery.buildPool()
+        assertEquals(clock, log.poolBuiltAt())
+        listener()
+        discovery.buildPool(stop = { true })
+        assertTrue(clock - log.poolBuiltAt()!! < DiscoveryLog.DAY_MS)
+        assertTrue(clock - log.poolBuiltAt()!! > 0)
+    }
+
+    @Test
+    fun similarArtistsWalkPastSeedsWithoutAMusicBrainzId() {
+        // Six seeds; only the last has an MBID, and it still counts as one of the five.
+        (1..6).forEach { n ->
+            val a = Artist(MediaId("dz:artist:s$n"), "Seed $n")
+            val al = Album(MediaId("dz:album:s$n"), "Own $n", a.id, a.title)
+            val t = Track(MediaId("dz:track:s$n"), "T$n", a.id, a.title, al.id, al.title)
+            listOf(a, al, t).forEach { library.upsert(it, 1) }
+            library.addSource(t.id, StoredSource(MediaSource.UserFile("/m/s$n.flac"), 1, false, 1))
+            repeat(10 - n) { library.recordPlay(t.id, clock) }
+        }
+        catalog.lookups["Seed 6"] = listOf(CatalogArtist(MBID, "Seed 6", null, null))
+        catalog.similar[MBID] = listOf(SimilarArtist(SHAW, "Artie Shaw", 1.0))
+        catalog.albums[SHAW] = listOf(album("s1", "Begin the Beguine"))
+        discovery.buildPool()
+        assertEquals(listOf("Begin the Beguine"), library.suggestions().map { it.title })
     }
 
     // Pre-resolving.
@@ -263,6 +314,8 @@ class DiscoveryTest {
         assertTrue(library.albums().first().isEmpty())
         assertEquals(listOf(s.albumId), pre.row().map { it.albumId })
         assertEquals(1, log.resolvesToday())
+        // The resolver's own album and artist searches count against the daily cap.
+        assertEquals(2, log.searchesToday())
         assertEquals(1, log.total(DiscoveryTotal.Verified))
         // A play adds it back from the stored link.
         assertEquals("h1", sources.ensureAdded("h1").infoHash)
@@ -302,6 +355,74 @@ class DiscoveryTest {
         pre.run()
         assertEquals(0, engine.searches)
         assertFalse(PreResolver(library, catalog, engine, resolver, discovery, log, allowed, { emptySet() }) { clock }.enabled.value)
+    }
+
+    @Test
+    fun backgroundChecksStartSwitchedOffAndShowOnlyDownloadedAlbumsThen() = runTest {
+        val fresh = openMediaLibrary(null)
+        val off = PreResolver(fresh, catalog, engine, resolver, discovery, DiscoveryLog(fresh) { clock }, allowed, { emptySet() }) { clock }
+        assertFalse(off.enabled.value)
+        catalog.details["g1"] = detail
+        val s = searched()
+        offer(torrent("h1", allTitles))
+        pre.run()
+        pre.setEnabled(false)
+        assertTrue(pre.row().isEmpty())
+        val track = library.children(s.albumId).first()
+        library.addSource(track.id, StoredSource(MediaSource.CachedFile("/cache/1"), 1, false, clock))
+        assertEquals(listOf(s.albumId), pre.row().map { it.albumId })
+    }
+
+    @Test
+    fun losingTheNetworkCancelsARunningResolve() = runTest {
+        catalog.details["g1"] = detail
+        val s = searched()
+        offer(torrent("h1", allTitles))
+        slow = true
+        val job = launch { pre.run() }
+        runCurrent()
+        assertNotNull(engine.added["h1"])
+        allowed.value = false
+        runCurrent()
+        assertTrue(job.isCompleted)
+        assertEquals(SuggestionState.Searched, library.suggestion(s.albumId)?.state)
+        assertTrue(engine.added.isEmpty())
+    }
+
+    @Test
+    fun aUserResolveDoesntWaitForABackgroundOne() = runTest {
+        catalog.details["g1"] = detail
+        val s = searched()
+        offer(torrent("h1", allTitles))
+        slow = true
+        var outcome: Result<Boolean>? = null
+        val (bgAlbum, bgTracks) = library.saveCatalogAlbum(detail, clock)
+        launch { outcome = runCatching { resolver.preResolve(bgAlbum, bgTracks, BackgroundRun { }) } }
+        runCurrent()
+        assertNull(outcome)
+
+        slow = false
+        val other = detail.copy(id = "g2")
+        val (album, tracks) = library.saveCatalogAlbum(other, clock)
+        engine.torrentsByLink["magnet:h2"] = torrent("h2", allTitles)
+        engine.hits = listOf(TorrentHit("Glenn Miller - Moonlight Serenade", "magnet:h2", null, null, 9, false, 0))
+        val known = resolver.resolve(album, tracks)
+        assertTrue((known as AlbumAvailability.Known).tracks.values.all { it == TrackAvailability.ReadyToStream })
+        runCurrent()
+        assertTrue(outcome?.exceptionOrNull() is CancellationException)
+        assertEquals(SuggestionState.Searched, library.suggestion(s.albumId)?.state)
+    }
+
+    @Test
+    fun cleanUpLeavesTorrentsOthersAddedMeanwhile() = runTest {
+        catalog.details["g1"] = detail
+        searched()
+        offer(torrent("h1", allTitles))
+        val keeper = torrent("k1", allTitles)
+        engine.onSearch = { engine.added["k1"] = keeper }
+        pre.run()
+        assertNull(engine.added["h1"])
+        assertNotNull(engine.added["k1"])
     }
 
     @Test
@@ -363,6 +484,23 @@ class DiscoveryTest {
         assertFalse(resolver.replace(track.id, "h1"))
         assertEquals(SuggestionState.Stale, library.suggestion(s.albumId)?.state)
         assertEquals(1, log.total(DiscoveryTotal.Stalled))
+    }
+
+    @Test
+    fun aStallMovingToATorrentWithFewPeersMakesItStale() = runTest {
+        catalog.details["g1"] = detail
+        val s = searched()
+        engine.torrentsByLink["magnet:h1"] = torrent("h1", allTitles)
+        engine.torrentsByLink["magnet:h2"] = torrent("h2", allTitles)
+        engine.hits = listOf(
+            TorrentHit("Glenn Miller - Moonlight Serenade", "magnet:h1", null, null, 9, false, 0),
+            TorrentHit("Glenn Miller - Moonlight Serenade FLAC", "magnet:h2", null, null, 3, false, 0),
+        )
+        pre.run()
+        engine.peers["h2"] = 1
+        val track = library.children(s.albumId).first()
+        assertTrue(resolver.replace(track.id, "h1"))
+        assertEquals(SuggestionState.Stale, library.suggestion(s.albumId)?.state)
     }
 
     @Test

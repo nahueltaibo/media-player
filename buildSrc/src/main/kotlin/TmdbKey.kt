@@ -1,5 +1,6 @@
 import org.gradle.api.Project
 import org.gradle.api.provider.Provider
+import java.security.MessageDigest
 import java.util.Properties
 
 /**
@@ -14,3 +15,7 @@ fun Project.tmdbApiKey(): Provider<String> {
     return providers.environmentVariable("TMDB_API_KEY").orElse(local).orElse("")
         .map { key -> key.trim().filter { it.isLetterOrDigit() || it in "._-" } }
 }
+
+/** A hex SHA-256 of [text], to track a secret as a task input without recording it. */
+fun sha256(text: String): String =
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

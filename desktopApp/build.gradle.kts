@@ -27,7 +27,8 @@ dependencies {
 val tmdbKeyResource = tasks.register("tmdbKeyResource") {
     val key = tmdbApiKey()
     val dir = layout.buildDirectory.dir("generated/tmdb")
-    inputs.property("key", key)
+    // A hash, so the key itself stays out of Gradle's task history.
+    inputs.property("keyHash", key.map(::sha256))
     outputs.dir(dir)
     doLast { dir.get().file("tmdb.key").asFile.apply { parentFile.mkdirs() }.writeText(key.get()) }
 }

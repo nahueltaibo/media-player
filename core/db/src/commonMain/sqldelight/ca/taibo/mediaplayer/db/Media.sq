@@ -367,11 +367,13 @@ SELECT * FROM item WHERE kind IN ('movie', 'show')
     AND (matched_at IS NULL OR (tmdb_id IS NULL AND matched_at < :retry_before))
 ORDER BY matched_at IS NOT NULL, kind, sort_title;
 
--- Episodes of matched shows not filled in yet, with their show's TMDB id.
+-- Episodes of matched shows not filled in yet, then those TMDB lacked when last asked before
+-- :retry_before, as a new episode does. With their show's TMDB id.
 episodesToMatch:
 SELECT e.id, e.parent_id, e.season_number, e.number, s.tmdb_id AS show_tmdb_id
 FROM item e JOIN item s ON s.id = e.parent_id
-WHERE e.kind = 'episode' AND e.matched_at IS NULL AND s.tmdb_id IS NOT NULL
+WHERE e.kind = 'episode' AND s.tmdb_id IS NOT NULL
+    AND (e.matched_at IS NULL OR (e.tmdb_id IS NULL AND e.matched_at < :retry_before))
 ORDER BY e.parent_id, e.season_number, e.number;
 
 -- Changes as matching work comes and goes, to wake the matcher.

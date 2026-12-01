@@ -193,6 +193,13 @@ class VideoMatcherTest {
         assertEquals("Series 1", season.title)
         assertEquals("https://p/season1.jpg", season.posterUrl)
         assertEquals(1, tmdb.asked.count { it == "season 57243 1" })
+
+        // A missing episode is asked about again, but only once the miss is old.
+        matcher.matchPending()
+        assertEquals(1, tmdb.asked.count { it == "season 57243 1" })
+        clock += VideoMatcher.RETRY_MISSES_MS + 1
+        matcher.matchPending()
+        assertEquals(2, tmdb.asked.count { it == "season 57243 1" })
     }
 
     @Test

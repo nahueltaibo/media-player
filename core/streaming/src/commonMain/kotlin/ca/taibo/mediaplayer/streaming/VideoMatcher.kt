@@ -73,7 +73,7 @@ class VideoMatcher(
             }
             if (!going) return Outcome.Unreachable
         }
-        val episodes = library.episodesToMatch().groupBy { it.showTmdbId to it.season }
+        val episodes = library.episodesToMatch(now() - RETRY_MISSES_MS).groupBy { it.showTmdbId to it.season }
         for ((key, list) in episodes) {
             if (!attempt { fillSeason(tmdb, key.first, key.second, list) }) return Outcome.Unreachable
         }

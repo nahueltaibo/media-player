@@ -261,8 +261,8 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun videosToMatch(retryBeforeMs: Long): List<VideoItem> =
         media.videosToMatch(retryBeforeMs).executeAsList().map { it.toItem() as VideoItem }
 
-    /** Episodes of matched shows still to fill in. */
-    fun episodesToMatch(): List<EpisodeToMatch> = media.episodesToMatch().executeAsList().mapNotNull {
+    /** Episodes of matched shows never filled in, then misses last tried before [retryBeforeMs]. */
+    fun episodesToMatch(retryBeforeMs: Long): List<EpisodeToMatch> = media.episodesToMatch(retryBeforeMs).executeAsList().mapNotNull {
         val show = it.show_tmdb_id ?: return@mapNotNull null
         EpisodeToMatch(MediaId(it.id), MediaId(requireNotNull(it.parent_id)), it.season_number?.toInt() ?: 0, it.number?.toInt() ?: 0, show)
     }

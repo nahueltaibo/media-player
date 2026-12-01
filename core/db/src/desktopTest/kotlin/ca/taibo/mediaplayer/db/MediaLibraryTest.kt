@@ -217,7 +217,7 @@ class MediaLibraryTest {
         assertEquals(2, library.recentlyAddedVideos().first().size)
         assertEquals(2, library.unwatchedVideos().first().size)
         assertEquals(2, library.search("doctor", setOf(MediaKind.Video)).count { it is Show })
-        assertEquals(setOf(a1.id, b2.id, b21.id, c1.id), library.episodesToMatch().map { it.id }.toSet())
+        assertEquals(setOf(a1.id, b2.id, b21.id, c1.id), library.episodesToMatch(0).map { it.id }.toSet())
     }
 
     @Test

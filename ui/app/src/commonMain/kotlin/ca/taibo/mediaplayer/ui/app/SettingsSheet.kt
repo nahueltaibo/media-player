@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -65,7 +67,7 @@ internal fun SettingsSheet(
     var cacheUsed by remember { mutableStateOf<Long?>(null) }
     var cacheLimit by remember { mutableStateOf(services.streaming?.cache?.limitBytes) }
     var confirmClear by remember { mutableStateOf(false) }
-    var licences by remember { mutableStateOf<String?>(null) }
+    var licences by remember { mutableStateOf<Result<String>?>(null) }
     suspend fun measure() {
         cacheUsed = services.streaming?.let { withContext(Dispatchers.Default) { it.cache.usedBytes() } }
     }
@@ -191,11 +193,14 @@ internal fun SettingsSheet(
                 )
             }
             services.licences?.let { read ->
-                TextButton(onClick = { scope.launch { licences = read() } }) { Text("Open-source licences") }
+                TextButton(onClick = { scope.launch { licences = runCatching { read() } } }) { Text("Open-source licences") }
+                licences?.exceptionOrNull()?.let {
+                    Text("The licences couldn't be read: ${it.message}", style = AppTheme.type.caption, color = c.accentInk)
+                }
             }
         }
     }
-    licences?.let { LicencesDialog(it, onDismiss = { licences = null }) }
+    licences?.getOrNull()?.let { LicencesDialog(it, onDismiss = { licences = null }) }
     val streaming = services.streaming
     if (confirmClear && streaming != null) {
         ClearCacheDialog(
@@ -210,7 +215,12 @@ private fun LicencesDialog(text: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Open-source licences") },
-        text = { Text(text, style = AppTheme.type.caption, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+            val paragraphs = remember(text) { text.split(Regex("\n\\s*\n")) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                items(paragraphs) { Text(it.trim(), style = AppTheme.type.caption) }
+            }
+        },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

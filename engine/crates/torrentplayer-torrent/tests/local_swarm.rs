@@ -286,7 +286,9 @@ async fn refuses_torrents_with_unsafe_paths() {
     config.enable_trackers = false;
     let engine = Engine::start(config).await.unwrap();
 
-    for name in ["CON", "a:b", "trailing.", "COM1.mp4"] {
+    // librqbit creates files under their original names, so Windows also refuses `:`.
+    let windows_only = if cfg!(windows) { &["a:b"][..] } else { &[] };
+    for name in ["CON", "trailing.", "COM1.mp4"].iter().chain(windows_only) {
         let source = TorrentSource::from_file_bytes(torrent_named(name)).unwrap();
         let result = engine.add(source).await;
         assert!(

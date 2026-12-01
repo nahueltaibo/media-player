@@ -50,7 +50,7 @@ class LibraryScanner(
     private sealed interface Entry {
         class Audio(val file: AudioFile, val tags: AudioTags) : Entry
 
-        class Video(val file: AudioFile, val info: VideoInfo) : Entry
+        class Video(val file: AudioFile, val info: VideoInfo, val still: String?) : Entry
     }
 
     /** Scans every folder. Call it from a background dispatcher; concurrent calls run one at a time. */
@@ -82,14 +82,15 @@ class LibraryScanner(
                 val entries = chunk.mapNotNull { file ->
                     runCatching {
                         val reader = video
-                        if (file.isVideo && reader != null) Entry.Video(file, reader.read(file)) else Entry.Audio(file, tags.read(file))
+                        if (file.isVideo && reader != null) readVideo(file, reader) else Entry.Audio(file, tags.read(file))
                     }.getOrElse { failed++; null }
                 }
+                // Reads and frame grabs happen above, so the write transaction stays short.
                 library.batch {
                     for (entry in entries) {
                         when (entry) {
                             is Entry.Audio -> save(w.folder, entry.file, entry.tags, albumArt)
-                            is Entry.Video -> saveVideo(w.folder, entry.file, entry.info, posters)
+                            is Entry.Video -> saveVideo(w.folder, entry, posters)
                         }
                         added++
                     }
@@ -108,7 +109,14 @@ class LibraryScanner(
         return ScanState.Done(added, removed, failed, now() - started).also { _state.value = it }
     }
 
-    private fun saveVideo(folder: String, file: AudioFile, info: VideoInfo, posters: MutableMap<MediaId, String?>) {
+    private fun readVideo(file: AudioFile, reader: VideoReader): Entry.Video {
+        val info = reader.read(file)
+        return Entry.Video(file, info, frameFor(key(file.uri), file, info))
+    }
+
+    private fun saveVideo(folder: String, entry: Entry.Video, posters: MutableMap<MediaId, String?>) {
+        val file = entry.file
+        val info = entry.info
         val name = parseVideoName((file.folders + file.name).joinToString("/"))
         // A letterboxed 1920x800 film is still 1080p, so the width counts too.
         val lines = listOfNotNull(info.height, info.width?.let { it * 9 / 16 }).maxOrNull()?.takeIf { it > 0 }
@@ -122,7 +130,7 @@ class LibraryScanner(
             val showKey = key(name.title.lowercase())
             val showId = MediaId("local:show:$showKey")
             val id = MediaId("local:episode:$fileKey")
-            val still = frameFor(fileKey, file, info)
+            val still = entry.still
             val existing = library.item(showId) as? Show
             // The show's poster is the first episode still found for it, kept across scans.
             val poster = posters[showId] ?: (existing?.artworkUrl ?: still).also { posters[showId] = it }
@@ -135,7 +143,7 @@ class LibraryScanner(
         } else {
             Movie(
                 MediaId("local:movie:$fileKey"), name.title, name.year, durationMs = info.durationMs,
-                artworkUrl = frameFor(fileKey, file, info), quality = quality,
+                artworkUrl = entry.still, quality = quality,
             )
         }
         library.upsert(item, stamp)

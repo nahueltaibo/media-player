@@ -16,7 +16,9 @@ import ca.taibo.mediaplayer.library.SafFolderReader
 import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
+import ca.taibo.mediaplayer.player.LibraryHost
 import ca.taibo.mediaplayer.player.Media3Player
+import ca.taibo.mediaplayer.player.QueueItems
 import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
@@ -36,13 +38,15 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /** Holds what outlives an activity: the library, the scanner and the player. */
-class MediaPlayerApp : Application() {
+class MediaPlayerApp : Application(), LibraryHost {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    lateinit var library: MediaLibrary
+    override lateinit var library: MediaLibrary
         private set
     lateinit var scanner: LibraryScanner
         private set
     lateinit var folders: SafFolderReader
+        private set
+    override lateinit var queueItems: QueueItems
         private set
     /** Plays here or on a cast device, whichever the user picked. */
     lateinit var player: Player
@@ -60,7 +64,7 @@ class MediaPlayerApp : Application() {
         library = openMediaLibrary(this)
         folders = SafFolderReader(this)
         scanner = LibraryScanner(
-            library, folders, RetrieverTagReader(this), FileArtworkStore(File(filesDir, "artwork")),
+            library, folders, RetrieverTagReader(this), FileArtworkStore(ArtworkProvider.artworkDir(this)),
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))
@@ -69,7 +73,8 @@ class MediaPlayerApp : Application() {
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
-        val local = Media3Player(this) { track -> sources.uri(track.id) }
+        queueItems = QueueItems({ track -> sources.uri(track.id) }, { ArtworkProvider.share(this, it) })
+        val local = Media3Player(this, queueItems)
         // Device and torrent calls block, so casting runs off the main thread.
         // A casting bug logs instead of closing the app.
         val castScope = CoroutineScope(

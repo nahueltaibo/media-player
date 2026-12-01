@@ -2,11 +2,9 @@ package ca.taibo.mediaplayer.player
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.session.MediaController
@@ -30,11 +28,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * The app's [Player], driving [PlaybackService] through a Media3 controller. [resolve] turns a
- * track into a URI the player can open; it runs off the main thread.
- */
-class Media3Player(context: Context, private val resolve: (Track) -> String?) : Player {
+/** The app's [Player], driving [PlaybackService] through a Media3 controller. */
+class Media3Player(context: Context, private val queueItems: QueueItems) : Player {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -42,8 +37,6 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
 
     private var controller: MediaController? = null
     private val pending = mutableListOf<(MediaController) -> Unit>()
-    private val entries = mutableMapOf<String, QueueEntry>()
-    private var nextKey = 1L
     private var ticker: Job? = null
     private var error: String? = null
 
@@ -86,7 +79,7 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
             if (items.isEmpty()) return@launch
             val wanted = tracks.getOrNull(start)?.id
             // Tracks without a source are left out, so the asked one may sit earlier in items.
-            val at = items.indexOfFirst { entries[it.mediaId]?.track?.id == wanted }.coerceAtLeast(0)
+            val at = items.indexOfFirst { queueItems.entry(it.mediaId)?.track?.id == wanted }.coerceAtLeast(0)
             withController { c ->
                 c.shuffleModeEnabled = shuffle
                 val first = if (shuffle && start == 0) items.indices.random() else at
@@ -165,15 +158,15 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
 
     override fun remove(entry: QueueEntry) = withController { c ->
         windowOf(c, entry)?.let(c::removeMediaItem)
-        entries.remove(entry.key.toString())
+        queueItems.forget(entry.key.toString())
     }
 
     override fun reload() {
         scope.launch {
             val c = controller ?: return@launch
             val old = c.currentMediaItem ?: return@launch
-            val entry = entries[old.mediaId] ?: return@launch
-            val uri = withContext(Dispatchers.IO) { resolve(entry.track) } ?: return@launch
+            val entry = queueItems.entry(old.mediaId) ?: return@launch
+            val uri = withContext(Dispatchers.IO) { queueItems.uri(entry.track) } ?: return@launch
             val index = c.currentMediaItemIndex
             val position = c.currentPosition
             error = null
@@ -188,7 +181,7 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
         scope.launch {
             val items = items(snapshot.tracks)
             if (items.isEmpty()) return@launch
-            val at = items.indexOfFirst { entries[it.mediaId]?.track == snapshot.tracks.getOrNull(snapshot.index) }
+            val at = items.indexOfFirst { queueItems.entry(it.mediaId)?.track == snapshot.tracks.getOrNull(snapshot.index) }
             withController { c ->
                 // Media3 would draw a new shuffle order, so the snapshot's order is kept unshuffled.
                 c.shuffleModeEnabled = false
@@ -203,30 +196,11 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
     override fun stop() = withController { c ->
         c.stop()
         c.clearMediaItems()
-        entries.clear()
+        queueItems.clear()
     }
 
-    private suspend fun items(tracks: List<Track>): List<MediaItem> = withContext(Dispatchers.IO) {
-        tracks.mapNotNull { track ->
-            val uri = resolve(track) ?: return@mapNotNull null
-            val entry = QueueEntry(nextKey++, track)
-            entries[entry.key.toString()] = entry
-            MediaItem.Builder()
-                .setMediaId(entry.key.toString())
-                .setUri(uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artistName)
-                        .setAlbumTitle(track.albumTitle)
-                        .setArtworkUri(track.artworkUrl?.let(Uri::parse))
-                        .setIsPlayable(true)
-                        .setIsBrowsable(false)
-                        .build(),
-                )
-                .build()
-        }
-    }
+    private suspend fun items(tracks: List<Track>): List<MediaItem> =
+        withContext(Dispatchers.IO) { queueItems.items(tracks) }
 
     private fun windowOf(c: MediaController, entry: QueueEntry): Int? =
         (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == entry.key.toString() }
@@ -243,7 +217,7 @@ class Media3Player(context: Context, private val resolve: (Track) -> String?) : 
                 i = timeline.getNextWindowIndex(i, Media3.REPEAT_MODE_OFF, c.shuffleModeEnabled)
             }
         }
-        val queue = order.mapNotNull { entries[c.getMediaItemAt(it).mediaId] }
+        val queue = order.mapNotNull { queueItems.entry(c.getMediaItemAt(it).mediaId) }
         val current = c.currentMediaItem?.mediaId
         _state.value = PlayerState(
             queue = queue,

@@ -23,6 +23,8 @@ dependencies {
     api(project(":core:playback"))
     api(project(":core:cast"))
     implementation(libs.media3.exoplayer)
+    // DefaultRenderersFactory finds FfmpegAudioRenderer by reflection.
+    runtimeOnly(project(":player:ffmpeg"))
     implementation(libs.media3.session)
     implementation(libs.coroutines.android)
     implementation(libs.coroutines.guava)

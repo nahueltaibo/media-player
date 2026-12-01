@@ -62,11 +62,11 @@ flowchart TD
     C -->|a live hit or<br/>a discography covers it| D[Pre-resolve queue<br/>best score first]
     C -->|no hit| X[Drop, look again in 7 days]
     D --> E[AlbumResolver.resolve]
-    E -->|chosen and probed fast| F[Verified: shown]
+    E -->|3+ live peers<br/>and a fast probe| F[Verified: shown]
     E -->|missing or failed| X
-    F -->|14 days pass, or a stall| G[Re-check]
-    G -->|peers answer| F
-    G -->|dead| H[Hidden, look for another torrent]
+    F -->|10 days pass, or a stall| G[Re-check]
+    G -->|3+ live peers| F
+    G -->|fewer than 3| H[Stale: hidden,<br/>try other torrents]
 ```
 
 ### Confidence needed to show an album
@@ -74,37 +74,40 @@ flowchart TD
 | State | Shown? | How it's earned | How long it lasts |
 |---|---|---|---|
 | **Local** | Yes | User file or cached file on disk | Until the file is gone |
-| **Verified** | Yes | `AlbumResolver` chose a torrent and the 8 s probe was fast, or a play went fine | 14 days since the last probe or good play |
+| **Verified** | Yes | `AlbumResolver` chose a torrent, at least 3 live peers answered, and the 8 s probe was fast | 14 days, re-checked after 10 |
 | **Searched** | No, queued only | A live hit titled like the album, or a discography whose years span it | 3 days |
-| **Stale** | No | Verified, but past 14 days or after a stall | Until a re-check |
+| **Stale** | No | A re-check or a stall found fewer than 3 live peers | Until a re-check finds 3 or more |
 | **Missing / Failed** | No | The current `resolution` states | 24 h / 10 min, as today |
 
 A "now" check sits on top, and it needs no network. If the engine isn't loaded, if the device is waiting for Wi-Fi, or if privacy is holding traffic, only Local albums show. Under Wi-Fi only on mobile data, the row quietly shrinks to cached albums instead of offering streams that would wait.
 
-The bar is Verified, not Searched, because search seeder counts are often stale. `AlbumResolver` already distrusts them for the same reason. An album also needs at least 80% of its tracks matched to be suggested, higher than `needed()`'s 60%. A suggestion with greyed-out tracks feels broken.
+The bar is Verified, not Searched, because search seeder counts are often stale. `AlbumResolver` already distrusts them for the same reason, so only peers that answer when the app opens the torrent count. An album also needs at least 80% of its tracks matched to be suggested, higher than `needed()`'s 60%. A suggestion with greyed-out tracks feels broken.
 
 ### How many to pre-resolve
 
 - **Row target:** 10 albums, at most 2 per artist, with gaps and similar artists mixed by score.
 - **Candidate pool:** rebuilt once a day. About 10 gap seeds and 30 similar artists give a few hundred albums. That's cheap: catalog lists are cached, and MusicBrainz at 1 request per second takes under a minute for 40 artists.
 - **Search checks:** one torrent search per artist, at most 40 a day. One more album-title search runs only for top candidates the artist search didn't cover.
-- **Full resolves:** keep a pool of about 20 Searched candidates. Resolve at most 5 per run and 20 a day. `AlbumResolver` holds one lock, so they run one at a time, and a slow one can take ~2 minutes (up to 9 opens at 30 s, three at a time, plus probes).
+- **Full resolves:** keep a pool of about 10 Searched candidates. Resolve at most 5 per run and 10 a day. `AlbumResolver` holds one lock, so they run one at a time, and a slow one can take ~2 minutes (up to 9 opens at 30 s, three at a time, plus probes).
 - **Refill trigger:** when fewer than 10 Verified suggestions remain, or when a re-check or a stall removes one.
+- **Fill time:** the row fills over a day or two.
+- **Later:** a heavier budget, once suggestions prove useful (Phase 4).
 
 ### When and on which network
 
+- **Only while the app process is alive.** No background jobs.
 - **Unmetered only.** Use the same `unmetered` flow that `StreamRules` reads, whatever the Wi-Fi-only setting says. On desktop (`detectsMobileData = false`), treat the connection as unmetered, as `StreamRules` does.
-- **On Android, also while charging** when the app is in the background. The app has no WorkManager today, so Phase 1 runs only while the app process is alive and adds the dependency later.
 - **Not while streaming.** A probe pulls at least 1 MB (128 KB/s for 8 s) and competes with playback. Wait until `StreamFollower` has nothing playing.
 - **Not under `PrivacyMode.Hold`.** Respect the kill switch, and say in Settings that background checks join swarms and send album names to search services. Make them a toggle.
-- **Cost:** about 20 full resolves a day comes to 20–60 MB on Wi-Fi, plus search JSON and metadata.
-- **Clean up after probing.** `save()` keeps the chosen torrent in the engine, and `torrentsInUse` keeps it from eviction, so 20 suggestions would mean 20 torrents seeding and holding data. After a background resolve, call `streaming.remove()` (which deletes the probed data) and keep the `source` row and the stored link. `ensureAdded()` adds the torrent back when the user plays it.
+- **Cost:** about 10 full resolves a day comes to 10–30 MB on Wi-Fi, plus search JSON and metadata.
+- **Clean up after probing.** `save()` keeps the chosen torrent in the engine, and `torrentsInUse` keeps it from eviction, so 10 suggestions would mean 10 torrents seeding and holding data. After a background resolve, call `streaming.remove()` (which deletes the probed data) and keep the `source` row and the stored link. `ensureAdded()` adds the torrent back when the user plays it.
 
 ### When a shown album stops being available
 
-- **Before the user taps it:** re-check Verified suggestions after 10 days, so they rarely reach 14. A re-check opens metadata and counts live peers, with no data probe: tens of KB. If no peers answer, the album turns Stale, leaves the row at the next refresh (never while the user is looking at it), and the resolver tries its other candidates.
-- **When the user plays it and it stalls:** today's flow applies. After 20 s, `replace()` moves to the next candidate that fits. The stall also marks the album Stale. A good play refreshes Verified, so albums in heavy rotation never need a background re-check.
-- **When nothing else fits:** the album page shows "Not found" with Retry, as today. The suggestion is dropped, and the album returns as a candidate only after the normal 24 h retry and a fresh search check.
+- **Before the user taps it:** re-check Verified suggestions after 10 days, so they rarely reach 14. A re-check opens metadata and counts live peers, with no data probe: tens of KB. With fewer than 3 live peers, the album turns Stale, leaves the row at the next refresh (never while the user is looking at it), and the resolver tries its other torrents.
+- **When the user plays it and it stalls:** today's flow applies. After 20 s, `replace()` moves to the next candidate that fits. The stall also triggers a re-check, and fewer than 3 live peers makes the album Stale.
+- **Coming back:** a Stale album returns only when a later re-check finds at least 3 live peers.
+- **When nothing else fits:** the album page shows "Not found" with Retry, as today. The album leaves the suggestions and returns as a candidate only after the normal 24 h retry and a fresh search check.
 - **When the device can't stream right now:** the "now" check hides streaming suggestions, so the row never offers something that would only wait.
 
 ## Keeping Suggestions Out of the Library
@@ -127,11 +130,11 @@ Add a `suggestion` table (album id, origin, score, state, shown_at). Browse quer
 
 - Add the `suggestion` table and the browse-query exclusion.
 - Add `Discovery.kt`: seeds, the `artistAlbums` gaps, one search check per artist, and the remembered-discography match.
-- Add a pre-resolver: unmetered, not streaming, not on hold, while the app runs. It allows 5 resolves per run and 20 a day, removes each torrent after its probe, and enforces the 14-day expiry with stall demotion.
+- Add a pre-resolver: unmetered, not streaming, not on hold, while the app runs. It allows 5 resolves per run and 10 a day, requires 3 live peers, removes each torrent after its probe, and runs the 10-day and post-stall re-checks.
 - Add a Music home row with Verified and Local suggestions only.
 - Files: new `core/streaming/.../Discovery.kt` and `PreResolver.kt`; `AlbumResolver.kt` (split the search-and-rank step out of `search()` so the search check reuses `candidates()`; add a mode that drops the torrent after saving); `StreamFollower.kt` (report stalls); `Stream.sq` and `4.sqm` (`probed_at`, the `suggestion` table); `Media.sq`; `MusicHome.kt`; `MediaPlayerApp.kt`; desktop `Main.kt`; a toggle in `NetworkSettings.kt`.
 - Risks:
-  - The row may stay empty for the first hours. Show nothing rather than a placeholder.
+  - The row takes a day or two to fill. Show nothing rather than a placeholder.
   - Emberglow's rate limit.
   - Swarm joins expose the IP outside a privacy mode.
   - Local artists get no gaps until Phase 2 maps them.
@@ -148,11 +151,18 @@ Add a `suggestion` table (album id, origin, score, state, shown_at). Browse quer
   - Similar-artist lists skew toward popular artists, so cap two albums per artist.
   - ListenBrainz learns the user's top artists.
 
-### Phase 3: background and tuning
+### Phase 3: tuning
 
+- Show discovery counts in Diagnostics: candidates, searched, verified, stale, missing, and today's searches and resolves.
+- Log how many Searched candidates become Verified, and how many Verified suggestions turn Stale within 14 days. Use that to tune the pool size, the daily cap and the 80% track bar.
+- Files: `PreResolver.kt`, `DiagnosticsPage.kt`.
+
+### Phase 4: heavier budget, once suggestions prove useful
+
+- Raise the budget to 20 resolves a day with a pool of 20.
 - Add WorkManager on Android (unmetered and charging), so the pool refills while the app is closed.
-- Log how many Searched candidates become Verified, and how many Verified suggestions stall within 14 days. Use that to tune the pool size, the daily cap and the 80% track bar.
-- Files: `androidApp` build and `MediaPlayerApp.kt`, `PreResolver.kt`, `DiagnosticsPage.kt`.
+- Files: `androidApp` build and `MediaPlayerApp.kt`, `PreResolver.kt`.
+- Risk: 20–60 MB a day and more battery use, so ship it only if the Phase 3 numbers show people use the row.
 
 ## Later
 

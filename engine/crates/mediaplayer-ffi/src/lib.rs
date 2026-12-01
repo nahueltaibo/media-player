@@ -16,6 +16,7 @@ mod catalog_cache;
 mod listenbrainz;
 mod network;
 mod stream;
+mod video_catalog;
 mod web_catalog;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use catalog::{
@@ -26,6 +27,10 @@ pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
     TrackFileMatch, UploadPolicy, match_track_files,
+};
+pub use video_catalog::{
+    CastMember, EpisodeDetail, ExternalIds, MovieDetail, SeasonDetail, SeasonSummary, ShowDetail,
+    TmdbCatalog, VideoHit, VideoKind,
 };
 pub use web_catalog::{WebCatalog, WebSource};
 

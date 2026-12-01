@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.engine
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -25,5 +26,11 @@ class NativeEngineTest {
         assertEquals(LinkCheck.TorrentUrl, engine.checkLink("https://example.com/a.torrent"))
         val refused = assertIs<LinkCheck.Refused>(engine.checkLink("file:///etc/passwd"))
         assertTrue(refused.reason.isNotBlank())
+    }
+
+    @Test
+    fun theVideoCatalogOpensWithAKeyOnly() {
+        assertFailsWith<CatalogException> { openVideoCatalog(" ") }
+        assertFailsWith<CatalogException> { openVideoCatalog("0123456789abcdef0123456789abcdef").movie(0) }
     }
 }

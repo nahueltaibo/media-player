@@ -1,0 +1,49 @@
+{
+ "page": 1,
+ "results": [
+  {
+   "adult": false,
+   "backdrop_path": "/s4v0UX1anfXm0UvloLsTTJ4v222.jpg",
+   "genre_ids": [
+    878,
+    28,
+    12
+   ],
+   "id": 1003596,
+   "title": "Avengers: Doomsday",
+   "original_language": "en",
+   "original_title": "Avengers: Doomsday",
+   "overview": "Beloved heroes from three distinct universes are set on a deadly collision course and face an existential threat unlike anything they've ever encountered.",
+   "popularity": 267.8189,
+   "poster_path": "/jzPwsojjFStf5lR5Nm07w2hH56G.jpg",
+   "release_date": "2026-12-16",
+   "softcore": false,
+   "video": false,
+   "vote_average": 0.0,
+   "vote_count": 0,
+   "media_type": "movie"
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/uCA9Uz9Iq7PxCc21S5cRrjyEn2x.jpg",
+   "genre_ids": [
+    53
+   ],
+   "id": 1255833,
+   "title": "Whalefall",
+   "original_language": "en",
+   "original_title": "Whalefall",
+   "overview": "Following the death of his father, Jay Gardiner goes diving off the central Coast of California in search of his remains, but is swallowed by a massive sperm whale. While trapped inside its belly with only one hour of oxygen left, Jay comes to realize that the hard-earned lessons his father imparted may be the key to his escape.",
+   "popularity": 71.2474,
+   "poster_path": "/vjTYUTgh9nO88i6HZ4YPRhiFL05.jpg",
+   "release_date": "2026-10-14",
+   "softcore": false,
+   "video": false,
+   "vote_average": 6.752,
+   "vote_count": 202,
+   "media_type": "movie"
+  }
+ ],
+ "total_pages": 500,
+ "total_results": 10000
+}

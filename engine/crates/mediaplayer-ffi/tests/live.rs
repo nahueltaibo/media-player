@@ -1,6 +1,8 @@
 //! Calls the real catalog, search services and swarm. Run with `cargo test -- --ignored`.
 
-use mediaplayer_ffi::{AudioOutput, Catalog, NetworkSetup, Streamer, WebCatalog, WebSource};
+use mediaplayer_ffi::{
+    AudioOutput, Catalog, NetworkSetup, Streamer, TmdbCatalog, VideoKind, WebCatalog, WebSource,
+};
 
 #[test]
 #[ignore = "needs the network"]
@@ -205,4 +207,22 @@ fn web_catalogs_find_an_artist_and_an_album() {
             detail.tracks.len()
         );
     }
+}
+
+#[test]
+#[ignore = "needs the network and TMDB_API_KEY"]
+fn tmdb_finds_a_movie_and_a_show() {
+    let key = std::env::var("TMDB_API_KEY").unwrap();
+    let catalog = TmdbCatalog::new(key, None).unwrap();
+    let movie = catalog
+        .lookup_movies("The Matrix".into(), Some(1999))
+        .unwrap();
+    let detail = catalog.movie(movie[0].id).unwrap();
+    assert_eq!(detail.imdb_id.as_deref(), Some("tt0133093"));
+    let show = catalog
+        .lookup_shows("Doctor Who".into(), Some(2005))
+        .unwrap();
+    let season = catalog.season(show[0].id, 1).unwrap();
+    assert!(!season.episodes.is_empty());
+    assert!(!catalog.trending(VideoKind::Movie).unwrap().is_empty());
 }

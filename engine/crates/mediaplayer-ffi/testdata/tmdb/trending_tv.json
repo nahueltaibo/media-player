@@ -1,0 +1,55 @@
+{
+ "page": 1,
+ "results": [
+  {
+   "adult": false,
+   "backdrop_path": "/rACaCUxa8WAxkqdpZl0vGqBmIJg.jpg",
+   "genre_ids": [
+    10765,
+    18
+   ],
+   "id": 171802,
+   "origin_country": [
+    "US"
+   ],
+   "original_language": "en",
+   "original_name": "Blade Runner 2099",
+   "overview": "Fifty years after the events of Blade Runner 2049, Los Angeles has been reborn, just not by humanity. Cora, a fugitive in a final bid to stop running, takes on one last identity: a Blade Runner. Forced to partner with Olwen, a Replicant days from dying, she hunts down a runaway hiding a truth that could collapse their fragile city.",
+   "popularity": 220.1782,
+   "poster_path": "/d8IKBDXQvj3d6clsjqydT4xcw14.jpg",
+   "first_air_date": "2026-11-24",
+   "softcore": false,
+   "name": "Blade Runner 2099",
+   "vote_average": 6.184,
+   "vote_count": 117,
+   "media_type": "tv"
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/mlOTB1YfrXxDBxlZLwJWF5CG1GM.jpg",
+   "genre_ids": [
+    18,
+    10768,
+    80
+   ],
+   "id": 294607,
+   "origin_country": [
+    "GB",
+    "US"
+   ],
+   "original_language": "en",
+   "original_name": "Trinity",
+   "overview": "A heroic naval officer's newfound connection to the secretary of defense leads her to uncover a trail of secrets that may tie him to a global threat.",
+   "popularity": 9.327,
+   "poster_path": "/d5n8wccPZ9UVr4Qx8SpYvXCER4R.jpg",
+   "first_air_date": "2026-12-01",
+   "softcore": false,
+   "name": "Trinity",
+   "vote_average": 6.625,
+   "vote_count": 12,
+   "media_type": "tv"
+  }
+ ],
+ "total_pages": 500,
+ "total_results": 10000
+}

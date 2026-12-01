@@ -4,22 +4,31 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,10 +57,12 @@ import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.playback.code
+import ca.taibo.mediaplayer.playback.episodeAfter
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
@@ -66,6 +77,13 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     var asking by remember(item) { mutableStateOf<Long?>(null) }
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var next by remember(item) { mutableStateOf<Episode?>(null) }
+    LaunchedEffect(item) {
+        if (item is Episode) {
+            next = withContext(Dispatchers.Default) { episodeAfter(services.library.episodesOf(item.showId).first(), item) }
+        }
+    }
 
     LaunchedEffect(item, navigator.videoStartMs) {
         val start = navigator.videoStartMs
@@ -100,9 +118,22 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             },
         )
         if (state.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
-        AnimatedVisibility(controls && asking == null, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, onTouch = { lastTouch++ })
+        AnimatedVisibility(controls && asking == null && !menu, enter = fadeIn(), exit = fadeOut()) {
+            Controls(item, video, navigator, onTouch = { lastTouch++ }, onMenu = { menu = true })
         }
+        val upNext = next
+        val duration = state.durationMs ?: item.durationMs
+        val nearEnd = state.ended || (duration != null && state.positionMs > 0 && duration - state.positionMs <= NEXT_EPISODE_MS)
+        if (upNext != null && nearEnd && asking == null) {
+            Button(
+                onClick = { navigator.playVideo(upNext, 0) },
+                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
+            ) {
+                Icon(Icons.Filled.SkipNext, contentDescription = null)
+                Text("Next episode")
+            }
+        }
+        if (menu) TrackMenu(item, video, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
         state.error?.let {
             Text(
                 it, color = Color.White, style = AppTheme.type.body,
@@ -139,7 +170,7 @@ private fun ResumePrompt(resumeMs: Long, onResume: () -> Unit, onStartOver: () -
 }
 
 @Composable
-private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator, onTouch: () -> Unit) {
+private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator, onTouch: () -> Unit, onMenu: () -> Unit) {
     val state by video.state.collectAsState()
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.durationMs ?: item.durationMs
@@ -152,6 +183,9 @@ private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator,
                 videoTitle(item), color = Color.White, style = AppTheme.type.section, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Filled.Subtitles, contentDescription = "Audio, subtitles and speed", tint = Color.White)
+            }
         }
         Row(
             Modifier.align(Alignment.Center),
@@ -197,9 +231,59 @@ private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator,
     }
 }
 
+/** Audio tracks, subtitles (embedded and sidecar files) and speeds, in a panel over the picture. */
+@Composable
+private fun TrackMenu(item: Playable, video: VideoPlayback, onClose: () -> Unit, modifier: Modifier) {
+    val state by video.state.collectAsState()
+    Column(
+        modifier.fillMaxHeight().width(300.dp).background(Color.Black.copy(alpha = 0.85f)).safeDrawingPadding()
+            .verticalScroll(rememberScrollState()).padding(Space.l),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Audio and subtitles", color = Color.White, style = AppTheme.type.section, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White) }
+        }
+        MenuSection("Audio")
+        if (state.audioTracks.isEmpty()) MenuOption("Default", selected = true) {}
+        state.audioTracks.forEach { t -> MenuOption(t.label, t.selected) { video.selectAudio(t.id) } }
+        MenuSection("Subtitles")
+        MenuOption("Off", state.subtitleTracks.none { it.selected }) { video.selectSubtitle(null) }
+        state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected) { video.selectSubtitle(t.id) } }
+        MenuSection("Speed")
+        item.profile.speedChoices.forEach { s -> MenuOption(speedLabel(s), state.speed == s) { video.setSpeed(s) } }
+    }
+}
+
+@Composable
+private fun MenuSection(title: String) {
+    Text(title, color = Color.White.copy(alpha = 0.7f), style = AppTheme.type.label, modifier = Modifier.padding(top = Space.l, bottom = Space.xs))
+}
+
+@Composable
+private fun MenuOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp)) {
+            if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = AppTheme.colors.accent)
+        }
+        Text(label, color = Color.White, style = AppTheme.type.body)
+    }
+}
+
+// "1×", "0.75×", "1.5×".
+private fun speedLabel(speed: Float): String {
+    val text = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
+    return "$text×"
+}
+
 private fun videoTitle(item: Playable) = when (item) {
     is Episode -> listOfNotNull(item.showTitle, item.code(), item.title).joinToString(" · ")
     else -> item.title
 }
 
 private const val HIDE_AFTER_MS = 3_500L
+
+// Next episode shows in a local episode's last 30 s; F32 adds the countdown.
+private const val NEXT_EPISODE_MS = 30_000L

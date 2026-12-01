@@ -168,13 +168,13 @@ class MediaLibrary(private val db: MediaDatabase) {
         playback.removeSource(id.value, kind, location)
     }
 
-    // Music browsing. Flows emit again whenever the tables they read change.
+    // Music browsing, limited to what has a source to play. Flows re-emit when their tables change.
 
-    fun artists(): Flow<List<Artist>> = media.itemsOfKind(ARTIST, NO_LIMIT).listFlow()
+    fun artists(): Flow<List<Artist>> = media.playableArtists().listFlow()
 
-    fun albums(): Flow<List<Album>> = media.itemsOfKind(ALBUM, NO_LIMIT).listFlow()
+    fun albums(): Flow<List<Album>> = media.playableAlbums().listFlow()
 
-    fun tracks(): Flow<List<Track>> = media.itemsOfKind(TRACK, NO_LIMIT).listFlow()
+    fun tracks(): Flow<List<Track>> = media.playableTracks().listFlow()
 
     fun albumsBy(artist: MediaId): Flow<List<Album>> = media.albumsByArtist(artist.value).listFlow()
 
@@ -441,9 +441,6 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val PODCAST = "podcast"
         const val PODCAST_EPISODE = "podcast_episode"
         const val BOOK = "book"
-
-        /** SQLite's LIMIT for "no limit". */
-        const val NO_LIMIT = -1L
 
         fun rowKindsOf(kind: MediaKind) = when (kind) {
             MediaKind.Music -> listOf(ARTIST, ALBUM, TRACK)

@@ -2,7 +2,7 @@ plugins {
     alias(libs.plugins.androidLibrary)
 }
 
-val minSdkVersion = 26
+val minSdkVersion = libs.versions.minSdk.get().toInt()
 
 android {
     namespace = "androidx.media3.decoder.ffmpeg"

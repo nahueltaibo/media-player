@@ -28,6 +28,7 @@ import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -72,8 +73,14 @@ class MediaPlayerApp : Application(), LibraryHost {
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
+        // Without the engine no torrent plays, so browsing lists files on the device only.
+        if (engine == null) library.setStreams(false)
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
-        queueItems = QueueItems({ track -> sources.uri(track.id) }, { ArtworkProvider.share(this, it) })
+        queueItems = QueueItems(
+            { track -> sources.uri(track.id) },
+            { ArtworkProvider.share(this, it) },
+            { track -> sources.playable(track.id) != null },
+        )
         val local = Media3Player(this, queueItems)
         // Device and torrent calls block, so casting runs off the main thread.
         // A casting bug logs instead of closing the app.
@@ -90,8 +97,10 @@ class MediaPlayerApp : Application(), LibraryHost {
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
             val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
             val catalog = openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath)
+            val gate = StreamGate(library, engine, rules.waitingForWifi)
             streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy)
             rules.follow(scope)
+            gate.follow(scope)
             follower.follow(player, scope)
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)

@@ -36,6 +36,7 @@ import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import ca.taibo.mediaplayer.ui.app.StreamingServices
@@ -62,7 +63,10 @@ fun main() {
     val files = FileCache(File(dataDir, "media-cache"))
     val privacy = PrivacySettings(library, DpapiSecrets(File(dataDir, "secrets")))
     val engine = runCatching { startStreaming(File(dataDir, "engine").absolutePath, privacy.mode()) }
+    // Without the engine no torrent plays, so browsing lists files on the device only.
+    if (engine.isFailure) library.setStreams(false)
     val sources = SourceResolver(library, engine.getOrNull(), files, System::currentTimeMillis)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val streaming = engine.getOrNull()?.let {
         val cache = MediaCache(library, it, files, System::currentTimeMillis)
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
@@ -70,14 +74,15 @@ fun main() {
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
-        StreamingServices(it, openMusicCatalog(File(dataDir, "catalog").absolutePath), sources, resolver, cache, keeper, follower, rules, privacy)
+        val catalog = openMusicCatalog(File(dataDir, "catalog").absolutePath)
+        StreamGate(library, it, rules.waitingForWifi).follow(scope)
+        StreamingServices(it, catalog, sources, resolver, cache, keeper, follower, rules, privacy)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
     val local = output.map { out ->
         DesktopPlayer(out, engine.getOrNull()?.nativeStreamer()) { track -> audioSource(sources, track.id) }
     }.getOrElse { UnavailablePlayer() }
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     // Google Cast needs Google's sender SDK, which exists only for Android, so desktop casts to DLNA.
     val castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val casting = Casting(local, listOf(DlnaFinder(castScope)), TrackPublisher(sources, engine.getOrNull()), castScope)

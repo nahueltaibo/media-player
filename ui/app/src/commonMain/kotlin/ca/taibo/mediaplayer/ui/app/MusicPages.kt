@@ -97,7 +97,8 @@ fun MusicPage(route: Route, services: AppServices, navigator: Navigator, padding
         is Route.Playlist -> PlaylistPage(route, services, navigator, padding)
         Route.Liked -> {
             val tracks by remember { services.library.likedTracks() }.collectAsState(emptyList())
-            SongsPage("Liked songs", tracks, services, navigator, padding, empty = "Songs you like show up here.")
+            val playable by remember { services.library.likedTracks(playableOnly = true) }.collectAsState(null)
+            SongsPage("Liked songs", tracks, services, navigator, padding, empty = "Songs you like show up here.", playable = playable)
         }
         Route.Songs -> {
             val tracks by remember { services.library.tracks() }.collectAsState(emptyList())
@@ -120,17 +121,21 @@ private fun SongsPage(
     navigator: Navigator,
     padding: PaddingValues,
     empty: String? = null,
+    /** The tracks that can play now; the rest show greyed. Null when all of [tracks] can. */
+    playable: List<Track>? = null,
     status: @Composable () -> Unit = {},
     action: @Composable () -> Unit = {},
 ) {
+    val context = playable ?: tracks
+    val canPlay = remember(context) { context.map { it.id }.toSet() }
     LazyColumn(contentPadding = padding) {
         item { PageBar(title, navigator, action) }
         item { status() }
         if (tracks.isEmpty() && empty != null) {
             item { Text(empty, style = AppTheme.type.body, color = AppTheme.colors.muted, modifier = Modifier.padding(Space.screen)) }
         } else {
-            item { PlayButtons(tracks, services, Modifier.padding(vertical = Space.s)) }
-            items(tracks, key = { it.id.value }) { TrackRow(it, tracks, services, navigator) }
+            item { PlayButtons(context, services, Modifier.padding(vertical = Space.s)) }
+            items(tracks, key = { it.id.value }) { TrackRow(it, context, services, navigator, enabled = it.id in canPlay) }
         }
     }
 }
@@ -315,10 +320,11 @@ private fun NewPlaylistDialog(services: AppServices, onDone: () -> Unit) {
 @Composable
 private fun PlaylistPage(route: Route.Playlist, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val tracks by remember(route) { services.library.playlistTracks(route.id) }.collectAsState(emptyList())
+    val playable by remember(route) { services.library.playlistTracks(route.id, playableOnly = true) }.collectAsState(null)
     val scope = rememberCoroutineScope()
     val key = OfflineKey.playlist(route.id)
     SongsPage(
-        route.name, tracks, services, navigator, padding, empty = "Add songs from their ⋮ menu.",
+        route.name, tracks, services, navigator, padding, empty = "Add songs from their ⋮ menu.", playable = playable,
         status = { OfflineStatus(key, tracks, services, Modifier.padding(horizontal = Space.screen)) },
     ) {
         if (tracks.isNotEmpty()) KeepOfflineButton(key, services)

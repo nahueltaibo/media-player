@@ -100,6 +100,12 @@ playlistTracks:
 SELECT item.* FROM playlist_item JOIN item ON item.id = playlist_item.item_id
 WHERE playlist_item.playlist_id = ? ORDER BY playlist_item.position;
 
+playlistPlayable:
+SELECT item.* FROM playlist_item JOIN item ON item.id = playlist_item.item_id
+WHERE playlist_item.playlist_id = :playlist
+    AND item.id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY playlist_item.position;
+
 like:
 INSERT OR REPLACE INTO liked(item_id, liked_at) VALUES (?, ?);
 
@@ -111,6 +117,11 @@ SELECT count(*) FROM liked WHERE item_id = ?;
 
 likedTracks:
 SELECT item.* FROM liked JOIN item ON item.id = liked.item_id ORDER BY liked.liked_at DESC;
+
+likedPlayable:
+SELECT item.* FROM liked JOIN item ON item.id = liked.item_id
+WHERE item.id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY liked.liked_at DESC;
 
 keep:
 INSERT OR REPLACE INTO kept(collection, kept_at) VALUES (?, ?);

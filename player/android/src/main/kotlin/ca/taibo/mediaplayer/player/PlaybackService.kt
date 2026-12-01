@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
@@ -37,14 +38,14 @@ class PlaybackService : MediaLibraryService() {
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
-        val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+        val host = application as LibraryHost
+        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http), host.queueItems.resolver))
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(sources)
             .setAudioAttributes(music, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
-        val host = application as LibraryHost
         session = MediaLibrarySession.Builder(this, player, Browsing(LibraryTree(host.library, host.queueItems), host))
             .build()
     }
@@ -150,7 +151,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
             val saved = host.library.savedQueue()
                 ?: return@future MediaItemsWithStartPosition(emptyList(), 0, C.TIME_UNSET)
-            val items = host.queueItems.items(saved.tracks)
+            val items = host.queueItems.items(saved.tracks, lazy = true)
             val wanted = saved.tracks.getOrNull(saved.position.index)?.id
             val start = items.indexOfFirst { host.queueItems.entry(it.mediaId)?.track?.id == wanted }
             MediaItemsWithStartPosition(items, start.coerceAtLeast(0), if (start >= 0) saved.position.positionMs else 0)

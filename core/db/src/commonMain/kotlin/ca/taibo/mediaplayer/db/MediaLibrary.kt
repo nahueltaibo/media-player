@@ -20,8 +20,13 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOne
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 
@@ -80,10 +85,52 @@ object OfflineKey {
     fun playlist(id: Long) = "playlist:$id"
 }
 
+/** Why an album was suggested: a gap in an artist the user plays, or a similar artist's album. */
+enum class SuggestionOrigin { Gap, Similar }
+
+/**
+ * How far a suggestion got: a [Candidate] waits for a search check, [Searched] had a live hit,
+ * [Verified] has a fast torrent with peers, [Stale] lost it, [Missing] found nothing.
+ */
+enum class SuggestionState { Candidate, Searched, Verified, Stale, Missing }
+
+/**
+ * A catalog album suggested to the user. [albumId] is its library id and [catalogId] the
+ * catalog's; [seedArtist] is the library artist whose listening led to it.
+ */
+data class SuggestedAlbum(
+    val albumId: MediaId,
+    val catalogId: String,
+    val origin: SuggestionOrigin,
+    val seedArtist: MediaId,
+    val artistName: String,
+    val catalogArtistId: String,
+    val title: String,
+    val year: Int?,
+    val kind: String,
+    val coverUrl: String,
+    val score: Double,
+    val state: SuggestionState,
+    val checkedAtMs: Long,
+    val createdAtMs: Long,
+)
+
+/** A library artist's MusicBrainz id and catalog id; null where no exact match was found. */
+data class ArtistLink(val mbid: String?, val catalogId: String?, val checkedAtMs: Long)
+
+/** What the user did with each artist's music, as affinity reads it. */
+data class ArtistSignals(
+    val playTimes: Map<MediaId, List<Long>>,
+    val likes: Map<MediaId, Long>,
+    val playlistEntries: Map<MediaId, Long>,
+    val keptAlbums: Map<MediaId, Long>,
+)
+
 /** A cached file, with when it was last played, or cached if never. */
 data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
 
 /** The local library: every catalog item the app knows, where its bytes are, and what was played. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class MediaLibrary(private val db: MediaDatabase) {
     private val media get() = db.mediaQueries
     private val playback get() = db.playbackQueries
@@ -91,6 +138,20 @@ class MediaLibrary(private val db: MediaDatabase) {
     private val queue get() = db.queueQueries
     private val stream get() = db.streamQueries
     private val settings get() = db.settingsQueries
+
+    private val _streams = MutableStateFlow(true)
+
+    /**
+     * Whether torrent sources can play now. False when the engine didn't load, downloads wait
+     * for Wi-Fi or privacy holds traffic; browsing then lists only files on the device.
+     */
+    val streams: StateFlow<Boolean> = _streams.asStateFlow()
+
+    fun setStreams(on: Boolean) {
+        _streams.value = on
+    }
+
+    private val streamsArg get() = if (_streams.value) 1L else 0L
 
     /** Adds [item] or updates it in place. A [Book]'s chapters are replaced. */
     fun upsert(item: CatalogItem, nowMs: Long) = db.transaction {
@@ -124,11 +185,18 @@ class MediaLibrary(private val db: MediaDatabase) {
      * Items whose title or artist, show or author line has words starting with each word of
      * [text], limited to [kinds] (artists, albums and shows count as their media's kind).
      */
-    fun search(text: String, kinds: Set<MediaKind> = MediaKind.entries.toSet(), limit: Long = 50): List<CatalogItem> {
+    fun search(
+        text: String,
+        kinds: Set<MediaKind> = MediaKind.entries.toSet(),
+        limit: Long = 50,
+        /** Leaves out artists, albums and tracks that can't play now, as browsing does. */
+        playableOnly: Boolean = false,
+    ): List<CatalogItem> {
         val query = ftsQuery(text) ?: return emptyList()
         val rowKinds = kinds.flatMap { rowKindsOf(it) }
         if (rowKinds.isEmpty()) return emptyList()
-        return media.search(query, rowKinds, limit).executeAsList().map { it.toItem() }
+        val rows = if (playableOnly) media.searchPlayable(query, rowKinds, streamsArg, limit) else media.search(query, rowKinds, limit)
+        return rows.executeAsList().map { it.toItem() }
     }
 
     fun saveProgress(id: MediaId, progress: PlaybackProgress) = playback.saveProgress(
@@ -138,10 +206,13 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun progress(id: MediaId): PlaybackProgress? = playback.progress(id.value).executeAsOneOrNull()
         ?.let { PlaybackProgress(it.position_ms, it.duration_ms, it.played != 0L, it.updated_at) }
 
-    fun recordPlay(id: MediaId, atMs: Long) = playback.recordPlay(id.value, atMs)
+    fun recordPlay(id: MediaId, atMs: Long) = db.transaction {
+        playback.recordPlay(id.value, atMs)
+        media.engage(id.value)
+    }
 
     fun recentlyPlayed(limit: Long = 20): List<CatalogItem> =
-        playback.recentlyPlayed(limit).executeAsList().map { it.toItem() }
+        playback.recentlyPlayed(streamsArg, limit).executeAsList().map { it.toItem() }
 
     /** Unfinished items with a saved position, newest first. */
     fun inProgress(limit: Long = 20): List<CatalogItem> =
@@ -182,42 +253,55 @@ class MediaLibrary(private val db: MediaDatabase) {
     }
 
     /** Artists with only their own photo, if they have one. */
-    fun artistsWithoutCovers(): Flow<List<Artist>> = media.playableArtists().listFlow()
+    fun artistsWithoutCovers(): Flow<List<Artist>> = live { media.playableArtists(it) }
 
     fun setArtwork(id: MediaId, url: String?) = media.setArtwork(url, id.value)
 
-    fun albums(): Flow<List<Album>> = media.playableAlbums().listFlow()
+    fun albums(): Flow<List<Album>> = live { media.playableAlbums(it) }
 
-    fun tracks(): Flow<List<Track>> = media.playableTracks().listFlow()
+    fun tracks(): Flow<List<Track>> = live { media.playableTracks(it) }
 
-    fun albumsBy(artist: MediaId): Flow<List<Album>> = media.albumsByArtist(artist.value).listFlow()
+    fun albumsBy(artist: MediaId): Flow<List<Album>> = live { media.albumsByArtist(artist.value, it) }
 
-    fun tracksBy(artist: MediaId): Flow<List<Track>> = media.tracksByArtist(artist.value).listFlow()
+    fun tracksBy(artist: MediaId): Flow<List<Track>> = live { media.tracksByArtist(artist.value, it) }
 
     fun tracksOf(album: MediaId): Flow<List<Track>> = media.children(album.value).listFlow()
 
-    fun genres(): Flow<List<Genre>> = media.genres().asFlow().mapToList(Dispatchers.Default)
-        .map { rows -> rows.map { Genre(it.genre, it.tracks) } }
+    /** The album's tracks that can play now. */
+    fun playableTracksOf(album: MediaId): Flow<List<Track>> = live { media.playableChildren(album.value, it) }
 
-    fun tracksIn(genre: String): Flow<List<Track>> = media.tracksByGenre(genre).listFlow()
+    fun hasPlayableTrack(album: MediaId): Boolean = media.hasPlayableTrack(album.value, streamsArg).executeAsOne() > 0
 
-    fun recentlyPlayedFlow(limit: Long = 20): Flow<List<CatalogItem>> = playback.recentlyPlayed(limit).listFlow()
+    fun genres(): Flow<List<Genre>> = _streams.flatMapLatest { s ->
+        media.genres(if (s) 1L else 0L).asFlow().mapToList(Dispatchers.Default)
+    }.map { rows -> rows.map { Genre(it.genre, it.tracks) } }
+
+    fun tracksIn(genre: String): Flow<List<Track>> = live { media.tracksByGenre(genre, it) }
+
+    fun recentlyPlayedFlow(limit: Long = 20): Flow<List<CatalogItem>> = live { playback.recentlyPlayed(it, limit) }
 
     fun mostPlayed(kind: MediaKind, limit: Long = 20): Flow<List<CatalogItem>> {
         val rowKind = rowKindsOf(kind).last()
-        return playback.mostPlayed(rowKind, limit).listFlow()
+        return live { playback.mostPlayed(rowKind, it, limit) }
     }
 
     // Likes and playlists.
 
-    fun setLiked(id: MediaId, liked: Boolean, nowMs: Long) {
-        if (liked) collection.like(id.value, nowMs) else collection.unlike(id.value)
+    fun setLiked(id: MediaId, liked: Boolean, nowMs: Long) = db.transaction {
+        if (liked) {
+            collection.like(id.value, nowMs)
+            media.engage(id.value)
+        } else {
+            collection.unlike(id.value)
+        }
     }
 
     fun isLiked(id: MediaId): Flow<Boolean> =
         collection.isLiked(id.value).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
 
-    fun likedTracks(): Flow<List<Track>> = collection.likedTracks().listFlow()
+    /** With [playableOnly] false, tracks that can't play now stay in, for the app to grey out. */
+    fun likedTracks(playableOnly: Boolean = false): Flow<List<Track>> =
+        if (playableOnly) live { collection.likedPlayable(it) } else collection.likedTracks().listFlow()
 
     fun playlists(): Flow<List<PlaylistSummary>> = collection.playlists().asFlow().mapToList(Dispatchers.Default)
         .map { rows -> rows.map { PlaylistSummary(it.id, it.name, it.items) } }
@@ -234,22 +318,34 @@ class MediaLibrary(private val db: MediaDatabase) {
         collection.deletePlaylist(id)
     }
 
-    fun playlistTracks(id: Long): Flow<List<Track>> = collection.playlistTracks(id).listFlow()
+    /** With [playableOnly] false, tracks that can't play now stay in, for the app to grey out. */
+    fun playlistTracks(id: Long, playableOnly: Boolean = false): Flow<List<Track>> =
+        if (playableOnly) live { collection.playlistPlayable(id, it) } else collection.playlistTracks(id).listFlow()
 
     /** Replaces the playlist's items, in this order. */
     fun setPlaylistItems(id: Long, items: List<MediaId>) = db.transaction {
         collection.clearPlaylist(id)
         items.forEachIndexed { position, item -> collection.insertPlaylistItem(id, position.toLong(), item.value) }
+        items.forEach { media.engage(it.value) }
     }
 
     fun addToPlaylist(id: Long, items: List<MediaId>) = db.transaction {
         val start = collection.playlistTracks(id).executeAsList().size
         items.forEachIndexed { i, item -> collection.insertPlaylistItem(id, (start + i).toLong(), item.value) }
+        items.forEach { media.engage(it.value) }
     }
 
     /** Keeps [collection] offline, or stops; it is an [OfflineKey]. */
     fun setKept(collection: String, kept: Boolean, nowMs: Long) {
-        if (kept) this.collection.keep(collection, nowMs) else this.collection.unkeep(collection)
+        val queries = this.collection
+        db.transaction {
+            if (kept) {
+                queries.keep(collection, nowMs)
+                media.engage(collection)
+            } else {
+                queries.unkeep(collection)
+            }
+        }
     }
 
     fun isKept(collection: String): Flow<Boolean> =
@@ -398,6 +494,71 @@ class MediaLibrary(private val db: MediaDatabase) {
      * Compose state sees each change as a new value.
      */
     fun sourcesChanged(): Flow<Long> = stream.cacheEntries().asFlow().runningFold(0L) { n, _ -> n + 1 }
+
+    // Discovery.
+
+    /** Adds [s] unless it is suggested already or the library has the album. True when added. */
+    fun suggest(s: SuggestedAlbum): Boolean = db.transactionWithResult {
+        media.insertSuggestion(
+            s.albumId.value, s.catalogId, s.origin.name.lowercase(), s.seedArtist.value, s.artistName, s.catalogArtistId,
+            s.title, s.year?.toLong(), s.kind, s.coverUrl, s.score, s.state.name.lowercase(), s.checkedAtMs, s.createdAtMs,
+        )
+        media.changes().executeAsOne() > 0
+    }
+
+    fun suggestion(album: MediaId): SuggestedAlbum? = media.suggestion(album.value).executeAsOneOrNull()?.toSuggested()
+
+    fun suggestions(state: SuggestionState): List<SuggestedAlbum> =
+        media.suggestionsIn(state.name.lowercase()).executeAsList().map { it.toSuggested() }
+
+    fun suggestions(): List<SuggestedAlbum> = media.allSuggestions().executeAsList().map { it.toSuggested() }
+
+    fun setSuggestionState(album: MediaId, state: SuggestionState, checkedAtMs: Long) =
+        media.setSuggestionState(state.name.lowercase(), checkedAtMs, album.value)
+
+    fun setSuggestionScore(album: MediaId, score: Double) = media.setSuggestionScore(score, album.value)
+
+    fun suggestionCounts(): Map<SuggestionState, Long> =
+        media.suggestionCounts().executeAsList().associate { suggestionState(it.state) to it.n }
+
+    /** What the row may show, best first: verified since [freshSinceMs] while torrents play, or on the device. */
+    fun shownSuggestions(freshSinceMs: Long): List<SuggestedAlbum> =
+        media.shownSuggestions(freshSinceMs, streamsArg).executeAsList().map { it.toSuggested() }
+
+    /** Albums the user has, as (artist line, title). */
+    fun ownedAlbums(): List<Pair<String?, String>> = media.ownedAlbums().executeAsList().map { it.subtitle to it.title }
+
+    /** Artists the user has music by, as (id, name). */
+    fun ownedArtists(): List<Pair<MediaId, String>> = media.ownedArtists().executeAsList().map { MediaId(it.id) to it.title }
+
+    /** Plays since [sinceMs], and every like, playlist entry and kept album, by artist. */
+    fun artistSignals(sinceMs: Long): ArtistSignals {
+        fun counts(rows: List<Pair<String?, Long>>) = rows.mapNotNull { (id, n) -> id?.let { MediaId(it) to n } }.toMap()
+        return ArtistSignals(
+            media.artistPlays(sinceMs).executeAsList()
+                .mapNotNull { row -> row.artist_id?.let { MediaId(it) to row.played_at } }
+                .groupBy({ it.first }, { it.second }),
+            counts(media.artistLikes().executeAsList().map { it.artist_id to it.n }),
+            counts(media.artistPlaylistEntries().executeAsList().map { it.artist_id to it.n }),
+            counts(media.artistKeptAlbums().executeAsList().map { it.artist_id to it.n }),
+        )
+    }
+
+    fun artistLink(artist: MediaId): ArtistLink? =
+        media.artistLink(artist.value).executeAsOneOrNull()?.let { ArtistLink(it.mbid, it.catalog_id, it.checked_at) }
+
+    fun saveArtistLink(artist: MediaId, link: ArtistLink) =
+        media.saveArtistLink(Artist_link(artist.value, link.mbid, link.catalogId, link.checkedAtMs))
+
+    private fun suggestionState(name: String) = SuggestionState.valueOf(name.replaceFirstChar(Char::uppercase))
+
+    private fun Suggestion.toSuggested() = SuggestedAlbum(
+        MediaId(album_id), catalog_id, SuggestionOrigin.valueOf(origin.replaceFirstChar(Char::uppercase)), MediaId(seed_artist),
+        artist_name, catalog_artist_id, title, year?.toInt(), kind, cover_url, score, suggestionState(state), checked_at, created_at,
+    )
+
+    private fun <T : CatalogItem> live(query: (Long) -> Query<Item>): Flow<List<T>> =
+        _streams.flatMapLatest { query(if (it) 1L else 0L).listFlow<T>() }
 
     private fun Resolution.toFinding() = Finding(state == "found", info_hash, checked_at, searchFailed = state == "failed")
 

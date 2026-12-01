@@ -21,7 +21,8 @@ interface LibraryHost {
  *
  * Node ids: `root`, the four tabs, `artist|<id>`, `album|<id>`, `playlist|<id>`, `liked`, and
  * `track|<container>|<trackId>`. A track carries its container so tapping it queues the rest.
- * All calls block on the database; run them off the main thread.
+ * Only what can play now is listed: a car can't show a greyed-out row. All calls block on the
+ * database; run them off the main thread.
  */
 class LibraryTree(private val library: MediaLibrary, private val queueItems: QueueItems) {
     val root: MediaItem = folder(ROOT, "Media Player")
@@ -34,8 +35,9 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
             folder(PLAYLISTS, "Playlists"),
         )
         parentId == ARTISTS -> library.artists().first().map(::artistNode)
-        parentId == ALBUMS -> library.albums().first().map(::albumNode)
-        parentId.startsWith(ARTIST) -> library.albumsBy(MediaId(parentId.removePrefix(ARTIST))).first().map(::albumNode)
+        parentId == ALBUMS -> library.albums().first().map { albumNode(it, playable = true) }
+        parentId.startsWith(ARTIST) ->
+            library.albumsBy(MediaId(parentId.removePrefix(ARTIST))).first().map { albumNode(it, playable = true) }
         parentId == PLAYLISTS -> listOf(folder(LIKED, "Liked songs", MediaMetadata.MEDIA_TYPE_PLAYLIST)) +
             library.playlists().first().map {
                 folder("$PLAYLIST${it.id}", it.name, MediaMetadata.MEDIA_TYPE_PLAYLIST)
@@ -50,14 +52,15 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
             (library.item(MediaId(id)) as? Track)?.let { trackNode(container, it) }
         }
         mediaId.startsWith(ARTIST) -> (library.item(MediaId(mediaId.removePrefix(ARTIST))) as? Artist)?.let(::artistNode)
-        mediaId.startsWith(ALBUM) -> (library.item(MediaId(mediaId.removePrefix(ALBUM))) as? Album)?.let(::albumNode)
+        mediaId.startsWith(ALBUM) ->
+            (library.item(MediaId(mediaId.removePrefix(ALBUM))) as? Album)?.let { albumNode(it, library.hasPlayableTrack(it.id)) }
         else -> children(ROOT).firstOrNull { it.mediaId == mediaId }
     }
 
-    fun search(query: String): List<MediaItem> = library.search(query, setOf(MediaKind.Music)).mapNotNull {
+    fun search(query: String): List<MediaItem> = library.search(query, setOf(MediaKind.Music), playableOnly = true).mapNotNull {
         when (it) {
             is Track -> trackNode(SINGLE, it)
-            is Album -> albumNode(it)
+            is Album -> albumNode(it, playable = true)
             is Artist -> artistNode(it)
             else -> null
         }
@@ -81,16 +84,16 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
             one != null -> tracksIn(one.mediaId) to null
             else -> requested.mapNotNull { trackOf(it.mediaId) } to null
         }
-        val items = queueItems.items(tracks)
+        val items = queueItems.items(tracks, lazy = true)
         val start = items.indexOfFirst { queueItems.entry(it.mediaId)?.track?.id?.value == startId }
         return items to start.coerceAtLeast(0)
     }
 
     private suspend fun fromSearch(query: String): List<Track> {
         if (query.isBlank()) return library.tracks().first().shuffled()
-        val hits = library.search(query, setOf(MediaKind.Music), limit = 20)
+        val hits = library.search(query, setOf(MediaKind.Music), limit = 20, playableOnly = true)
         return when (val top = hits.firstOrNull()) {
-            is Album -> library.tracksOf(top.id).first()
+            is Album -> library.playableTracksOf(top.id).first()
             is Artist -> library.tracksBy(top.id).first()
             is Track -> listOf(top) + hits.filterIsInstance<Track>().drop(1)
             else -> emptyList()
@@ -99,11 +102,11 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
 
     private suspend fun tracksIn(container: String): List<Track> = when {
         container == RECENT -> library.recentlyPlayed(50).filterIsInstance<Track>()
-        container == LIKED -> library.likedTracks().first()
-        container.startsWith(ALBUM) -> library.tracksOf(MediaId(container.removePrefix(ALBUM))).first()
+        container == LIKED -> library.likedTracks(playableOnly = true).first()
+        container.startsWith(ALBUM) -> library.playableTracksOf(MediaId(container.removePrefix(ALBUM))).first()
         container.startsWith(ARTIST) -> library.tracksBy(MediaId(container.removePrefix(ARTIST))).first()
         container.startsWith(PLAYLIST) ->
-            container.removePrefix(PLAYLIST).toLongOrNull()?.let { library.playlistTracks(it).first() }.orEmpty()
+            container.removePrefix(PLAYLIST).toLongOrNull()?.let { library.playlistTracks(it, playableOnly = true).first() }.orEmpty()
         else -> emptyList()
     }
 
@@ -123,7 +126,7 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
     private fun artistNode(artist: Artist) =
         folder("$ARTIST${artist.id.value}", artist.title, MediaMetadata.MEDIA_TYPE_ARTIST, artist.artworkUrl)
 
-    private fun albumNode(album: Album) = MediaItem.Builder()
+    private fun albumNode(album: Album, playable: Boolean) = MediaItem.Builder()
         .setMediaId("$ALBUM${album.id.value}")
         .setMediaMetadata(
             MediaMetadata.Builder()
@@ -132,7 +135,7 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
                 .setArtworkUri(queueItems.artworkUri(album.artworkUrl))
                 .setIsBrowsable(true)
                 // Lets the car offer "play album" without opening it first.
-                .setIsPlayable(true)
+                .setIsPlayable(playable)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_ALBUM)
                 .build(),
         )

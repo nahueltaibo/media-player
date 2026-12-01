@@ -26,7 +26,7 @@ adb install -r androidApp\build\outputs\apk\debug\androidApp-debug.apk
 
 Gradle builds the Rust engine itself. The first build takes a few minutes per ABI; set `rustAbis=arm64-v8a` in `~/.gradle/gradle.properties` to build only the one your phone needs.
 
-Gradle also builds FFmpeg with Media3's FFmpeg extension (`player/ffmpeg/build-ffmpeg.sh`), so videos with AC-3, E-AC-3, DTS and TrueHD audio play with sound. On Windows it runs the script in an `ubuntu:24.04` container, since FFmpeg's configure needs a POSIX shell and make; Docker Desktop must be running. Builds land in `.cache/ffmpeg`, so the next one only copies them, and CI caches that folder.
+Gradle also builds FFmpeg with Media3's FFmpeg extension (`player/ffmpeg/build-ffmpeg.sh`), so videos with AC-3, E-AC-3, DTS and TrueHD audio play with sound. On Windows it runs the script in an `ubuntu:24.04` container, since FFmpeg's configure needs a POSIX shell and make; Docker Desktop must be running, and the Linux NDK is kept in the `media-player-ndk` Docker volume (about 2 GB; `docker volume rm media-player-ndk` frees it). Builds land in `.cache/ffmpeg`, so the next one only copies them, and CI caches that folder.
 
 Run the tests:
 

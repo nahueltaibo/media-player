@@ -1,4 +1,5 @@
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.file.RegularFileProperty
@@ -13,6 +14,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import java.io.File
+import java.io.OutputStream
 import java.security.MessageDigest
 import javax.inject.Inject
 
@@ -80,6 +82,7 @@ abstract class FfmpegAndroidBuild : DefaultTask() {
     private fun run(cache: File, abis: List<String>) {
         val args = listOf(minSdk.get().toString(), media3Version.get()) + abis
         val windows = System.getProperty("os.name").lowercase().startsWith("windows")
+        if (windows) requireDocker()
         exec.exec {
             if (windows) {
                 val root = rootDir.get().asFile
@@ -97,6 +100,18 @@ abstract class FfmpegAndroidBuild : DefaultTask() {
                 )
             }
         }
+    }
+
+    private fun requireDocker() {
+        val running = runCatching {
+            exec.exec {
+                commandLine("docker", "info")
+                isIgnoreExitValue = true
+                standardOutput = OutputStream.nullOutputStream()
+                errorOutput = OutputStream.nullOutputStream()
+            }.exitValue == 0
+        }.getOrDefault(false)
+        if (!running) throw GradleException("Docker Desktop must be running to build FFmpeg on Windows")
     }
 
     private companion object {

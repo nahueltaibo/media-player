@@ -59,9 +59,9 @@ INSERT OR REPLACE INTO scanned_file(uri, folder_uri, size_bytes, modified_at, tr
 removeScannedFile:
 DELETE FROM scanned_file WHERE uri = ?;
 
--- Tracks no scanned file points at any more.
+-- Local tracks, movies and episodes no scanned file points at any more.
 orphanTracks:
-SELECT id FROM item WHERE kind = 'track' AND id LIKE 'local:%'
+SELECT id FROM item WHERE kind IN ('track', 'movie', 'episode') AND id LIKE 'local:%'
     AND id NOT IN (SELECT track_id FROM scanned_file);
 
 -- Albums and artists left with no tracks after a rescan or a folder removal.
@@ -140,3 +140,13 @@ SELECT item.* FROM item WHERE item.kind = 'track' AND (
         JOIN kept ON kept.collection = 'playlist:' || playlist_item.playlist_id
     )
 );
+
+-- Seasons with no episode of that show and season number, and shows with no episodes.
+emptySeasons:
+SELECT s.id FROM item s WHERE s.kind = 'season' AND s.id LIKE 'local:%' AND NOT EXISTS (
+    SELECT 1 FROM item e WHERE e.kind = 'episode' AND e.parent_id = s.parent_id AND e.season_number = s.number
+);
+
+emptyShows:
+SELECT id FROM item WHERE kind = 'show' AND id LIKE 'local:%'
+    AND id NOT IN (SELECT parent_id FROM item WHERE kind = 'episode' AND parent_id IS NOT NULL);

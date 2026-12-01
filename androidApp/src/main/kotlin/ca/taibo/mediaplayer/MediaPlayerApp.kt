@@ -12,6 +12,7 @@ import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.RetrieverTagReader
+import ca.taibo.mediaplayer.library.RetrieverVideoReader
 import ca.taibo.mediaplayer.library.SafFolderReader
 import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.Player
@@ -72,6 +73,7 @@ class MediaPlayerApp : Application(), LibraryHost {
         folders = SafFolderReader(this)
         scanner = LibraryScanner(
             library, folders, RetrieverTagReader(this), FileArtworkStore(ArtworkProvider.artworkDir(this)),
+            RetrieverVideoReader(this),
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))

@@ -46,6 +46,22 @@ interface TagReader {
     fun embeddedArtwork(file: AudioFile): ByteArray?
 }
 
+/** What a video file says about itself. [codec] is a short name such as `hevc`. */
+data class VideoInfo(
+    val durationMs: Long? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val hdr: Boolean = false,
+    val codec: String? = null,
+)
+
+interface VideoReader {
+    fun read(file: AudioFile): VideoInfo
+
+    /** A still from [atMs] into the video, as image bytes small enough for a card. */
+    fun frame(file: AudioFile, atMs: Long): ByteArray?
+}
+
 /** Stores album covers on disk and returns a URI the image loader and the player can read. */
 interface ArtworkStore {
     fun find(key: String): String?

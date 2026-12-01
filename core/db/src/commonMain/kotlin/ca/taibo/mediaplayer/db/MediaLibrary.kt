@@ -419,7 +419,7 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     fun forgetScannedFile(uri: String) = collection.removeScannedFile(uri)
 
-    /** Deletes local tracks no file points at, then the albums and artists they left empty. */
+    /** Deletes local tracks and videos no file points at, then the albums, artists, seasons and shows left empty. */
     fun pruneOrphans() = db.transaction {
         collection.orphanTracks().executeAsList().forEach { id ->
             media.deleteItem(id)
@@ -427,6 +427,8 @@ class MediaLibrary(private val db: MediaDatabase) {
         }
         collection.emptyAlbums().executeAsList().forEach { media.deleteItem(it) }
         collection.emptyArtists().executeAsList().forEach { media.deleteItem(it) }
+        collection.emptySeasons().executeAsList().forEach { media.deleteItem(it) }
+        collection.emptyShows().executeAsList().forEach { media.deleteItem(it) }
     }
 
     // The player's queue, kept across restarts.

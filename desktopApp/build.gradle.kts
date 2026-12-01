@@ -23,6 +23,16 @@ dependencies {
     testImplementation(libs.kotlin.test)
 }
 
+// The TMDB key ships in the jar as the APK ships it in BuildConfig.
+val tmdbKeyResource = tasks.register("tmdbKeyResource") {
+    val key = tmdbApiKey()
+    val dir = layout.buildDirectory.dir("generated/tmdb")
+    inputs.property("key", key)
+    outputs.dir(dir)
+    doLast { dir.get().file("tmdb.key").asFile.apply { parentFile.mkdirs() }.writeText(key.get()) }
+}
+sourceSets.main { resources.srcDir(tmdbKeyResource) }
+
 compose.desktop {
     application {
         mainClass = "ca.taibo.mediaplayer.desktop.MainKt"

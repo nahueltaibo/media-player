@@ -8,6 +8,7 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
@@ -36,6 +37,8 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
+import ca.taibo.mediaplayer.streaming.TmdbAccess
+import ca.taibo.mediaplayer.streaming.VideoMatcher
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +74,9 @@ class MediaPlayerApp : Application(), LibraryHost {
         private set
     var streamingError: String? = null
         private set
+    /** The video catalog's key and catalog; matching runs whenever it has a key. */
+    lateinit var tmdb: TmdbAccess
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -82,7 +88,11 @@ class MediaPlayerApp : Application(), LibraryHost {
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))
-        val privacy = PrivacySettings(library, KeystoreSecrets(File(noBackupFilesDir, "secrets")))
+        val secrets = KeystoreSecrets(File(noBackupFilesDir, "secrets"))
+        val privacy = PrivacySettings(library, secrets)
+        val catalogDir = File(noBackupFilesDir, "catalog").absolutePath
+        tmdb = TmdbAccess(secrets, BuildConfig.TMDB_API_KEY) { openVideoCatalog(it, catalogDir) }
+        VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed).follow(scope)
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
@@ -110,7 +120,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
             val unmetered = UnmeteredWatcher(this).unmetered
             val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)
-            val catalog = openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath)
+            val catalog = openMusicCatalog(catalogDir)
             val gate = StreamGate(library, engine, rules.waitingForWifi)
             val log = DiscoveryLog(library, System::currentTimeMillis)
             val discovery = Discovery(library, catalog, engine, resolver, log, System::currentTimeMillis)

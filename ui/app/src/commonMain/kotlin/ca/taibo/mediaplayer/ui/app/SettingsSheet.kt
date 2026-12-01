@@ -169,6 +169,7 @@ internal fun SettingsSheet(
                 it.discovery?.let { d -> DiscoverySetting(d) }
                 PrivacySection(services, it)
             }
+            services.tmdb?.let { TmdbSection(it) }
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -190,6 +191,13 @@ internal fun SettingsSheet(
                     modifier = Modifier.pointerInput(services.streaming) {
                         if (services.streaming != null) detectTapGestures(onLongPress = { onDiagnostics() })
                     },
+                )
+            }
+            if (services.tmdb != null) {
+                Text(
+                    "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                    style = AppTheme.type.caption,
+                    color = c.muted,
                 )
             }
             services.licences?.let { read ->

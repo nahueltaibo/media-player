@@ -19,6 +19,7 @@ import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
 import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
@@ -41,6 +42,8 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
+import ca.taibo.mediaplayer.streaming.TmdbAccess
+import ca.taibo.mediaplayer.streaming.VideoMatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -67,12 +70,16 @@ fun main() {
         now = System::currentTimeMillis,
     )
     val files = FileCache(File(dataDir, "media-cache"))
-    val privacy = PrivacySettings(library, DpapiSecrets(File(dataDir, "secrets")))
+    val secrets = DpapiSecrets(File(dataDir, "secrets"))
+    val privacy = PrivacySettings(library, secrets)
     val engine = runCatching { startStreaming(File(dataDir, "engine").absolutePath, privacy.mode()) }
     // Without the engine no torrent plays, so browsing lists files on the device only.
     if (engine.isFailure) library.setStreams(false)
     val sources = SourceResolver(library, engine.getOrNull(), files, System::currentTimeMillis)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val catalogDir = File(dataDir, "catalog").absolutePath
+    val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
+    VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed).follow(scope)
     val streaming = engine.getOrNull()?.let {
         val cache = MediaCache(library, it, files, System::currentTimeMillis)
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
@@ -80,7 +87,7 @@ fun main() {
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
-        val catalog = openMusicCatalog(File(dataDir, "catalog").absolutePath)
+        val catalog = openMusicCatalog(catalogDir)
         val gate = StreamGate(library, it, rules.waitingForWifi).also { g -> g.follow(scope) }
         val log = DiscoveryLog(library, System::currentTimeMillis)
         val discovery = Discovery(library, catalog, it, resolver, log, System::currentTimeMillis)
@@ -120,6 +127,7 @@ fun main() {
         now = System::currentTimeMillis,
         streaming = streaming,
         casting = casting,
+        tmdb = tmdb,
     )
     application {
         Window(
@@ -145,6 +153,10 @@ fun main() {
         }
     }
 }
+
+// Written into the jar by the build; empty without a key.
+private fun builtInTmdbKey(): String =
+    Thread.currentThread().contextClassLoader.getResourceAsStream("tmdb.key")?.use { it.readBytes().decodeToString().trim() }.orEmpty()
 
 /** A cached or local file, else the track's torrent stream once its torrent is added. */
 private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = when (val p = sources.playable(id)) {

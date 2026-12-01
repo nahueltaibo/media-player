@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -97,6 +98,8 @@ private class FakeTmdb(var down: Boolean = false, var badKey: Boolean = false) :
     override fun trending(kind: VideoKind) = emptyList<VideoHit>()
 
     override fun externalIds(kind: VideoKind, id: Long) = ExternalIds(null, null)
+
+    override fun checkKey() = call("check key")
 }
 
 class VideoMatcherTest {
@@ -276,8 +279,8 @@ class TmdbAccessTest {
     private val opened = mutableListOf<String>()
     private fun access(secrets: SecretStore, builtIn: String) = TmdbAccess(secrets, builtIn) { key ->
         opened += key
-        if (key == "bad") throw CatalogException("That isn't a TMDB key.")
-        FakeTmdb()
+        if (key == "bad") throw CatalogKeyException("That isn't a TMDB key.")
+        FakeTmdb(badKey = key == "typo", down = key == "offline")
     }
 
     @Test
@@ -295,6 +298,22 @@ class TmdbAccessTest {
 
         tmdb.save(" ")
         assertEquals(TmdbKeySource.BuiltIn, tmdb.source())
+    }
+
+    @Test
+    fun aKeyTmdbRefusesIsNotSaved() {
+        val secrets = MemorySecrets()
+        val tmdb = access(secrets, "built-in")
+        assertFailsWith<CatalogKeyException> { tmdb.save("typo") }
+        assertFailsWith<CatalogException> { tmdb.save("offline") }
+        assertFailsWith<CatalogKeyException> { tmdb.save("bad") }
+        assertEquals(TmdbKeySource.BuiltIn, tmdb.source())
+        assertTrue(secrets.saved.isEmpty())
+
+        tmdb.reportKey(accepted = false)
+        assertTrue(tmdb.keyRefused)
+        tmdb.save("mine")
+        assertEquals(false, tmdb.keyRefused)
     }
 
     @Test

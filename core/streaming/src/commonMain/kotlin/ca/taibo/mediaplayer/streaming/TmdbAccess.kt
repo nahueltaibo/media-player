@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.engine.VideoCatalog
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlin.concurrent.Volatile
 import kotlin.jvm.Synchronized
 
 /** Where the TMDB key comes from, for Settings. Never the key itself. */
@@ -25,6 +26,16 @@ class TmdbAccess(
     /** Emits after the saved key changes. */
     val changed: SharedFlow<Unit> = _changed.asSharedFlow()
 
+    /** True once TMDB refused the key in use, until it takes one again. */
+    @Volatile
+    var keyRefused: Boolean = false
+        private set
+
+    /** What the last lookups learned of the key in use. */
+    fun reportKey(accepted: Boolean) {
+        keyRefused = !accepted
+    }
+
     val canSave get() = secrets.available
 
     fun source(): TmdbKeySource = when {
@@ -42,12 +53,18 @@ class TmdbAccess(
     }
 
     /**
-     * Saves [key], a v3 API key or a v4 read token, over the built-in one; blank goes back to
-     * the built-in key. Throws when the key store can't keep it.
+     * Saves [key], a v3 API key or a v4 read token, over the built-in one, once TMDB takes it;
+     * blank goes back to the built-in key. Throws, saving nothing, when TMDB refuses the key or
+     * can't be reached, or the key store can't keep it. Blocks on the network.
      */
+    @Synchronized
     fun save(key: String?) {
         check(secrets.available) { "This system has no secure key store for the app, so a TMDB key can't be saved." }
-        secrets.write(NAME, key?.trim()?.ifEmpty { null })
+        val clean = key?.trim()?.ifEmpty { null }
+        val checked = clean?.let { k -> open(k).also { it.checkKey() } }
+        secrets.write(NAME, clean)
+        if (clean != null) opened = clean to checked
+        keyRefused = false
         _changed.tryEmit(Unit)
     }
 

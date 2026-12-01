@@ -58,6 +58,9 @@ internal fun TmdbSection(tmdb: TmdbAccess) {
         style = AppTheme.type.body,
         color = c.text,
     )
+    if (tmdb.keyRefused) {
+        Text("TMDB refused this key, so nothing new is being named. Save a working key.", style = AppTheme.type.body, color = c.accentInk)
+    }
     if (tmdb.canSave) {
         OutlinedTextField(
             key, { key = it }, label = { Text("Your TMDB API key or read token") }, singleLine = true,
@@ -71,5 +74,5 @@ internal fun TmdbSection(tmdb: TmdbAccess) {
     } else {
         Text("This system has no key store the app can use, so a TMDB key can't be saved.", style = AppTheme.type.caption, color = c.muted)
     }
-    message?.let { Text(it, style = AppTheme.type.caption, color = c.muted) }
+    message?.let { Text(it, style = AppTheme.type.body, color = c.accentInk) }
 }

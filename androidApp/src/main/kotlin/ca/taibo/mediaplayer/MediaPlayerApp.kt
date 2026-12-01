@@ -92,7 +92,7 @@ class MediaPlayerApp : Application(), LibraryHost {
         val privacy = PrivacySettings(library, secrets)
         val catalogDir = File(noBackupFilesDir, "catalog").absolutePath
         tmdb = TmdbAccess(secrets, BuildConfig.TMDB_API_KEY) { openVideoCatalog(it, catalogDir) }
-        VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed).follow(scope)
+        VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()

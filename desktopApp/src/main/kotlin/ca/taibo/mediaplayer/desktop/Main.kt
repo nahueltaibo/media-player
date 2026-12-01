@@ -79,7 +79,7 @@ fun main() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val catalogDir = File(dataDir, "catalog").absolutePath
     val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
-    VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed).follow(scope)
+    VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
     val streaming = engine.getOrNull()?.let {
         val cache = MediaCache(library, it, files, System::currentTimeMillis)
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)

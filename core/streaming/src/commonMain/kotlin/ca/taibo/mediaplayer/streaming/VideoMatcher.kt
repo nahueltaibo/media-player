@@ -41,15 +41,21 @@ class VideoMatcher(
     /** Emits when matching should run again at once, as when the key changes. */
     private val wake: Flow<Unit> = emptyFlow(),
     private val retryMs: Long = 15 * 60_000L,
+    /** Told whether TMDB took the key after each pass that asked it something. */
+    private val onKey: (accepted: Boolean) -> Unit = {},
 ) {
     enum class Outcome { Done, NoCatalog, Unreachable, KeyRefused }
 
     fun follow(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
         merge(library.unmatchedVideos().map { }, wake).conflate().collect {
-            while (matchPending().let { it == Outcome.Unreachable || it == Outcome.KeyRefused }) {
+            while (matchPending().also(::report).let { it == Outcome.Unreachable || it == Outcome.KeyRefused }) {
                 withTimeoutOrNull(retryMs) { wake.first() }
             }
         }
+    }
+
+    private fun report(outcome: Outcome) {
+        if (outcome == Outcome.Done || outcome == Outcome.KeyRefused) onKey(outcome == Outcome.Done)
     }
 
     /** One pass over everything not matched yet. Blocks on the network. */

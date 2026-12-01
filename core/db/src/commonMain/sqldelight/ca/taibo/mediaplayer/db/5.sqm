@@ -8,8 +8,16 @@ ALTER TABLE item ADD COLUMN matched_at INTEGER;
 CREATE INDEX item_tmdb ON item(kind, tmdb_id);
 
 CREATE VIEW show_group AS
-SELECT s.id AS show_id, CASE WHEN s.tmdb_id IS NULL THEN s.id
-    ELSE (SELECT min(o.id) FROM item o WHERE o.kind = 'show' AND o.tmdb_id = s.tmdb_id) END AS group_id
+SELECT s.id AS show_id, CASE
+    WHEN s.tmdb_id IS NOT NULL THEN (SELECT min(o.id) FROM item o WHERE o.kind = 'show' AND o.tmdb_id = s.tmdb_id)
+    WHEN s.year IS NULL AND (
+        SELECT count(*) FROM item o WHERE o.kind = 'show' AND o.year IS NOT NULL AND lower(o.title) = lower(s.title)
+    ) = 1 THEN (
+        SELECT CASE WHEN o.tmdb_id IS NULL THEN o.id
+            ELSE (SELECT min(p.id) FROM item p WHERE p.kind = 'show' AND p.tmdb_id = o.tmdb_id) END
+        FROM item o WHERE o.kind = 'show' AND o.year IS NOT NULL AND lower(o.title) = lower(s.title)
+    )
+    ELSE s.id END AS group_id
 FROM item s WHERE s.kind = 'show';
 
 -- Show ids now carry the year the file names give, so every episode is read again once.

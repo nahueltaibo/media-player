@@ -35,10 +35,19 @@ CREATE INDEX item_parent ON item(parent_id, disc_number, season_number, number);
 CREATE INDEX item_kind ON item(kind, sort_title);
 CREATE INDEX item_tmdb ON item(kind, tmdb_id);
 
--- Shows TMDB matched to the same show are one show, listed under the lowest id: group_id.
+-- Shows TMDB matched to the same show are one show, listed under the lowest id: group_id. Until
+-- matched, a show named without a year joins the one dated show of that title, if just one.
 CREATE VIEW show_group AS
-SELECT s.id AS show_id, CASE WHEN s.tmdb_id IS NULL THEN s.id
-    ELSE (SELECT min(o.id) FROM item o WHERE o.kind = 'show' AND o.tmdb_id = s.tmdb_id) END AS group_id
+SELECT s.id AS show_id, CASE
+    WHEN s.tmdb_id IS NOT NULL THEN (SELECT min(o.id) FROM item o WHERE o.kind = 'show' AND o.tmdb_id = s.tmdb_id)
+    WHEN s.year IS NULL AND (
+        SELECT count(*) FROM item o WHERE o.kind = 'show' AND o.year IS NOT NULL AND lower(o.title) = lower(s.title)
+    ) = 1 THEN (
+        SELECT CASE WHEN o.tmdb_id IS NULL THEN o.id
+            ELSE (SELECT min(p.id) FROM item p WHERE p.kind = 'show' AND p.tmdb_id = o.tmdb_id) END
+        FROM item o WHERE o.kind = 'show' AND o.year IS NOT NULL AND lower(o.title) = lower(s.title)
+    )
+    ELSE s.id END AS group_id
 FROM item s WHERE s.kind = 'show';
 
 CREATE TABLE chapter (

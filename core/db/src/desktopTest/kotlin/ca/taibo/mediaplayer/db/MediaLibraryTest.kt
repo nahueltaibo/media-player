@@ -221,6 +221,22 @@ class MediaLibraryTest {
     }
 
     @Test
+    fun aShowNamedWithoutAYearJoinsTheOneDatedShowOfThatTitle() = runBlocking {
+        val dated = Show(MediaId("local:show:dated"), "Severance", 2022)
+        val bare = Show(MediaId("local:show:bare"), "severance")
+        val e1 = Episode(MediaId("local:ep:1"), "Good News About Hell", dated.id, 1, 1)
+        val e2 = Episode(MediaId("local:ep:2"), "Half Loop", bare.id, 1, 2)
+        listOf(dated, bare, e1, e2).forEach { library.upsert(it, 1) }
+
+        assertEquals(listOf(dated.id), library.shows().first().map { it.id })
+        assertEquals(listOf(e1.id, e2.id), library.episodesOf(bare.id).first().map { it.id })
+
+        // With two dated shows of that title, the bare one can't tell which, so all three list.
+        library.upsert(Show(MediaId("local:show:other"), "Severance", 1999), 2)
+        assertEquals(3, library.shows().first().size)
+    }
+
+    @Test
     fun continueWatchingAndUnwatchedFollowProgress() = runBlocking {
         val movie = Movie(MediaId("local:movie:1"), "Sintel", durationMs = 888_000)
         val show = Show(MediaId("local:show:1"), "Severance")

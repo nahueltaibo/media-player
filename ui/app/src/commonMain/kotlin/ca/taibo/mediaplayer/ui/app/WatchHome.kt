@@ -54,6 +54,7 @@ import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.playback.code
+import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.timeLeft
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
@@ -61,6 +62,7 @@ import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -151,6 +153,10 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
     val c = AppTheme.colors
     val saved = progress[item.id]
     val resumes = item is Playable && saved != null && !saved.played && saved.positionMs > 0
+    // A show plays what its page would: the unfinished episode, or else the next unwatched one.
+    val episodes by remember(item.id) { if (item is Show) services.library.episodesOf(item.id) else flowOf(emptyList()) }
+        .collectAsState(emptyList())
+    val next = if (item is Show) nextToWatch(episodes, progress) else null
     Box(
         Modifier.padding(horizontal = Space.screen, vertical = Space.s).fillMaxWidth().aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(12.dp)),
@@ -162,15 +168,23 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
             cardLine(item, saved)?.let { Text(it, style = AppTheme.type.caption, color = Color.White.copy(alpha = 0.8f)) }
             Button(
                 onClick = {
-                    when (item) {
-                        is Playable -> navigator.playVideo(item, if (resumes) saved?.positionMs ?: 0 else 0)
+                    when {
+                        item is Playable -> navigator.playVideo(item, if (resumes) saved?.positionMs ?: 0 else 0)
+                        next != null -> navigator.playVideo(next.episode, next.startMs)
                         else -> open(item, navigator)
                     }
                 },
                 modifier = Modifier.padding(top = Space.s),
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Text(if (resumes) "Resume" else if (item is Playable) "Play" else "Open")
+                Text(
+                    when {
+                        resumes -> "Resume"
+                        item is Playable -> "Play"
+                        next != null -> next.label
+                        else -> "Open"
+                    },
+                )
             }
         }
     }

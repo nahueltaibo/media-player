@@ -197,6 +197,18 @@ class LibraryScannerTest {
     }
 
     @Test
+    fun aPortraitClipIsNamedByItsHeight() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/phone.mp4")
+        addVideo("/videos/wide.mkv")
+        infos["/videos/phone.mp4"] = VideoInfo(durationMs = 10_000, width = 1080, height = 1920)
+        infos["/videos/wide.mkv"] = VideoInfo(durationMs = 10_000, width = 1920, height = 800)
+        videoScanner.scan()
+        val labels = library.movies().first().associate { it.title to it.quality?.resolution }
+        assertEquals(mapOf("phone" to "1080p", "wide" to "1080p"), labels)
+    }
+
+    @Test
     fun sidecarsAddedOrDeletedLaterFollowTheScan() = runTest {
         library.addFolder("/videos", 1)
         addVideo("/videos/clip.mkv")

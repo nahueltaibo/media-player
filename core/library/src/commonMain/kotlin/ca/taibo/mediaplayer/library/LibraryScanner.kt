@@ -122,8 +122,9 @@ class LibraryScanner(
         val file = entry.file
         val info = entry.info
         val name = parseVideoName((file.folders + file.name).joinToString("/"))
-        // A letterboxed 1920x800 film is still 1080p, so the width counts too.
-        val lines = listOfNotNull(info.height, info.width?.let { it * 9 / 16 }).maxOrNull()?.takeIf { it > 0 }
+        // A letterboxed 1920x800 film is still 1080p, so a landscape width counts too.
+        val (width, height) = info.width to info.height
+        val lines = (if (width != null && height != null && width > height) maxOf(height, width * 9 / 16) else height)?.takeIf { it > 0 }
         val quality = VideoQuality(lines ?: name.resolution, info.hdr || name.hdr, info.codec ?: name.codec)
             .takeIf { it.height != null || it.hdr || it.codec != null }
         val stamp = now()

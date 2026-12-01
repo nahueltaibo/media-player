@@ -1,5 +1,6 @@
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.file.RegularFileProperty
@@ -7,6 +8,7 @@ import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -44,6 +46,11 @@ abstract class FfmpegAndroidBuild : DefaultTask() {
 
     @get:Input abstract val abis: ListProperty<String>
 
+    /** Licence notices that must quote the build: its flags, the NDK version and minSdk. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val notices: ConfigurableFileCollection
+
     @get:Internal abstract val cacheDir: DirectoryProperty
 
     @get:OutputDirectory abstract val javaDir: DirectoryProperty
@@ -59,11 +66,14 @@ abstract class FfmpegAndroidBuild : DefaultTask() {
         }
         val root = cacheDir.get().asFile
         val cache = File(root, key)
-        val missing = abis.get().filterNot { File(cache, "jniLibs/$it/libffmpegJNI.so").exists() }
+        val missing = abis.get().filterNot {
+            File(cache, "jniLibs/$it/libffmpegJNI.so").exists() && File(cache, "flags/$it.txt").exists()
+        }
         if (missing.isNotEmpty() || !File(cache, "java").exists()) {
             run(cache, missing)
             root.listFiles()?.filter { it.name != key }?.forEach { it.deleteRecursively() }
         }
+        checkNotices(cache)
         fs.sync {
             from(File(cache, "java"))
             into(javaDir)
@@ -76,6 +86,17 @@ abstract class FfmpegAndroidBuild : DefaultTask() {
                     into(abi)
                 }
             }
+        }
+    }
+
+    private fun checkNotices(cache: File) {
+        val required = abis.get().flatMap { File(cache, "flags/$it.txt").readLines() }.filter { it.isNotBlank() }.toSet() +
+            listOf(ndkVersion.get(), "<target>${minSdk.get()}-")
+        for (notice in notices) {
+            // Notices may quote flags or wrap the link command with backslashes.
+            val text = notice.readText().replace("\\\n", " ").replace("\"", "").replace(Regex("\\s+"), " ")
+            val absent = required.filterNot { text.contains(it) }
+            if (absent.isNotEmpty()) throw GradleException("${notice.name} doesn't match the FFmpeg build; add: ${absent.joinToString(" ")}")
         }
     }
 

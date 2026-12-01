@@ -76,13 +76,18 @@ tar -xJf "$work/ffmpeg.tar.xz" -C "$work"
 src=$work/ffmpeg-$ffmpeg_version
 
 # Options from Media3's build_ffmpeg.sh, with everything but the needed decoders left out.
+# Gradle checks that the notices quote every flag here, from the flags/<abi>.txt files below.
 options=(
     --target-os=android --enable-static --disable-shared --disable-doc --disable-programs
     --disable-everything --disable-avdevice --disable-avformat --disable-swscale --disable-postproc
     --disable-avfilter --disable-symver --enable-swresample --disable-v4l2-m2m --disable-vulkan
-    --nm="$bin/llvm-nm" --ar="$bin/llvm-ar" --ranlib="$bin/llvm-ranlib" --strip="$bin/llvm-strip"
 )
 for d in "${decoders[@]}"; do options+=(--enable-decoder="$d"); done
+tools=(--nm="$bin/llvm-nm" --ar="$bin/llvm-ar" --ranlib="$bin/llvm-ranlib" --strip="$bin/llvm-strip")
+cflags=(-std=c++11 -O2 -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden
+    -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2)
+libs=(-lswresample -lavcodec -lavutil -landroid -llog -lm -static-libstdc++)
+ldflags=(-Wl,--gc-sections -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,--build-id=sha1 -Wl,-z,max-page-size=16384)
 
 for abi in "${abis[@]}"; do
     case $abi in
@@ -93,28 +98,27 @@ for abi in "${abis[@]}"; do
         x86) triple=i686-linux-android; arch=(--arch=x86 --cpu=i686 --disable-asm) ;;
         *) echo "Unknown ABI $abi" >&2; exit 1 ;;
     esac
+    abi_ldflags=()
+    [[ $abi == arm64-v8a ]] && abi_ldflags+=(-Wl,-Bsymbolic)
     prefix=$work/install/$abi
     mkdir -p "$work/build/$abi"
     (
         cd "$work/build/$abi"
-        "$src/configure" --prefix="$prefix" --cross-prefix="$bin/$triple$min_sdk-" "${arch[@]}" "${options[@]}" >/dev/null
+        "$src/configure" --prefix="$prefix" --cross-prefix="$bin/$triple$min_sdk-" "${arch[@]}" "${options[@]}" "${tools[@]}" >/dev/null
         grep -q '#define FFMPEG_LICENSE "LGPL' config.h || { echo "FFmpeg isn't configured LGPL-only" >&2; exit 1; }
         make -j"$jobs" >/dev/null
         make install-libs install-headers >/dev/null
     )
 
-    flags=()
-    [[ $abi == arm64-v8a ]] && flags+=(-Wl,-Bsymbolic)
     lib=$work/install/$abi/libffmpegJNI.so
-    "$bin/$triple$min_sdk-clang++" -std=c++11 -O2 -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden \
-        -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-        -I"$prefix/include" "$ext/jni/ffmpeg_jni.cc" -o "$lib" \
-        -L"$prefix/lib" -lswresample -lavcodec -lavutil -landroid -llog -lm -static-libstdc++ \
-        -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,--build-id=sha1 \
-        -Wl,-z,max-page-size=16384 ${flags[@]+"${flags[@]}"}
+    "$bin/$triple$min_sdk-clang++" "${cflags[@]}" -I"$prefix/include" "$ext/jni/ffmpeg_jni.cc" -o "$lib" \
+        -L"$prefix/lib" "${libs[@]}" "${ldflags[@]}" ${abi_ldflags[@]+"${abi_ldflags[@]}"}
     "$bin/llvm-strip" --strip-unneeded "$lib"
-    mkdir -p "$out/jniLibs/$abi"
+    mkdir -p "$out/jniLibs/$abi" "$out/flags"
+    printf '%s\n' "${options[@]}" "${arch[@]}" "${cflags[@]}" "${libs[@]}" "${ldflags[@]}" \
+        ${abi_ldflags[@]+"${abi_ldflags[@]}"} > "$out/flags/.$abi.txt.tmp"
     cp "$lib" "$out/jniLibs/$abi/.libffmpegJNI.so.tmp"
+    mv "$out/flags/.$abi.txt.tmp" "$out/flags/$abi.txt"
     mv "$out/jniLibs/$abi/.libffmpegJNI.so.tmp" "$out/jniLibs/$abi/libffmpegJNI.so"
     echo "Built $abi"
 done

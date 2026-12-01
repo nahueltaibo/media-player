@@ -28,6 +28,7 @@ val buildFfmpeg = tasks.register<FfmpegAndroidBuild>("buildFfmpeg") {
     media3Version.set(libs.versions.media3)
     minSdk.set(minSdkVersion)
     abis.set(providers.gradleProperty("rustAbis").map { it.split(",").map(String::trim) })
+    notices.from("src/main/assets/licenses/NOTICE.txt", rootProject.file("THIRD_PARTY_NOTICES.md"))
     cacheDir.set(rootProject.layout.projectDirectory.dir(".cache/ffmpeg"))
     javaDir.set(layout.buildDirectory.dir("generated/ffmpeg/java"))
     jniLibsDir.set(layout.buildDirectory.dir("generated/ffmpeg/jniLibs"))

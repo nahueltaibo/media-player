@@ -178,7 +178,7 @@ private fun BrowseChips(navigator: Navigator) {
 fun ScanProgress(scan: ScanState.Scanning) {
     val c = AppTheme.colors
     androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = Space.screen, vertical = Space.s)) {
-        Text("Reading your music: ${scan.read} of ${scan.toRead}", style = AppTheme.type.caption, color = c.muted)
+        Text("Reading your files: ${scan.read} of ${scan.toRead}", style = AppTheme.type.caption, color = c.muted)
         if (scan.toRead > 0) {
             LinearProgressIndicator(
                 progress = { scan.read.toFloat() / scan.toRead },

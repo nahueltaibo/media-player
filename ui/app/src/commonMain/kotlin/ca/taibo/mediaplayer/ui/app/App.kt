@@ -106,6 +106,7 @@ fun App(services: AppServices, about: List<String>) {
                 when {
                     route != null -> MusicPage(route, services, navigator, padding)
                     navigator.tab == Tab.Music -> MusicHome(services, navigator, padding, onSettings = { settingsOpen = true })
+                    navigator.tab == Tab.Watch -> WatchHome(services, navigator, padding, onSettings = { settingsOpen = true })
                     else -> ComingSoon(navigator.tab, padding, onSettings = { settingsOpen = true })
                 }
             }
@@ -134,11 +135,10 @@ private fun ComingSoon(tab: Tab, padding: PaddingValues, onSettings: () -> Unit)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item { ScreenHeader(tab.label, onSettings) }
         item {
-            val (title, body) = when (tab) {
-                Tab.Watch -> "Movies and shows" to "Posters, seasons and Continue watching will fill this page."
-                else -> "Podcasts and audiobooks" to "Subscriptions, new episodes and your books will fill this page."
-            }
-            EmptyState(tab.icon, title, body, Modifier.padding(top = Space.xxl))
+            EmptyState(
+                tab.icon, "Podcasts and audiobooks", "Subscriptions, new episodes and your books will fill this page.",
+                Modifier.padding(top = Space.xxl),
+            )
         }
     }
 }

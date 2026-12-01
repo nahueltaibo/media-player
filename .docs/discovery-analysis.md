@@ -1,11 +1,14 @@
 # Discovery and Playability Analysis
 
-The earlier sketch points the right way: discography gaps first, then similar artists, filtered by what `AlbumResolver` found. It needs four corrections before it works:
+Discovery uses two sources: **missing albums by artists the user already plays** (`artistAlbums`) and **ListenBrainz similar artists**. Neither gets to the screen on its own. Every candidate goes through torrent search and `AlbumResolver` first, and **only albums that play now are shown**. Search results only decide which albums are worth checking.
 
-- **Fix the leaks first.** Several lists and the Android Auto tree still show things that won't play. Discovery on top of that inherits the dead taps.
-- **Findings don't exist for cold albums.** `AlbumResolver` only runs when a user opens an album page or keeps it offline. A suggested album has no finding, so "filter through findings" filters out almost everything. A cheap "seeded" tier is needed.
-- **A found torrent never expires.** `resolve()` only retries misses. A swarm that died last month still counts as playable until a 20-second stall at play time.
-- **Most artist ids aren't MusicBrainz ids.** `CombinedCatalog` asks Deezer, then iTunes, and only falls back to MusicBrainz. Saved artists are mostly `dz:artist:…`, and local ones are `local:artist:<hash>` with no catalog id at all. ListenBrainz needs MBIDs, so Deezer's own related-artists endpoint is the cheaper first similar-artist source.
+That rule shapes the design:
+
+- **Fix the leaks first.** Several lists and the Android Auto tree still show things that won't play.
+- **Pre-resolve in the background.** `AlbumResolver` only runs when someone opens an album or keeps it offline, so a new candidate has no `Finding`. A small, budgeted resolver has to run before the row has anything to show.
+- **Keep suggestions out of the library.** `saveCatalogAlbum` plus a found torrent makes an album show under Albums today. Pre-resolving would fill the library with albums the user never picked.
+- **Give findings an expiry.** `resolve()` only retries misses. A found torrent counts as playable forever, even after its swarm dies.
+- **Map artists to MusicBrainz ids.** ListenBrainz is keyed by MBID. Most saved artists are `dz:artist:…` (Deezer answers first in `CombinedCatalog`), and local ones are `local:artist:<hash>` with no catalog id.
 
 ## Where Unplayable Music Shows Today
 
@@ -14,126 +17,146 @@ Commit `7cc251f` made `playableArtists`, `playableAlbums`, `playableTracks`, `re
 | Where | What leaks | Why |
 |---|---|---|
 | Catalog search (`CatalogPages.kt`) | Artists with no playable album | No check at all |
-| Catalog artist page | Every album, EP and single | No check; album opens to "Finding a source…" then maybe "Not found" |
+| Catalog artist page | Every album, EP and single | No check. The album opens to "Finding a source…", then maybe "Not found" |
 | Catalog album page | Tracks the torrent lacks (greyed) | `needed()` accepts a torrent matching 60% of tracks |
-| Library artist page | Albums opened but never found | `albumsByArtist`, `tracksByArtist` aren't filtered |
+| Library artist page | Albums opened but never found | `albumsByArtist` and `tracksByArtist` aren't filtered |
 | Library album page | Its unmatched tracks | `children` isn't filtered |
-| Liked, playlists, genres | Tracks with no source | `likedTracks`, `playlistTracks`, `tracksByGenre`, `genres` aren't filtered |
-| Local search (`MediaLibrary.search`) | Any saved catalog item | FTS query has no source check |
-| Android Auto (`LibraryTree.kt`) | All of the above, plus albums flagged playable | `artist|` uses `albumsBy`; `albumNode` sets `setIsPlayable(true)`; Liked, playlists and voice search are unfiltered |
+| Liked, playlists, genres | Tracks with no source | `likedTracks`, `playlistTracks`, `tracksByGenre` and `genres` aren't filtered |
+| Local search (`MediaLibrary.search`) | Any saved catalog item | The FTS query has no source check |
+| Android Auto (`LibraryTree.kt`) | All of the above, plus every album marked playable | `artist|` uses `albumsBy`, and `albumNode` sets `setIsPlayable(true)`. Liked, playlists and voice search aren't filtered |
 
 A `source` row also doesn't mean the item plays **now**:
 
-- **Dead swarm.** `kind = 'torrent'` means a torrent was chosen once. Peers leave. `StreamFollower.stalled()` only notices after 20 s of buffering, then `replace()` tries the next candidate.
-- **Wrong tracks.** `match()` pairs files by title, then by track number when file counts are close. A wrong pair plays the wrong song with nothing to catch it.
-- **Engine not loaded.** When `startStreaming` fails, `streaming` is null and `SourceResolver.playable()` returns null for torrent sources. The SQL lists still count them, so Recent and Albums show items that `QueueItems.items()` silently drops.
-- **Wi-Fi only on mobile data.** `StreamRules` pauses downloads. Torrent items still list as normal; only cached ones play.
-- **Privacy hold.** A `PrivacyMode.Hold` or a down kill switch blocks all traffic, same effect as a dead swarm.
-- **Android Auto blocking.** `QueueItems.items()` resolves every track up front. For an uncached torrent, `ensureAdded()` can block up to 60 s (`ADD_TIMEOUT_SECS`) per torrent, long enough for the car UI to give up.
+- **Dead swarm.** `kind = 'torrent'` means a torrent was chosen once. Peers leave. `StreamFollower.stalled()` only notices after 20 s of buffering. Then `replace()` tries the next candidate.
+- **Wrong tracks.** `match()` pairs files by title, then by track number when the file counts are close. A wrong pair plays the wrong song, and nothing catches it.
+- **Engine not loaded.** When `startStreaming` fails, `streaming` is null and `SourceResolver.playable()` returns null for torrent sources. The SQL lists still count them, so `QueueItems.items()` silently drops items the user can see.
+- **Wi-Fi only on mobile data.** `StreamRules` pauses downloads. Torrent items still look normal. Only cached ones play.
+- **Privacy hold.** `PrivacyMode.Hold` or a down kill switch blocks all traffic. The effect is the same as a dead swarm.
+- **Android Auto blocking.** `QueueItems.items()` resolves every track up front. For an uncached torrent, `ensureAdded()` can block for up to 60 s (`ADD_TIMEOUT_SECS`), long enough for the car UI to give up.
 
-## Making "Playable" a Cheap Check
+## The Two Sources
 
-### A confidence ladder
+### Missing albums by artists the user plays
 
-Store one tier per album (and derive tracks from it) instead of a found/missing flag.
+- **Seeds:** the top 10 artists by affinity. Affinity is plays with a 30-day half-life, plus weight for likes, playlist entries and kept albums.
+- **Candidates:** `artistAlbums(id)` minus albums already in the library. Releases come from MusicBrainz, Deezer or iTunes, depending on the id. `catalog.rs` caches the list for 7 days. Compare albums by normalized artist and title, not by id: a library album can be `dz:` while the same candidate is `mb:`.
+- **Hit rate:** high. Each seed artist's torrent search often returns a discography. Once one discography fits (the `collection:<artist>` setting), the artist's other albums are matched against a file list the app already has.
+- **Sent off the device:** artist ids to the catalog (browsing already does this) and artist and album names to Emberglow and the Internet Archive.
+- **Catch:** local artists have no catalog id. Map each one once by name through `searchArtists`. Store the mapping only on an exact normalized-name match; skip ambiguous names.
 
-| Tier | Meaning | How it's earned | Stays valid |
-|---|---|---|---|
-| **Local** | User or cached file on disk | `SourceResolver` already checks the file | Until the file is gone |
-| **Verified** | Torrent chosen and probed fast | Today's `AlbumResolver.save()` | 14 days, then **Stale** |
-| **Stale** | Verified, but not re-checked | Time | Shown, ranked lower, re-checked on Wi-Fi |
-| **Seeded** | Search found a live candidate, never opened | Title match or spanning discography with seeders or a web seed | 3 days |
-| **Unknown** | Never looked | — | — |
-| **Missing / Failed** | Searched, no fit / search failed | Existing `resolution` states | 24 h / 10 min (existing) |
+### ListenBrainz similar artists
 
-On top of the tier, a **now** check that costs nothing: engine loaded, privacy mode not holding, and not waiting for Wi-Fi. If any fails, only Local counts. That fixes the engine-missing and Wi-Fi leaks with no network at all.
+- **Seeds:** the top 5 artists by affinity that have an MBID.
+- **Lookup:** the labs `similar-artists` endpoint, which takes artist MBIDs and an algorithm name. Pin one algorithm and check that it still answers before each release. It's a labs API, so expect changes. No account or key is needed.
+- **Getting MBIDs:** `mb:` artists already have one. For `dz:`, `it:` and mapped local artists, search MusicBrainz by name (the slow half of `CombinedCatalog`, 1 request per second). Keep exact matches only and cache the result in the library.
+- **Candidates:** take the top 10 similar artists per seed, dropping duplicates and artists the user already plays (about 30 artists). Their albums come from MusicBrainz `artistAlbums`. The results are `mb:` ids, so no mapping is needed.
+- **Choosing albums:** a similar artist can have 100 release groups. Rank them by what search can provide. One artist-level torrent search shows which albums appear on their own or inside a discography. Check only those, plus "Album" over EP or single.
+- **Sent off the device:** the seed artists' MBIDs and the device's IP go to ListenBrainz. In effect, that's the user's top artists.
 
-Demotions: a stall reported by `StreamFollower` marks the album Stale and the candidate `Stalled` (it already does the latter). A play that succeeds refreshes `checked_at`, so heavy rotation never needs a background re-check.
-
-### What each step costs
-
-- **Seeded check.** One torrent search per artist, not per album: the bare artist query returns discographies that cover many albums, and Emberglow caches it for 10 minutes. Then one album-title query only for albums the artist query didn't cover. A few KB of JSON each.
-- **Remembered discography.** When a discography already fit one album (`collection:<artist>` setting), its file list is known once the torrent is added. Matching other albums against it is CPU only. This is the cheapest path to Verified-ish for whole discographies.
-- **Full resolve.** Up to 2 searches, up to 9 metadata opens (3 at a time, 30 s timeout each, so up to ~90 s), then an 8 s probe per fitting candidate. A fast probe pulls at least 1 MB (128 KB/s × 8 s). It also joins swarms, which exposes the device's IP to peers unless a privacy mode is on.
-- **Re-check of a Stale album.** Open metadata and count live peers, no data probe. Tens of KB and a few peer connections.
-
-### Background budget
-
-- Run pre-resolution only on unmetered networks. On Android, also only while charging; the app has no WorkManager today, so this needs the `work-runtime` dependency or a check in the existing app scope.
-- Cap it: about 10 full resolves and 30 seeded checks a day, top-ranked suggestions first.
-- Never run it while `PrivacyMode.Hold` is active, and never on mobile data, whatever the Wi-Fi-only setting says.
-- Searching for albums the user never opened sends their names to Emberglow and the Internet Archive. Say so in Settings and make background checks a toggle, on by default only for discography gaps.
-
-## Where Taste-Based Discovery Can Come From
-
-Taste signals already on the device: `play` rows (counted past half a track or 4 minutes), `liked`, playlist membership, `kept` collections, and genre tags on local files. Skips aren't recorded anywhere.
-
-Ranked by value for effort:
-
-1. **Discography gaps.** For the artists the user plays most, `artistAlbums()` minus albums already in the library. Highest hit rate, and the remembered-discography trick makes many of them nearly free to verify. Sends the artist id to Deezer, iTunes or MusicBrainz (already happens when browsing) plus torrent search queries. Catch: local artists have no catalog id. Map them once by name through `searchArtists`, which sends the name.
-2. **Skip tracking.** On-device only, nothing leaves. `PlayHistory` already sees every entry change; a change before ~30 s that wasn't a seek is a skip. Use it to demote artists and albums, and to hide suggestions the user keeps skipping. Small change, high value as a filter.
-3. **Deezer related artists.** `api.deezer.com/artist/{id}/related`, keyed by the `dz:` ids most artists already have. No key, same client as `web_catalog.rs`. Sends Deezer artist ids. Check Deezer's API terms before shipping.
-4. **ListenBrainz similar artists.** The labs `similar-artists` endpoint, keyed by MBID. Works directly for `mb:` artists; `dz:` and `it:` ones need an MBID lookup first (MusicBrainz URL relationship, 1 request per second). No account. Sends MBIDs. The endpoint lives under "labs", so expect it to change.
-5. **MusicBrainz tags.** `inc=tags+genres` on the artist, then artist search by tag. Noisy and slow at 1 request per second. Better as a tie-breaker than a source. Local genre tags (`genres()`) do the same job for local music with nothing sent.
-6. **ListenBrainz personal recommendations.** Needs an account and submitting listens, which sends the full play history off the device. Opt-in only, and last.
-
-## Ranking
-
-Rank first, then filter to playable, then show. Nothing reaches the screen in Unknown.
+## From Candidate to Shown Album
 
 ```mermaid
 flowchart TD
-    A[Seed artists<br/>plays, likes, playlists, kept, minus skips] --> B[Candidates<br/>discography gaps, related artists' albums]
-    B --> C[Score<br/>affinity × similarity × release type × novelty]
-    C --> D{Tier now?}
-    D -->|Local / Verified| E[Show, badge Ready]
-    D -->|Seeded / Stale| F[Show below Ready]
-    D -->|Unknown| G[Queue for background check]
-    D -->|Missing / Failed| H[Drop]
-    G --> D
+    A[Seeds<br/>top artists by affinity] --> B[Candidates<br/>gaps + similar artists' albums]
+    B --> C[Search check<br/>one torrent search per artist]
+    C -->|a live hit or<br/>a discography covers it| D[Pre-resolve queue<br/>best score first]
+    C -->|no hit| X[Drop, look again in 7 days]
+    D --> E[AlbumResolver.resolve]
+    E -->|chosen and probed fast| F[Verified: shown]
+    E -->|missing or failed| X
+    F -->|14 days pass, or a stall| G[Re-check]
+    G -->|peers answer| F
+    G -->|dead| H[Hidden, look for another torrent]
 ```
 
-- **Affinity** per artist: plays with a 30-day half-life, plus weight for likes, playlist entries and kept albums, minus skips.
-- **Similarity:** 1 for the same artist, the related-artist score otherwise.
-- **Release type:** album above EP above single, using `CatalogAlbum.kind`.
-- **Novelty:** drop albums already in the library or skipped twice; cap two suggestions per artist so one discography doesn't fill the row.
-- Background checks take candidates in score order, so the budget goes where it'll be shown.
+### Confidence needed to show an album
+
+| State | Shown? | How it's earned | How long it lasts |
+|---|---|---|---|
+| **Local** | Yes | User file or cached file on disk | Until the file is gone |
+| **Verified** | Yes | `AlbumResolver` chose a torrent and the 8 s probe was fast, or a play went fine | 14 days since the last probe or good play |
+| **Searched** | No, queued only | A live hit titled like the album, or a discography whose years span it | 3 days |
+| **Stale** | No | Verified, but past 14 days or after a stall | Until a re-check |
+| **Missing / Failed** | No | The current `resolution` states | 24 h / 10 min, as today |
+
+A "now" check sits on top, and it needs no network. If the engine isn't loaded, if the device is waiting for Wi-Fi, or if privacy is holding traffic, only Local albums show. Under Wi-Fi only on mobile data, the row quietly shrinks to cached albums instead of offering streams that would wait.
+
+The bar is Verified, not Searched, because search seeder counts are often stale. `AlbumResolver` already distrusts them for the same reason. An album also needs at least 80% of its tracks matched to be suggested, higher than `needed()`'s 60%. A suggestion with greyed-out tracks feels broken.
+
+### How many to pre-resolve
+
+- **Row target:** 10 albums, at most 2 per artist, with gaps and similar artists mixed by score.
+- **Candidate pool:** rebuilt once a day. About 10 gap seeds and 30 similar artists give a few hundred albums. That's cheap: catalog lists are cached, and MusicBrainz at 1 request per second takes under a minute for 40 artists.
+- **Search checks:** one torrent search per artist, at most 40 a day. One more album-title search runs only for top candidates the artist search didn't cover.
+- **Full resolves:** keep a pool of about 20 Searched candidates. Resolve at most 5 per run and 20 a day. `AlbumResolver` holds one lock, so they run one at a time, and a slow one can take ~2 minutes (up to 9 opens at 30 s, three at a time, plus probes).
+- **Refill trigger:** when fewer than 10 Verified suggestions remain, or when a re-check or a stall removes one.
+
+### When and on which network
+
+- **Unmetered only.** Use the same `unmetered` flow that `StreamRules` reads, whatever the Wi-Fi-only setting says. On desktop (`detectsMobileData = false`), treat the connection as unmetered, as `StreamRules` does.
+- **On Android, also while charging** when the app is in the background. The app has no WorkManager today, so Phase 1 runs only while the app process is alive and adds the dependency later.
+- **Not while streaming.** A probe pulls at least 1 MB (128 KB/s for 8 s) and competes with playback. Wait until `StreamFollower` has nothing playing.
+- **Not under `PrivacyMode.Hold`.** Respect the kill switch, and say in Settings that background checks join swarms and send album names to search services. Make them a toggle.
+- **Cost:** about 20 full resolves a day comes to 20–60 MB on Wi-Fi, plus search JSON and metadata.
+- **Clean up after probing.** `save()` keeps the chosen torrent in the engine, and `torrentsInUse` keeps it from eviction, so 20 suggestions would mean 20 torrents seeding and holding data. After a background resolve, call `streaming.remove()` (which deletes the probed data) and keep the `source` row and the stored link. `ensureAdded()` adds the torrent back when the user plays it.
+
+### When a shown album stops being available
+
+- **Before the user taps it:** re-check Verified suggestions after 10 days, so they rarely reach 14. A re-check opens metadata and counts live peers, with no data probe: tens of KB. If no peers answer, the album turns Stale, leaves the row at the next refresh (never while the user is looking at it), and the resolver tries its other candidates.
+- **When the user plays it and it stalls:** today's flow applies. After 20 s, `replace()` moves to the next candidate that fits. The stall also marks the album Stale. A good play refreshes Verified, so albums in heavy rotation never need a background re-check.
+- **When nothing else fits:** the album page shows "Not found" with Retry, as today. The suggestion is dropped, and the album returns as a candidate only after the normal 24 h retry and a fresh search check.
+- **When the device can't stream right now:** the "now" check hides streaming suggestions, so the row never offers something that would only wait.
+
+## Keeping Suggestions Out of the Library
+
+`AlbumResolver` needs the album and its tracks saved as items, because sources point at track ids. Once a torrent is found, `playableAlbums` lists the album under Albums and Music home as if the user had added it.
+
+Add a `suggestion` table (album id, origin, score, state, shown_at). Browse queries leave out albums that appear in it until the user engages: a play, a like, adding to a playlist, or keeping it offline. Engaging deletes the row, so the album joins the library on its own.
 
 ## Phased Plan
 
 ### Phase 0: stop the leaks
 
-- Filter `albumsByArtist`, `tracksByArtist`, `likedTracks`, `playlistTracks`, `tracksByGenre`, `genres` and `search` the way `playableAlbums` does. In the app, grey unplayable liked and playlist tracks rather than hide them, so likes don't seem to vanish. In the car, hide them.
-- Add the **now** check to `MediaLibrary`'s playable flows: count only local and cached sources when the engine is missing, downloads are paused for Wi-Fi, or privacy is holding.
-- `LibraryTree`: set `setIsPlayable` only for albums with a playable track; resolve queue items lazily so one cold torrent doesn't block the car.
+- Filter `albumsByArtist`, `tracksByArtist`, `likedTracks`, `playlistTracks`, `tracksByGenre`, `genres` and `search` the way `playableAlbums` does. In the app, grey unplayable liked and playlist tracks instead of hiding them, so likes don't seem to vanish. In the car, hide them.
+- Add the "now" check to the playable flows: when the engine is missing, downloads are paused for Wi-Fi, or privacy is holding, count only user and cached sources.
+- In `LibraryTree`, set `setIsPlayable` only for albums with a playable track, and resolve queue items lazily so one cold torrent doesn't block the car.
 - Files: `Media.sq`, `Collection.sq`, `MediaLibrary.kt`, `MusicPages.kt`, `LibraryTree.kt`, `QueueItems.kt`.
-- Risk: the now check needs `StreamRules` and privacy state inside DB queries; pass them as flags rather than coupling `core/db` to `core/streaming`.
+- Risk: the "now" check needs state from `StreamRules` and privacy. Pass it in as flags so `core/db` doesn't depend on `core/streaming`.
 
-### Phase 1: "More from artists you play" (smallest discovery slice)
+### Phase 1: missing albums, Verified only
 
-- Top 10 artists by affinity that have a catalog id. `artistAlbums()` each (cached 7 days), minus owned albums.
-- Tier each candidate with what's free: an existing finding, a remembered discography's file list, and one artist-level torrent search for Seeded.
-- Show only Local, Verified and Seeded on a new Music home row. Opening an album runs today's `resolve()`.
-- Files: new `core/streaming/.../Discovery.kt`, `MusicHome.kt`, `Stream.sq` plus `4.sqm` (tier and `probed_at` on `resolution`), `AlbumResolver.kt` (split the search and ranking step out of `search()` so Seeded can reuse `candidates()`).
-- Risk: Seeded is a guess; some will open to "Not found". Measure how often before widening it. Local-only artists get nothing until Phase 2 maps them.
+- Add the `suggestion` table and the browse-query exclusion.
+- Add `Discovery.kt`: seeds, the `artistAlbums` gaps, one search check per artist, and the remembered-discography match.
+- Add a pre-resolver: unmetered, not streaming, not on hold, while the app runs. It allows 5 resolves per run and 20 a day, removes each torrent after its probe, and enforces the 14-day expiry with stall demotion.
+- Add a Music home row with Verified and Local suggestions only.
+- Files: new `core/streaming/.../Discovery.kt` and `PreResolver.kt`; `AlbumResolver.kt` (split the search-and-rank step out of `search()` so the search check reuses `candidates()`; add a mode that drops the torrent after saving); `StreamFollower.kt` (report stalls); `Stream.sq` and `4.sqm` (`probed_at`, the `suggestion` table); `Media.sq`; `MusicHome.kt`; `MediaPlayerApp.kt`; desktop `Main.kt`; a toggle in `NetworkSettings.kt`.
+- Risks:
+  - The row may stay empty for the first hours. Show nothing rather than a placeholder.
+  - Emberglow's rate limit.
+  - Swarm joins expose the IP outside a privacy mode.
+  - Local artists get no gaps until Phase 2 maps them.
 
-### Phase 2: background checks and freshness
+### Phase 2: ListenBrainz similar artists
 
-- A budgeted worker that promotes top Seeded and Unknown candidates to Verified, and re-checks Stale ones.
-- Give Verified a 14-day life; feed stalls and successful plays back into `checked_at`.
-- Map local artists to catalog ids by name, stored in a new column or setting.
-- Files: `AlbumResolver.kt`, `StreamFollower.kt`, `Stream.sq` and a migration, `MediaPlayerApp.kt`, desktop `Main.kt`, `PrivacySection.kt` or `NetworkSettings.kt` for the toggle.
-- Risks: battery and data on Android, Emberglow's rate limit, swarm joins exposing the IP, and name mapping picking the wrong artist.
+- Map seed artists to MBIDs: `mb:` as is, others by an exact-name MusicBrainz search, cached. Local artists get a catalog id the same way, which also gives them gaps.
+- Add `similarArtists(mbid)`, a small ListenBrainz client next to `catalog.rs`, with the same response-size limits and cache as the MusicBrainz client.
+- Merge the new candidates into the Phase 1 pool with a similarity weight, choosing albums by what the artist-level search can provide.
+- Files: `catalog.rs` or a new `listenbrainz.rs`, `lib.rs` and the UniFFI bindings, `Streaming.kt` (`MusicCatalog.similarArtists`), `CombinedCatalog.kt`, `NativeStreaming.kt`, `Media.sq` and `5.sqm` (the stored MBID), `Discovery.kt`.
+- Risks:
+  - The labs endpoint may change or vanish.
+  - Name matching can pick the wrong artist, so keep exact matches only.
+  - Similar-artist lists skew toward popular artists, so cap two albums per artist.
+  - ListenBrainz learns the user's top artists.
 
-### Phase 3: related artists and skips
+### Phase 3: background and tuning
 
-- Record skips in a new `skip` table from `PlayHistory`.
-- Add `relatedArtists(id)` to `MusicCatalog`: Deezer for `dz:` ids, ListenBrainz for `mb:` ids. Their albums join the Phase 1 candidates with a similarity weight.
-- Files: `PlayHistory.kt`, `Playback.sq` plus migration, `web_catalog.rs`, `catalog.rs` (or a new ListenBrainz client) and the UniFFI bindings, `Streaming.kt`, `CombinedCatalog.kt`, `NativeStreaming.kt`, `Discovery.kt`.
-- Risks: third-party API terms and stability; related-artist lists skew popular, so cap per-artist and favour artists with Verified albums.
+- Add WorkManager on Android (unmetered and charging), so the pool refills while the app is closed.
+- Log how many Searched candidates become Verified, and how many Verified suggestions stall within 14 days. Use that to tune the pool size, the daily cap and the 80% track bar.
+- Files: `androidApp` build and `MediaPlayerApp.kt`, `PreResolver.kt`, `DiagnosticsPage.kt`.
 
-### Phase 4: tags and opt-in ListenBrainz
+## Later
 
-- MusicBrainz tags as a tie-breaker, and personal recommendations behind an explicit opt-in that explains listens leave the device.
-- Files: `catalog.rs`, a ListenBrainz client with token storage in `SecretStore`, Settings UI.
-- Risks: privacy, and very little gain until the user has a ListenBrainz history.
+- **Skip tracking.** Record early entry changes in `PlayHistory` as an on-device negative signal for affinity and suggestions.
+- **MusicBrainz tags.** A tie-breaker for ranking. Too noisy and slow as a source.
+- **ListenBrainz personal recommendations.** Needs an account and submitting listens, which sends the full play history off the device. Opt-in only.
+- **Deezer related artists.** A fallback for seeds with no MBID, keyed by the `dz:` ids most artists already have.

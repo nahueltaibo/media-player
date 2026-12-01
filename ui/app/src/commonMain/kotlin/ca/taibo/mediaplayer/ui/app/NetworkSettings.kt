@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.engine.UploadPolicy
 import ca.taibo.mediaplayer.streaming.Playable
+import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.RuleSettings
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -67,6 +68,27 @@ internal fun NetworkSettings(rules: StreamRules) {
     Choice(StreamRules.DOWNLOAD_LIMITS, settings.downloadLimitBps, ::speed) { change(settings.copy(downloadLimitBps = it)) }
     Text("Upload speed", style = AppTheme.type.body, color = c.text)
     Choice(StreamRules.UPLOAD_LIMITS, settings.uploadLimitBps, ::speed) { change(settings.copy(uploadLimitBps = it)) }
+}
+
+/** The switch for the background checks behind the For you row. */
+@Composable
+internal fun DiscoverySetting(discovery: PreResolver) {
+    val c = AppTheme.colors
+    val on by discovery.enabled.collectAsState()
+    val scope = rememberCoroutineScope()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Find albums for you", style = AppTheme.type.body, color = c.text)
+            Text(
+                "On Wi-Fi, while nothing plays, the app checks which albums by artists you play, and by similar " +
+                    "artists, can stream. It sends album names to torrent search services and your top artists to " +
+                    "ListenBrainz, and joins torrent swarms, which shows your IP address outside a privacy mode.",
+                style = AppTheme.type.caption,
+                color = c.muted,
+            )
+        }
+        Switch(checked = on, onCheckedChange = { scope.launch(Dispatchers.IO) { discovery.setEnabled(it) } })
+    }
 }
 
 @Composable

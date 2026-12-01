@@ -74,8 +74,24 @@ children:
 SELECT * FROM item WHERE parent_id = ?
 ORDER BY coalesce(disc_number, 0), coalesce(season_number, 0), coalesce(number, 0), sort_title;
 
-itemsOfKind:
-SELECT * FROM item WHERE kind = ? ORDER BY sort_title LIMIT :limit;
+-- Browsing lists only what can play: a catalog album opened but never found has no sources.
+playableTracks:
+SELECT * FROM item WHERE kind = 'track' AND id IN (SELECT item_id FROM source) ORDER BY sort_title;
+
+playableAlbums:
+SELECT * FROM item WHERE kind = 'album'
+    AND id IN (SELECT t.parent_id FROM item t JOIN source s ON s.item_id = t.id WHERE t.kind = 'track')
+ORDER BY sort_title;
+
+-- An artist plays through their own tracks or through albums credited to them.
+playableArtists:
+SELECT * FROM item WHERE kind = 'artist' AND id IN (
+    SELECT t.subtitle_id FROM item t JOIN source s ON s.item_id = t.id WHERE t.kind = 'track'
+    UNION
+    SELECT a.subtitle_id FROM item a JOIN item t ON t.parent_id = a.id JOIN source s ON s.item_id = t.id
+    WHERE a.kind = 'album' AND t.kind = 'track'
+)
+ORDER BY sort_title;
 
 deleteItem:
 DELETE FROM item WHERE id = ?;

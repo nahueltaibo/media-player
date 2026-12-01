@@ -11,6 +11,8 @@ import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -85,6 +87,7 @@ class MediaLibraryTest {
         val song = track(1, "Come Together")
         library.upsert(movie, 1)
         library.upsert(song, 1)
+        library.addSource(song.id, StoredSource(MediaSource.UserFile("/music/1.mp3"), 1, pinned = false, addedAtMs = 1))
         library.saveProgress(movie.id, PlaybackProgress(60_000, 888_000, played = false, updatedAtMs = 10))
         library.recordPlay(movie.id, 10)
         library.recordPlay(song.id, 20)
@@ -98,6 +101,24 @@ class MediaLibraryTest {
         assertEquals(listOf(torrent), library.sources(movie.id))
         library.removeSource(movie.id, torrent.source)
         assertTrue(library.sources(movie.id).isEmpty())
+    }
+
+    @Test
+    fun browsingAndHistoryHideWhatHasNoSource() = runBlocking {
+        val found = track(1, "Come Together")
+        val missing = track(2, "Something")
+        val unfound = Artist(MediaId("mb:dread"), "Dread Mar I")
+        val unfoundAlbum = Album(MediaId("mb:dread:album"), "Transparente", unfound.id, unfound.title)
+        val unfoundTrack = Track(MediaId("mb:dread:t1"), "Tú sin mí", unfound.id, unfound.title, unfoundAlbum.id, unfoundAlbum.title)
+        listOf(beatles, abbeyRoad, found, missing, unfound, unfoundAlbum, unfoundTrack).forEach { library.upsert(it, 1) }
+        library.addSource(found.id, StoredSource(MediaSource.TorrentFile("08ada5a7", 0), 1, pinned = false, addedAtMs = 1))
+        listOf(found, missing, unfoundTrack).forEach { library.recordPlay(it.id, 1) }
+
+        assertEquals(listOf(beatles), library.artists().first())
+        assertEquals(listOf(abbeyRoad), library.albums().first())
+        assertEquals(listOf(found), library.tracks().first())
+        assertEquals(listOf(found.id), library.recentlyPlayed().map { it.id })
+        assertEquals(listOf(found.id), library.mostPlayed(MediaKind.Music).first().map { it.id })
     }
 
     @Test

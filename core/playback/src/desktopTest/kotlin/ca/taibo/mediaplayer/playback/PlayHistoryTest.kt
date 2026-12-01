@@ -1,7 +1,9 @@
 package ca.taibo.mediaplayer.playback
 
+import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,6 +21,7 @@ class PlayHistoryTest {
     @Test
     fun countsOnceAtHalfway() {
         library.upsert(song, 1)
+        library.addSource(song.id, StoredSource(MediaSource.UserFile("/music/song.mp3"), 1, pinned = false, addedAtMs = 1))
         assertFalse(history.onState(at(50_000)))
         assertTrue(history.onState(at(100_000)))
         assertFalse(history.onState(at(150_000)))

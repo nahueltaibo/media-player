@@ -54,6 +54,7 @@ INSERT INTO play(item_id, played_at) VALUES (?, ?);
 recentlyPlayed:
 SELECT item.* FROM item
 JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p ON p.item_id = item.id
+WHERE item.kind != 'track' OR item.id IN (SELECT item_id FROM source)
 ORDER BY p.last DESC
 LIMIT :limit;
 
@@ -61,7 +62,7 @@ mostPlayed:
 SELECT item.* FROM item
 JOIN (SELECT item_id, count(*) AS plays, max(played_at) AS last FROM play GROUP BY item_id) p
     ON p.item_id = item.id
-WHERE item.kind = :kind
+WHERE item.kind = :kind AND (item.kind != 'track' OR item.id IN (SELECT item_id FROM source))
 ORDER BY p.plays DESC, p.last DESC
 LIMIT :limit;
 

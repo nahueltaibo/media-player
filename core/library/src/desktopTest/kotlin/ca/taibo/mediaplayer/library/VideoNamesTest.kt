@@ -63,6 +63,13 @@ class VideoNamesTest {
     }
 
     @Test
+    fun anEpisodeTakesItsShowsYearFromTheFolder() {
+        assertEquals(2005, parseVideoName("Doctor Who (2005)/Season 1/Doctor.Who.S01E01.mkv").year)
+        assertEquals(1963, parseVideoName("Doctor Who (1963)/Doctor Who - 1x01.mkv").year)
+        assertEquals(null, parseVideoName("Torchwood (2006)/Doctor.Who.S01E01.mkv").year)
+    }
+
+    @Test
     fun anEpisodeWithoutAShowNameStillParses() {
         val name = parseVideoName("S01E01.mkv")
         assertTrue(name.isEpisode)

@@ -132,15 +132,16 @@ class LibraryScanner(
         val season = name.season
         val number = name.episode
         val item: Playable = if (season != null && number != null) {
-            val showKey = key(name.title.lowercase())
-            val showId = MediaId("local:show:$showKey")
+            // Same-named shows of different years stay apart; TMDB matching joins a show split across names.
+            val show = listOfNotNull(name.title.lowercase(), name.year).joinToString("|")
+            val showId = MediaId("local:show:${key(show)}")
             val id = MediaId("local:episode:$fileKey")
             val still = entry.still
             val existing = library.item(showId) as? Show
             // The show's poster is the first episode still found for it, kept across scans.
             val poster = posters[showId] ?: (existing?.artworkUrl ?: still).also { posters[showId] = it }
             library.upsert(Show(showId, existing?.title ?: name.title, name.year ?: existing?.year, artworkUrl = poster), stamp)
-            library.upsert(Season(MediaId("local:season:${key("${name.title.lowercase()}|$season")}"), showId, season), stamp)
+            library.upsert(Season(MediaId("local:season:${key("$show|$season")}"), showId, season), stamp)
             Episode(
                 id, name.episodeTitle ?: "Episode $number", showId, season, number, info.durationMs, still,
                 showTitle = existing?.title ?: name.title, quality = quality,

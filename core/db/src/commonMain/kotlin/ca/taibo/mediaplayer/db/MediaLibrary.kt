@@ -16,6 +16,7 @@ import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.model.VideoQuality
 import app.cash.sqldelight.Query
 import app.cash.sqldelight.coroutines.asFlow
@@ -128,6 +129,20 @@ data class ArtistSignals(
     val keptAlbums: Map<MediaId, Long>,
 )
 
+/** What TMDB says about one movie, show, season or episode. */
+data class VideoMatch(
+    val tmdbId: Long,
+    val title: String,
+    val year: Int? = null,
+    val overview: String? = null,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val cast: List<String> = emptyList(),
+)
+
+/** A local episode of a show matched to TMDB show [showTmdbId]. */
+data class EpisodeToMatch(val id: MediaId, val showId: MediaId, val season: Int, val number: Int, val showTmdbId: Long)
+
 /** A cached file, with when it was last played, or cached if never. */
 data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
 
@@ -232,13 +247,48 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun seasonsOf(show: MediaId): Flow<List<Season>> = media.seasonsOf(show.value).listFlow()
 
     fun episodesOf(show: MediaId, season: Int): Flow<List<Episode>> =
-        media.episodesOf(show.value, season.toLong()).listFlow()
+        media.episodesOf(season.toLong(), show.value).listFlow()
 
     /** Every episode of [show], by season and number. */
     fun episodesOf(show: MediaId): Flow<List<Episode>> = media.showEpisodes(show.value).listFlow()
 
     /** Movies not watched, and shows with an episode not watched. */
     fun unwatchedVideos(): Flow<List<CatalogItem>> = media.unwatchedVideos().listFlow()
+
+    // TMDB matching.
+
+    /** Movies and shows never matched, then misses last tried before [retryBeforeMs]. */
+    fun videosToMatch(retryBeforeMs: Long): List<VideoItem> =
+        media.videosToMatch(retryBeforeMs).executeAsList().map { it.toItem() as VideoItem }
+
+    /** Episodes of matched shows still to fill in. */
+    fun episodesToMatch(): List<EpisodeToMatch> = media.episodesToMatch().executeAsList().mapNotNull {
+        val show = it.show_tmdb_id ?: return@mapNotNull null
+        EpisodeToMatch(MediaId(it.id), MediaId(requireNotNull(it.parent_id)), it.season_number?.toInt() ?: 0, it.number?.toInt() ?: 0, show)
+    }
+
+    /** Emits whenever the number of videos never matched changes, as a scan adds some. */
+    fun unmatchedVideos(): Flow<Long> = media.unmatchedVideos().asFlow().mapToOne(Dispatchers.Default)
+
+    /**
+     * Saves what TMDB says about a movie, show or episode. Its title, year and overview then
+     * survive rescans; [VideoMatch.year] of null keeps the file's.
+     */
+    fun saveVideoMatch(id: MediaId, match: VideoMatch, atMs: Long) = media.setVideoMatch(
+        match.tmdbId, match.title, sortTitle(match.title), match.year?.toLong(), match.overview, match.posterUrl,
+        match.backdropUrl, castColumn(match.cast), atMs, id.value,
+    )
+
+    /** Records that TMDB was asked about [id] and had nothing. */
+    fun saveNoVideoMatch(id: MediaId, atMs: Long) = media.setNoVideoMatch(atMs, id.value)
+
+    /** Saves TMDB's season [number] onto [show]'s season row; [VideoMatch.backdropUrl] and cast are unused. */
+    fun saveSeasonMatch(show: MediaId, number: Int, match: VideoMatch, atMs: Long) = media.setSeasonMatch(
+        match.tmdbId, match.title, sortTitle(match.title), match.overview, match.posterUrl, atMs, show.value, number.toLong(),
+    )
+
+    /** Renames the show on [show]'s episode cards. */
+    fun setShowTitleOfEpisodes(show: MediaId, title: String) = media.setShowTitleOfEpisodes(title, show.value)
 
     /** Unfinished movies and episodes, last watched first. */
     fun continueWatching(limit: Long = 20): Flow<List<Playable>> = playback.continueWatching(limit).listFlow()
@@ -632,12 +682,19 @@ class MediaLibrary(private val db: MediaDatabase) {
                 id, title, subtitleId, subtitle, parent, parent_title, number?.toInt(), disc_number?.toInt(),
                 genre, duration, artwork_url,
             )
-            MOVIE -> Movie(id, title, year?.toInt(), overview, duration, artwork_url, VideoQuality.parse(genre))
-            SHOW -> Show(id, title, year?.toInt(), overview, artwork_url)
-            SEASON -> Season(id, requireNotNull(parent), number?.toInt() ?: 0, title, artwork_url)
+            MOVIE -> Movie(
+                id, title, year?.toInt(), overview, duration, artwork_url, VideoQuality.parse(genre),
+                tmdb_id, poster_url, backdrop_url, castOf(cast_names),
+            )
+            SHOW -> Show(id, title, year?.toInt(), overview, artwork_url, tmdb_id, poster_url, backdrop_url, castOf(cast_names))
+            SEASON -> Season(
+                id, requireNotNull(parent), number?.toInt() ?: 0, title, artwork_url, overview, tmdb_id, poster_url, backdrop_url,
+                castOf(cast_names),
+            )
             EPISODE -> Episode(
                 id, title, requireNotNull(parent), season_number?.toInt() ?: 0, number?.toInt() ?: 0, duration,
-                artwork_url, parent_title, VideoQuality.parse(genre),
+                artwork_url, parent_title, VideoQuality.parse(genre), overview, tmdb_id, poster_url, backdrop_url,
+                castOf(cast_names),
             )
             PODCAST -> Podcast(id, title, subtitle, feed_url, artwork_url)
             PODCAST_EPISODE -> PodcastEpisode(
@@ -678,6 +735,12 @@ class MediaLibrary(private val db: MediaDatabase) {
             .takeIf { it.isNotEmpty() }
             ?.joinToString(" ") { "${it.lowercase()}*" }
 
+        // Names hold no newlines, so one column keeps the list in order.
+        fun castOf(names: String?): List<String> = names?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+
+        fun castColumn(cast: List<String>): String? =
+            cast.map { it.replace('\n', ' ').trim() }.filter { it.isNotEmpty() }.joinToString("\n").ifEmpty { null }
+
         /** Sorts "The Beatles" under B, as music and video apps do. */
         fun sortTitle(title: String): String {
             val lower = title.trim().lowercase()
@@ -703,11 +766,15 @@ class MediaLibrary(private val db: MediaDatabase) {
                 enclosure: String? = null,
                 published: Long? = null,
                 sort: String = sortTitle(title),
-            ) = Item(
-                id.value, kind, title, subtitle, subtitleId?.value, parent?.value, parentTitle, sort,
-                number?.toLong(), disc?.toLong(), season?.toLong(), year?.toLong(), genre, duration, artworkUrl,
-                overview, feed, enclosure, published, nowMs,
-            )
+            ): Item {
+                val video = this as? VideoItem
+                return Item(
+                    id.value, kind, title, subtitle, subtitleId?.value, parent?.value, parentTitle, sort,
+                    number?.toLong(), disc?.toLong(), season?.toLong(), year?.toLong(), genre, duration, artworkUrl,
+                    overview, feed, enclosure, published, nowMs,
+                    video?.tmdbId, video?.posterUrl, video?.backdropUrl, video?.cast?.let(::castColumn), null,
+                )
+            }
             return when (this) {
                 is Artist -> row(ARTIST)
                 is Album -> row(ALBUM, subtitle = artistName, subtitleId = artistId, parent = artistId, year = year)
@@ -717,10 +784,10 @@ class MediaLibrary(private val db: MediaDatabase) {
                 )
                 is Movie -> row(MOVIE, year = year, duration = durationMs, overview = overview, genre = quality?.token())
                 is Show -> row(SHOW, year = year, overview = overview)
-                is Season -> row(SEASON, parent = showId, number = number)
+                is Season -> row(SEASON, parent = showId, number = number, overview = overview)
                 is Episode -> row(
                     EPISODE, parent = showId, parentTitle = showTitle, number = episodeNumber, season = seasonNumber,
-                    duration = durationMs, genre = quality?.token(),
+                    duration = durationMs, genre = quality?.token(), overview = overview,
                 )
                 is Podcast -> row(PODCAST, subtitle = author, feed = feedUrl)
                 is PodcastEpisode -> row(

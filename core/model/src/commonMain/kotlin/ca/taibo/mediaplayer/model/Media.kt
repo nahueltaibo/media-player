@@ -96,15 +96,37 @@ data class VideoQuality(val height: Int? = null, val hdr: Boolean = false, val c
     }
 }
 
+/**
+ * What TMDB says about a movie, show, season or episode once matched. [artworkUrl] stays the
+ * frame grabbed from the file, the fallback when there is no [posterUrl] or [backdropUrl].
+ */
+sealed interface VideoItem : CatalogItem {
+    val tmdbId: Long?
+    val overview: String?
+
+    /** Portrait, 2:3. */
+    val posterUrl: String?
+
+    /** Landscape, 16:9: a backdrop, or an episode's still. */
+    val backdropUrl: String?
+
+    /** Actors, leads first. */
+    val cast: List<String>
+}
+
 data class Movie(
     override val id: MediaId,
     override val title: String,
     val year: Int? = null,
-    val overview: String? = null,
+    override val overview: String? = null,
     override val durationMs: Long? = null,
     override val artworkUrl: String? = null,
     val quality: VideoQuality? = null,
-) : Playable {
+    override val tmdbId: Long? = null,
+    override val posterUrl: String? = null,
+    override val backdropUrl: String? = null,
+    override val cast: List<String> = emptyList(),
+) : Playable, VideoItem {
     override val kind get() = MediaKind.Video
 }
 
@@ -112,9 +134,13 @@ data class Show(
     override val id: MediaId,
     override val title: String,
     val year: Int? = null,
-    val overview: String? = null,
+    override val overview: String? = null,
     override val artworkUrl: String? = null,
-) : CatalogItem
+    override val tmdbId: Long? = null,
+    override val posterUrl: String? = null,
+    override val backdropUrl: String? = null,
+    override val cast: List<String> = emptyList(),
+) : VideoItem
 
 data class Season(
     override val id: MediaId,
@@ -122,7 +148,12 @@ data class Season(
     val number: Int,
     override val title: String = "Season $number",
     override val artworkUrl: String? = null,
-) : CatalogItem
+    override val overview: String? = null,
+    override val tmdbId: Long? = null,
+    override val posterUrl: String? = null,
+    override val backdropUrl: String? = null,
+    override val cast: List<String> = emptyList(),
+) : VideoItem
 
 data class Episode(
     override val id: MediaId,
@@ -135,7 +166,13 @@ data class Episode(
     /** The show's name, so an episode card can say which show it's from. */
     val showTitle: String? = null,
     val quality: VideoQuality? = null,
-) : Playable {
+    override val overview: String? = null,
+    override val tmdbId: Long? = null,
+    override val posterUrl: String? = null,
+    override val backdropUrl: String? = null,
+    /** Guest stars. */
+    override val cast: List<String> = emptyList(),
+) : Playable, VideoItem {
     override val kind get() = MediaKind.Video
 }
 

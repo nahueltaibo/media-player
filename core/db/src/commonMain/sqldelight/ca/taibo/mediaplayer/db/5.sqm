@@ -1,0 +1,16 @@
+-- M4 to S5: TMDB matches of movies, shows, seasons and episodes.
+ALTER TABLE item ADD COLUMN tmdb_id INTEGER;
+ALTER TABLE item ADD COLUMN poster_url TEXT;
+ALTER TABLE item ADD COLUMN backdrop_url TEXT;
+ALTER TABLE item ADD COLUMN cast_names TEXT;
+ALTER TABLE item ADD COLUMN matched_at INTEGER;
+
+CREATE INDEX item_tmdb ON item(kind, tmdb_id);
+
+CREATE VIEW show_group AS
+SELECT s.id AS show_id, CASE WHEN s.tmdb_id IS NULL THEN s.id
+    ELSE (SELECT min(o.id) FROM item o WHERE o.kind = 'show' AND o.tmdb_id = s.tmdb_id) END AS group_id
+FROM item s WHERE s.kind = 'show';
+
+-- Show ids now carry the year the file names give, so every episode is read again once.
+DELETE FROM scanned_file WHERE track_id LIKE 'local:episode:%';

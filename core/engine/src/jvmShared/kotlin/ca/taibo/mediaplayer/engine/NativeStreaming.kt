@@ -168,6 +168,8 @@ private class NativeVideoCatalog(private val tmdb: TmdbCatalog) : VideoCatalog {
 
     override fun trending(kind: VideoKind) = catalogCall { tmdb.trending(kind.toFfi()).map { it.toHit() } }
 
+    override fun checkKey() = catalogCall { tmdb.checkKey() }
+
     override fun externalIds(kind: VideoKind, id: Long) = catalogCall {
         val ids = tmdb.externalIds(kind.toFfi(), id.toULong())
         ExternalIds(ids.imdbId, ids.tvdbId?.toLong())
@@ -199,7 +201,9 @@ private fun <T> catalogCall(block: () -> T): T = try {
     block()
 } catch (e: FfiCatalogException) {
     throw when (e) {
-        is FfiCatalogException.Refused -> CatalogException(e.reason)
+        is FfiCatalogException.Refused -> CatalogRefusedException(e.reason)
+        is FfiCatalogException.NotFound -> CatalogRefusedException(e.reason)
+        is FfiCatalogException.KeyRefused -> CatalogKeyException(e.reason)
         is FfiCatalogException.Failed -> CatalogException(e.reason)
         is FfiCatalogException.Superseded -> CatalogSupersededException()
     }

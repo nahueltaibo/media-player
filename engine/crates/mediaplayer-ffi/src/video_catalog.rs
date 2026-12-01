@@ -307,6 +307,12 @@ fn refused(reason: &str) -> CatalogError {
     }
 }
 
+fn bad_key(reason: &str) -> CatalogError {
+    CatalogError::KeyRefused {
+        reason: reason.to_owned(),
+    }
+}
+
 fn year(date: Option<&str>) -> Option<i32> {
     date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok())
 }
@@ -503,10 +509,10 @@ impl Auth {
     fn of(key: &str) -> Result<Self, CatalogError> {
         let key = key.trim();
         if key.is_empty() {
-            return Err(refused("There's no TMDB key. Add one in Settings."));
+            return Err(bad_key("There's no TMDB key. Add one in Settings."));
         }
         if key.len() > 1024 || !key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(refused("That isn't a TMDB key."));
+            return Err(bad_key("That isn't a TMDB key."));
         }
         // A JWT is three base64url parts joined by dots; a v3 key is 32 hex digits.
         if key.split('.').count() == 3 {
@@ -588,7 +594,7 @@ impl TmdbCatalog {
     ///
     /// # Errors
     ///
-    /// [`CatalogError::Refused`] for an empty or malformed key, [`CatalogError::Failed`] if
+    /// [`CatalogError::KeyRefused`] for an empty or malformed key, [`CatalogError::Failed`] if
     /// the HTTP client can't start.
     #[uniffi::constructor]
     pub fn new(api_key: String, cache_dir: Option<String>) -> Result<Arc<Self>, CatalogError> {
@@ -599,6 +605,17 @@ impl TmdbCatalog {
             TIMEOUT,
             cache_dir.map(PathBuf::from),
         )
+    }
+
+    /// Asks TMDB, skipping the cache, whether it takes the key.
+    ///
+    /// # Errors
+    ///
+    /// [`CatalogError::KeyRefused`] when it doesn't, [`CatalogError::Failed`] when TMDB
+    /// doesn't answer.
+    pub fn check_key(&self) -> Result<(), CatalogError> {
+        let url = self.address("authentication", &[])?;
+        self.runtime.block_on(self.fetch(&url)).map(|_| ())
     }
 
     /// Drops any search still queued or waiting for an answer.
@@ -668,8 +685,9 @@ impl TmdbCatalog {
     ///
     /// # Errors
     ///
-    /// [`CatalogError::Refused`] for id 0, [`CatalogError::Failed`] when TMDB doesn't answer
-    /// or doesn't know the movie.
+    /// [`CatalogError::Refused`] for id 0, [`CatalogError::NotFound`] when TMDB doesn't know
+    /// the movie, [`CatalogError::KeyRefused`] when it refuses the key, [`CatalogError::Failed`]
+    /// when it doesn't answer.
     pub fn movie(&self, id: u64) -> Result<MovieDetail, CatalogError> {
         let id = check_id(id)?;
         let json: MovieJson = self.get(
@@ -899,10 +917,12 @@ impl TmdbCatalog {
             .map_err(|e| Miss::of(&e))?;
         match response.status().as_u16() {
             200 => read_body(response).await,
-            401 => Err(Miss::Final(refused(
+            401 => Err(Miss::Final(bad_key(
                 "TMDB refused the key. Check it in Settings.",
             ))),
-            404 => Err(Miss::Final(failed("The catalog doesn't know that item."))),
+            404 => Err(Miss::Final(CatalogError::NotFound {
+                reason: "The catalog doesn't know that item.".to_owned(),
+            })),
             429 => {
                 let after = response
                     .headers()
@@ -938,6 +958,7 @@ mod tests {
             "trending_movie" => include_str!("../testdata/tmdb/trending_movie.json"),
             "trending_tv" => include_str!("../testdata/tmdb/trending_tv.json"),
             "external_ids" => include_str!("../testdata/tmdb/external_ids.json"),
+            "authentication" => include_str!("../testdata/tmdb/authentication.json"),
             _ => include_str!("../testdata/tmdb/not_found.json"),
         }
     }
@@ -956,6 +977,7 @@ mod tests {
             "/3/tv/57243/season/1" => "season",
             "/3/trending/movie/week" => "trending_movie",
             "/3/trending/tv/week" => "trending_tv",
+            "/3/authentication" => "authentication",
             _ => return (404, fixture("not_found")),
         };
         (200, fixture(name))
@@ -1107,7 +1129,7 @@ mod tests {
         let (api, _) = stub(|_| Duration::ZERO);
         assert!(matches!(
             quick(api, V3, None).movie(1),
-            Err(CatalogError::Failed { .. })
+            Err(CatalogError::NotFound { .. })
         ));
     }
 
@@ -1162,13 +1184,26 @@ mod tests {
     }
 
     #[test]
+    fn a_good_key_checks_out_past_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (api, seen) = stub(|_| Duration::ZERO);
+        let catalog = quick(api, V3, Some(dir.path().to_owned()));
+        catalog.check_key().unwrap();
+        catalog.check_key().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
     fn keys_are_told_apart_by_shape() {
         assert!(matches!(Auth::of(V3), Ok(Auth::Key(_))));
         assert!(matches!(Auth::of(&format!(" {V4}\n")), Ok(Auth::Bearer(_))));
-        assert!(matches!(Auth::of("  "), Err(CatalogError::Refused { .. })));
+        assert!(matches!(
+            Auth::of("  "),
+            Err(CatalogError::KeyRefused { .. })
+        ));
         assert!(matches!(
             Auth::of("a key"),
-            Err(CatalogError::Refused { .. })
+            Err(CatalogError::KeyRefused { .. })
         ));
         assert!(TmdbCatalog::new(String::new(), None).is_err());
     }
@@ -1286,7 +1321,12 @@ mod tests {
                 );
             }
         });
-        let why = quick(api, V3, None).movie(603).unwrap_err();
-        assert!(why.to_string().contains("refused the key"), "{why}");
+        let catalog = quick(api, V3, None);
+        let why = catalog.movie(603).unwrap_err();
+        assert!(matches!(why, CatalogError::KeyRefused { .. }), "{why}");
+        assert!(matches!(
+            catalog.check_key(),
+            Err(CatalogError::KeyRefused { .. })
+        ));
     }
 }

@@ -140,6 +140,12 @@ open class CatalogException(message: String) : Exception(message)
 /** A newer search replaced this one before it was answered. Not an error to show. */
 class CatalogSupersededException : CatalogException("A newer search replaced this one.")
 
+/** The query or id isn't one the catalog takes, or it doesn't know the item: asking again won't help. */
+class CatalogRefusedException(message: String) : CatalogException(message)
+
+/** The service refused the key, or there is none. */
+class CatalogKeyException(message: String) : CatalogException(message)
+
 /** The online music catalog. Calls block, so call them from a background dispatcher. */
 interface MusicCatalog {
     /** Throws [CatalogSupersededException] when a later search or [cancelSearch] replaced it first. */
@@ -272,6 +278,9 @@ interface VideoCatalog {
     fun trending(kind: VideoKind): List<VideoHit>
 
     fun externalIds(kind: VideoKind, id: Long): ExternalIds
+
+    /** Asks TMDB, past the cache, whether it takes the key. Throws [CatalogKeyException] when it doesn't. */
+    fun checkKey() {}
 }
 
 /** Starts streaming with its files under [dataDir], its traffic going through [privacy]. Fails like [loadStreamingEngine]. */

@@ -3,6 +3,8 @@ package ca.taibo.mediaplayer.streaming
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CastMember
 import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogKeyException
+import ca.taibo.mediaplayer.engine.CatalogRefusedException
 import ca.taibo.mediaplayer.engine.EpisodeDetail
 import ca.taibo.mediaplayer.engine.ExternalIds
 import ca.taibo.mediaplayer.engine.MovieDetail
@@ -28,7 +30,7 @@ private fun hit(id: Long, kind: VideoKind, title: String, year: Int?) =
     VideoHit(id, kind, title, null, year, "About $title", "https://p/$id.jpg", "https://b/$id.jpg")
 
 /** TMDB as recorded for a few titles, counting what it is asked. */
-private class FakeTmdb(var down: Boolean = false) : VideoCatalog {
+private class FakeTmdb(var down: Boolean = false, var badKey: Boolean = false) : VideoCatalog {
     val asked = mutableListOf<String>()
 
     private val movies = listOf(
@@ -50,6 +52,8 @@ private class FakeTmdb(var down: Boolean = false) : VideoCatalog {
     private fun call(what: String) {
         asked += what
         if (down) throw CatalogException("The video catalog didn't answer. Check the connection.")
+        if (badKey) throw CatalogKeyException("TMDB refused the key. Check it in Settings.")
+        if ("Poison" in what) throw CatalogRefusedException("Type a title.")
     }
 
     private fun search(list: List<VideoHit>, query: String, year: Int?) =
@@ -215,6 +219,27 @@ class VideoMatcherTest {
         tmdb.down = false
         assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
         assertEquals(603L, (library.item(file.id) as Movie).tmdbId)
+    }
+
+    @Test
+    fun titlesTmdbRefusesAreMissesAndDontHoldUpTheRest() = runBlocking {
+        (1..4).forEach { library.upsert(Movie(MediaId("local:movie:p$it"), "A Poison $it"), 1) }
+        val matrix = Movie(MediaId("local:movie:matrix"), "The Matrix", 1999)
+        library.upsert(matrix, 1)
+
+        assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
+
+        assertEquals(603L, (library.item(matrix.id) as Movie).tmdbId)
+        assertTrue(library.videosToMatch(clock).isEmpty())
+    }
+
+    @Test
+    fun aRefusedKeyStopsThePassAndLeavesEverythingToRetry() = runBlocking {
+        library.upsert(Movie(MediaId("local:movie:matrix"), "The Matrix", 1999), 1)
+        tmdb.badKey = true
+        assertEquals(VideoMatcher.Outcome.KeyRefused, matcher.matchPending())
+        assertEquals(1, tmdb.asked.size)
+        assertEquals(1, library.videosToMatch(clock).size)
     }
 
     @Test

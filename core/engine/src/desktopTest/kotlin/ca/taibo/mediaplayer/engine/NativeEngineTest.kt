@@ -30,7 +30,7 @@ class NativeEngineTest {
 
     @Test
     fun theVideoCatalogOpensWithAKeyOnly() {
-        assertFailsWith<CatalogException> { openVideoCatalog(" ") }
-        assertFailsWith<CatalogException> { openVideoCatalog("0123456789abcdef0123456789abcdef").movie(0) }
+        assertFailsWith<CatalogKeyException> { openVideoCatalog(" ") }
+        assertFailsWith<CatalogRefusedException> { openVideoCatalog("0123456789abcdef0123456789abcdef").movie(0) }
     }
 }

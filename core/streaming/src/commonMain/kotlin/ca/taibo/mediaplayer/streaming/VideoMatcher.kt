@@ -4,6 +4,8 @@ import ca.taibo.mediaplayer.db.EpisodeToMatch
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.VideoMatch
 import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogKeyException
+import ca.taibo.mediaplayer.engine.CatalogRefusedException
 import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.engine.VideoCatalog
 import ca.taibo.mediaplayer.engine.VideoHit
@@ -40,11 +42,11 @@ class VideoMatcher(
     private val wake: Flow<Unit> = emptyFlow(),
     private val retryMs: Long = 15 * 60_000L,
 ) {
-    enum class Outcome { Done, NoCatalog, Unreachable }
+    enum class Outcome { Done, NoCatalog, Unreachable, KeyRefused }
 
     fun follow(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
         merge(library.unmatchedVideos().map { }, wake).conflate().collect {
-            while (matchPending() == Outcome.Unreachable) {
+            while (matchPending().let { it == Outcome.Unreachable || it == Outcome.KeyRefused }) {
                 withTimeoutOrNull(retryMs) { wake.first() }
             }
         }
@@ -53,29 +55,39 @@ class VideoMatcher(
     /** One pass over everything not matched yet. Blocks on the network. */
     suspend fun matchPending(): Outcome {
         val tmdb = catalog() ?: return Outcome.NoCatalog
-        // One odd title failing is skipped; several in a row mean TMDB is out of reach.
+        // A query TMDB refuses or an id it doesn't know is a miss for that item alone. A refused
+        // key stops the pass; any other failure is skipped, and several in a row mean TMDB is out of reach.
         var failures = 0
-        suspend fun attempt(block: suspend () -> Unit): Boolean {
+        var keyRefused = false
+        suspend fun attempt(miss: () -> Unit, block: suspend () -> Unit): Boolean {
             currentCoroutineContext().ensureActive()
             try {
                 block()
                 failures = 0
+            } catch (_: CatalogKeyException) {
+                keyRefused = true
+            } catch (_: CatalogRefusedException) {
+                miss()
+                failures = 0
             } catch (_: CatalogException) {
                 failures++
             }
-            return failures < MAX_FAILURES
+            return !keyRefused && failures < MAX_FAILURES
         }
+        fun stopped() = if (keyRefused) Outcome.KeyRefused else Outcome.Unreachable
         for (item in library.videosToMatch(now() - RETRY_MISSES_MS)) {
+            val miss = { library.saveNoVideoMatch(item.id, now()) }
             val going = when (item) {
-                is Movie -> attempt { matchMovie(tmdb, item) }
-                is Show -> attempt { matchShow(tmdb, item) }
+                is Movie -> attempt(miss) { matchMovie(tmdb, item) }
+                is Show -> attempt(miss) { matchShow(tmdb, item) }
                 else -> true
             }
-            if (!going) return Outcome.Unreachable
+            if (!going) return stopped()
         }
         val episodes = library.episodesToMatch(now() - RETRY_MISSES_MS).groupBy { it.showTmdbId to it.season }
         for ((key, list) in episodes) {
-            if (!attempt { fillSeason(tmdb, key.first, key.second, list) }) return Outcome.Unreachable
+            val miss = { list.forEach { library.saveNoVideoMatch(it.id, now()) } }
+            if (!attempt(miss) { fillSeason(tmdb, key.first, key.second, list) }) return stopped()
         }
         return if (failures > 0) Outcome.Unreachable else Outcome.Done
     }

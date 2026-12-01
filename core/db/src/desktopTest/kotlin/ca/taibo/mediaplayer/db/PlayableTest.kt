@@ -6,7 +6,11 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -183,6 +187,42 @@ class PlayableTest {
         assertEquals(7, library.suggestion(missing.id)?.checkedAtMs)
         assertEquals(mapOf(SuggestionState.Candidate to 1L, SuggestionState.Missing to 1L), library.suggestionCounts())
         assertEquals(listOf(suggested.id), library.suggestions(SuggestionState.Candidate).map { it.albumId })
+    }
+
+    @Test
+    fun aSuggestedAlbumsCoverNeverBecomesTheArtistsTile() = runBlocking {
+        library.suggest(suggestion(suggested))
+        listOf(soda, owned, suggested.copy(artworkUrl = "https://covers/dynamo"), suggestedTrack.copy(artworkUrl = "https://covers/dynamo"), ownedTrack)
+            .forEach { library.upsert(it, 1) }
+        torrent(ownedTrack.id)
+        assertNull(library.artists().first().single().artworkUrl)
+        library.recordPlay(suggestedTrack.id, 1)
+        assertEquals("https://covers/dynamo", library.artists().first().single().artworkUrl)
+    }
+
+    @Test
+    fun listsReEmitWhenEngagingDeletesASuggestion() = runBlocking {
+        seed()
+        val seen = Channel<List<Album>>(Channel.UNLIMITED)
+        val job = launch(Dispatchers.Default) { library.albums().collect { seen.send(it) } }
+        assertEquals(listOf(owned), withTimeout(5_000) { seen.receive() })
+        library.recordPlay(suggestedTrack.id, 1)
+        withTimeout(5_000) {
+            while (seen.receive().none { it.id == suggested.id }) Unit
+        }
+        job.cancel()
+    }
+
+    @Test
+    fun aSuggestionRoundTripsEveryField() {
+        val s = SuggestedAlbum(
+            MediaId("dz:album:7"), "dz:7", SuggestionOrigin.Similar, soda.id, "Cerati", "mbid-1", "Bocanada", null, "EP",
+            "https://covers/7", 0.25, SuggestionState.Searched, 42, 41,
+        )
+        assertTrue(library.suggest(s))
+        assertEquals(s, library.suggestion(s.albumId))
+        assertFalse(library.suggest(s.copy(score = 9.0)))
+        assertEquals(0.25, library.suggestion(s.albumId)?.score)
     }
 
     @Test

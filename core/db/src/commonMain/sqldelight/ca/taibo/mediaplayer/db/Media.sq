@@ -51,10 +51,8 @@ CREATE TRIGGER item_search_delete AFTER DELETE ON item BEGIN
     DELETE FROM item_search WHERE rowid = old.rowid;
 END;
 
--- Albums found for the user but not picked yet. Browsing leaves their tracks out until a play,
--- a like, a playlist or keeping them offline deletes the row. origin is gap (an artist they
--- play) or similar (a ListenBrainz neighbour of one); state is candidate, searched,
--- verified, stale or missing.
+-- Albums suggested to the user: browsing hides them until engaging with one deletes its row.
+-- origin is gap or similar; state is candidate, searched, verified, stale or missing.
 CREATE TABLE suggestion (
     album_id TEXT NOT NULL PRIMARY KEY,
     catalog_id TEXT NOT NULL,
@@ -142,10 +140,12 @@ DELETE FROM item WHERE id = ?;
 setArtwork:
 UPDATE item SET artwork_url = ? WHERE id = ?;
 
--- Covers credited to each artist, albums before tracks, newest first.
+-- Covers credited to each artist, albums before tracks, newest first. Suggested albums don't count.
 artistCovers:
 SELECT subtitle_id, artwork_url FROM item
 WHERE kind IN ('album', 'track') AND subtitle_id IS NOT NULL AND artwork_url IS NOT NULL
+    AND id NOT IN (SELECT album_id FROM suggestion)
+    AND coalesce(parent_id, '') NOT IN (SELECT album_id FROM suggestion)
 ORDER BY kind = 'track', coalesce(year, 0) DESC;
 
 albumsByArtist:

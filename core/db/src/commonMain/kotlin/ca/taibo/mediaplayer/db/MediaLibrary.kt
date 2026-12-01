@@ -141,10 +141,7 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     private val _streams = MutableStateFlow(true)
 
-    /**
-     * Whether torrent sources can play now. False when the engine didn't load, downloads wait
-     * for Wi-Fi or privacy holds traffic; browsing then lists only files on the device.
-     */
+    /** Whether torrents can play now. While false, browsing lists only files on the device. */
     val streams: StateFlow<Boolean> = _streams.asStateFlow()
 
     fun setStreams(on: Boolean) {
@@ -521,9 +518,12 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun suggestionCounts(): Map<SuggestionState, Long> =
         media.suggestionCounts().executeAsList().associate { suggestionState(it.state) to it.n }
 
-    /** What the row may show, best first: verified since [freshSinceMs] while torrents play, or on the device. */
-    fun shownSuggestions(freshSinceMs: Long): List<SuggestedAlbum> =
-        media.shownSuggestions(freshSinceMs, streamsArg).executeAsList().map { it.toSuggested() }
+    /**
+     * What the row may show, best first: verified since [freshSinceMs] while torrents play and
+     * [streams] allows them, or on the device.
+     */
+    fun shownSuggestions(freshSinceMs: Long, streams: Boolean = true): List<SuggestedAlbum> =
+        media.shownSuggestions(freshSinceMs, if (streams && _streams.value) 1L else 0L).executeAsList().map { it.toSuggested() }
 
     /** Albums the user has, as (artist line, title). */
     fun ownedAlbums(): List<Pair<String?, String>> = media.ownedAlbums().executeAsList().map { it.subtitle to it.title }

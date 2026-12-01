@@ -118,7 +118,7 @@ private fun ShowPage(route: Route.Show, services: AppServices, navigator: Naviga
     val c = AppTheme.colors
     val next = nextToWatch(episodes, progress)
     // Opens on the season of the episode Play would start.
-    val season = picked ?: next?.episode?.seasonNumber ?: seasons.firstOrNull()?.number
+    val season = picked ?: next?.episode?.seasonNumber ?: (seasons.firstOrNull { it.number > 0 } ?: seasons.firstOrNull())?.number
     val inSeason = episodes.filter { it.seasonNumber == season }
     LazyColumn(contentPadding = padding) {
         item { PageBar(show?.title.orEmpty(), navigator) }

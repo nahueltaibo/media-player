@@ -18,14 +18,17 @@ data class NextEpisode(val episode: Episode, val startMs: Long) {
  */
 fun nextToWatch(episodes: List<Episode>, progress: Map<MediaId, PlaybackProgress>): NextEpisode? {
     if (episodes.isEmpty()) return null
-    val ordered = episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+    // Specials (season 0) go last, so they play only once no regular episode is left unwatched.
+    val ordered = episodes.sortedWith(compareBy({ if (it.seasonNumber == 0) Int.MAX_VALUE else it.seasonNumber }, { it.episodeNumber }))
     ordered.filter { VideoProgress.resumePoint(progress[it.id]) != null }
         .maxByOrNull { progress.getValue(it.id).updatedAtMs }
         ?.let { return NextEpisode(it, progress.getValue(it.id).positionMs) }
     fun watched(e: Episode) = progress[e.id]?.played == true
     val lastWatched = ordered.indices.filter { watched(ordered[it]) }.maxByOrNull { progress.getValue(ordered[it].id).updatedAtMs }
-    val after = lastWatched?.let { i -> ordered.drop(i + 1).firstOrNull { !watched(it) } }
-    return NextEpisode(after ?: ordered.firstOrNull { !watched(it) } ?: ordered.first(), 0)
+    val unwatched = ordered.filter { !watched(it) }
+    val candidates = unwatched.filter { it.seasonNumber > 0 }.ifEmpty { unwatched }.toSet()
+    val after = lastWatched?.let { i -> ordered.drop(i + 1).firstOrNull { it in candidates } }
+    return NextEpisode(after ?: ordered.firstOrNull { it in candidates } ?: ordered.first(), 0)
 }
 
 /** The episode after [current] in [episodes], crossing into the next season. */

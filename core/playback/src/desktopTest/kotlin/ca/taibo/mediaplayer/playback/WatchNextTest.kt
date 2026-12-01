@@ -33,6 +33,19 @@ class WatchNextTest {
     }
 
     @Test
+    fun specialsWaitUntilEveryRegularEpisodeIsWatched() {
+        val sp1 = ep(0, 1)
+        val sp2 = ep(0, 2)
+        val withSpecials = all + listOf(sp1, sp2)
+        assertEquals("Play S1:E1", nextToWatch(withSpecials, emptyMap())?.label)
+        assertEquals("Play S1:E1", nextToWatch(withSpecials, mapOf(sp1.id to watched(5)))?.label)
+        assertEquals("Play S1:E2", nextToWatch(withSpecials, mapOf(e1.id to watched(1), sp1.id to watched(5)))?.label)
+        val regularDone = all.associate { it.id to watched(1) }
+        assertEquals("Play S0:E1", nextToWatch(withSpecials, regularDone)?.label)
+        assertEquals("Play S0:E2", nextToWatch(withSpecials, regularDone + (sp1.id to watched(2)))?.label)
+    }
+
+    @Test
     fun theNextEpisodeCrossesSeasons() {
         assertEquals(e2, episodeAfter(all, e1))
         assertEquals(s2e1, episodeAfter(all, e3))

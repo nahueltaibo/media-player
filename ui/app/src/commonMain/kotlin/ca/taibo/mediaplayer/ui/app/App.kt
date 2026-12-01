@@ -66,7 +66,8 @@ fun App(services: AppServices, about: List<String>) {
             Scaffold(
                 containerColor = c.bg,
                 bottomBar = {
-                    Column {
+                    // A video plays full screen, without the tabs or the mini player.
+                    if (navigator.video == null) Column {
                         val current = playing.current
                         val waiting = waitingForWifi(services)
                         if (current != null) {
@@ -116,6 +117,7 @@ fun App(services: AppServices, about: List<String>) {
             AnimatedVisibility(navigator.queueOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
                 QueueScreen(services, navigator)
             }
+            if (navigator.video != null) VideoScreen(services, navigator)
         }
         if (settingsOpen) {
             SettingsSheet(

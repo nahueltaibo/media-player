@@ -57,7 +57,7 @@ class Navigator {
     private val stacks = mutableStateMapOf<Tab, List<Route>>()
 
     val route: Route? get() = stacks[tab]?.lastOrNull()
-    val canGoBack: Boolean get() = queueOpen || nowPlayingOpen || !stacks[tab].isNullOrEmpty()
+    val canGoBack: Boolean get() = video != null || queueOpen || nowPlayingOpen || !stacks[tab].isNullOrEmpty()
 
     /** Selecting the current tab again returns it to its top, like the big apps. */
     fun select(target: Tab) {
@@ -78,12 +78,9 @@ class Navigator {
         video = item
     }
 
-    fun closeVideo() {
-        video = null
-    }
-
     fun back() {
         when {
+            video != null -> video = null
             queueOpen -> queueOpen = false
             nowPlayingOpen -> nowPlayingOpen = false
             else -> stacks[tab] = stacks[tab].orEmpty().dropLast(1)

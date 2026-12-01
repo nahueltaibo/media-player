@@ -61,8 +61,12 @@ class VideoSession(
     private var error: String? = null
     private var ticker: Job? = null
 
+    // The open in progress: it suspends for the cast handoff and the database, and close() cancels it.
+    private var playJob: Job? = null
+
     override fun play(item: Playable, startMs: Long) {
-        scope.launch {
+        playJob?.cancel()
+        playJob = scope.launch {
             stopMusic()
             val sources = withContext(Dispatchers.Default) { library.sources(item.id).map { it.source } }
             val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }
@@ -143,6 +147,7 @@ class VideoSession(
     }
 
     override fun close() {
+        playJob?.cancel()
         scope.launch {
             refresh()
             release()

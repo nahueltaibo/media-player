@@ -96,6 +96,15 @@ ORDER BY sort_title;
 deleteItem:
 DELETE FROM item WHERE id = ?;
 
+setArtwork:
+UPDATE item SET artwork_url = ? WHERE id = ?;
+
+-- Covers credited to each artist, albums before tracks, newest first.
+artistCovers:
+SELECT subtitle_id, artwork_url FROM item
+WHERE kind IN ('album', 'track') AND subtitle_id IS NOT NULL AND artwork_url IS NOT NULL
+ORDER BY kind = 'track', coalesce(year, 0) DESC;
+
 albumsByArtist:
 SELECT * FROM item WHERE kind = 'album' AND subtitle_id = ? ORDER BY coalesce(year, 0) DESC, sort_title;
 

@@ -16,6 +16,8 @@ import java.util.concurrent.TimeoutException
 class CombinedCatalog(
     private val fast: List<Pair<String, MusicCatalog>>,
     private val musicBrainz: MusicCatalog?,
+    /** Answers [artistPhoto] for MusicBrainz ids, which MusicBrainz itself has no photos for. */
+    private val musicBrainzPhotos: MusicCatalog? = null,
     private val graceMs: Long = 1_500,
 ) : MusicCatalog {
     private val pool: ExecutorService = Executors.newCachedThreadPool { r ->
@@ -71,6 +73,11 @@ class CombinedCatalog(
             artistId = detail.artistId?.let { qualify(source, it) },
             tracks = detail.tracks.map { it.copy(id = qualify(source, it.id)) },
         )
+    }
+
+    override fun artistPhoto(artistId: String): String? {
+        val (source, catalog, id) = route(artistId)
+        return if (source == MUSICBRAINZ) musicBrainzPhotos?.artistPhoto(id) else catalog.artistPhoto(id)
     }
 
     private fun route(id: String): Triple<String, MusicCatalog, String> {

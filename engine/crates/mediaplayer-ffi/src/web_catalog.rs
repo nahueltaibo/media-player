@@ -24,6 +24,9 @@ const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SEARCH_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 const ALBUMS_FRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const ALBUM_FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const PHOTO_FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+// TheAudioDB's published free key; it needs no sign-up.
+const THEAUDIODB: &str = "https://www.theaudiodb.com/api/v1/json/123";
 
 /// Which service a [`WebCatalog`] asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -32,6 +35,9 @@ pub enum WebSource {
     Deezer,
     /// `itunes.apple.com`: about 20 requests a minute.
     Itunes,
+    /// `theaudiodb.com`, for artist photos by `MusicBrainz` id only: 30 requests a minute on
+    /// the public key.
+    TheAudioDb,
 }
 
 impl WebSource {
@@ -39,8 +45,13 @@ impl WebSource {
         match self {
             Self::Deezer => Duration::from_millis(120),
             Self::Itunes => Duration::from_secs(3),
+            Self::TheAudioDb => Duration::from_secs(2),
         }
     }
+}
+
+fn not_a_catalog() -> CatalogError {
+    refused("That isn't a catalog id.")
 }
 
 fn failed(reason: &str) -> CatalogError {
@@ -155,6 +166,19 @@ struct DzTrack {
     track_position: Option<u32>,
     disk_number: Option<u32>,
     artist: Option<DzArtist>,
+}
+
+#[derive(Deserialize)]
+struct DzArtistDetail {
+    picture_medium: Option<String>,
+    error: Option<Value>,
+}
+
+/// Deezer serves a blank placeholder, with no image hash in its path, for artists without one.
+fn dz_photo(artist: DzArtistDetail) -> Option<String> {
+    artist
+        .picture_medium
+        .filter(|u| u.starts_with("https://") && !u.contains("/artist//"))
 }
 
 fn dz_kind(record_type: Option<&str>) -> String {
@@ -327,7 +351,28 @@ fn it_detail(list: ItList) -> Option<CatalogAlbumDetail> {
     })
 }
 
-/// A Deezer or iTunes client that keeps to the service's rate limit.
+// TheAudioDB
+
+#[derive(Deserialize)]
+struct AdbList {
+    artists: Option<Vec<AdbArtist>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdbArtist {
+    str_artist_thumb: Option<String>,
+}
+
+/// The square artist thumb, in the smaller size `TheAudioDB` serves under `/small`.
+fn adb_photo(list: AdbList) -> Option<String> {
+    list.artists?
+        .into_iter()
+        .find_map(|a| a.str_artist_thumb.filter(|u| u.starts_with("https://")))
+        .map(|u| format!("{u}/small"))
+}
+
+/// A Deezer, iTunes or `TheAudioDB` client that keeps to the service's rate limit.
 #[derive(uniffi::Object)]
 pub struct WebCatalog {
     source: WebSource,
@@ -406,6 +451,7 @@ impl WebCatalog {
                 &[("term", query), ("entity", "musicArtist"), ("limit", "25")],
                 SEARCH_FRESH,
             )?)),
+            WebSource::TheAudioDb => Err(not_a_catalog()),
         }
     }
 
@@ -432,6 +478,7 @@ impl WebCatalog {
                 &[("id", id), ("entity", "album"), ("limit", "200")],
                 ALBUMS_FRESH,
             )?)),
+            WebSource::TheAudioDb => Err(not_a_catalog()),
         }
     }
 
@@ -464,18 +511,55 @@ impl WebCatalog {
                 &[("id", id), ("entity", "song"), ("limit", "500")],
                 ALBUM_FRESH,
             )?),
+            WebSource::TheAudioDb => return Err(not_a_catalog()),
         };
         detail.ok_or_else(|| failed("The catalog lists no tracks for this album."))
     }
+
+    /// A photo of the artist, or `None` when the service has none. Deezer takes its own
+    /// artist ids, `TheAudioDB` takes `MusicBrainz` ones, and iTunes has no artist photos.
+    ///
+    /// # Errors
+    ///
+    /// [`CatalogError::Refused`] for a malformed id, [`CatalogError::Failed`] when the service
+    /// doesn't answer.
+    pub fn artist_photo(&self, artist_id: String) -> Result<Option<String>, CatalogError> {
+        match self.source {
+            WebSource::Deezer => {
+                let id = check_id(&artist_id)?;
+                let artist: DzArtistDetail = self.get(
+                    &format!("https://api.deezer.com/artist/{id}"),
+                    &[],
+                    PHOTO_FRESH,
+                )?;
+                match dz_ok(artist.error.as_ref()) {
+                    Ok(()) => Ok(dz_photo(artist)),
+                    Err(_) if is_unknown(artist.error.as_ref()) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            }
+            WebSource::Itunes => Ok(None),
+            WebSource::TheAudioDb => {
+                let id = crate::catalog::check_id(&artist_id)?;
+                Ok(adb_photo(self.get(
+                    &format!("{THEAUDIODB}/artist-mb.php"),
+                    &[("i", id)],
+                    PHOTO_FRESH,
+                )?))
+            }
+        }
+    }
+}
+
+fn is_unknown(error: Option<&Value>) -> bool {
+    error.and_then(|e| e.get("code")).and_then(Value::as_u64) == Some(800)
 }
 
 /// Deezer answers 200 with an `error` object for unknown ids and quota overruns.
 fn dz_ok(error: Option<&Value>) -> Result<(), CatalogError> {
     match error {
         None => Ok(()),
-        Some(e) if e.get("code").and_then(Value::as_u64) == Some(800) => {
-            Err(failed("The catalog doesn't know that item."))
-        }
+        Some(_) if is_unknown(error) => Err(failed("The catalog doesn't know that item.")),
         Some(_) => Err(failed("The music catalog is busy. Try again in a moment.")),
     }
 }
@@ -646,6 +730,43 @@ mod tests {
         let titles: Vec<&str> = detail.tracks.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["One", "Two"]);
         assert_eq!(detail.artist_id.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn deezer_photos_skip_the_blank_placeholder() {
+        let photo = |json: &str| dz_photo(serde_json::from_str(json).unwrap());
+        assert_eq!(
+            photo(r#"{"picture_medium":"https://cdn/images/artist/ab12/250x250.jpg"}"#).as_deref(),
+            Some("https://cdn/images/artist/ab12/250x250.jpg")
+        );
+        assert_eq!(
+            photo(r#"{"picture_medium":"https://cdn/images/artist//250x250.jpg"}"#),
+            None
+        );
+        assert_eq!(
+            photo(r#"{"picture_medium":"http://cdn/images/artist/ab12/250x250.jpg"}"#),
+            None
+        );
+        assert_eq!(photo("{}"), None);
+    }
+
+    #[test]
+    fn theaudiodb_photos_take_the_small_thumb() {
+        let photo = |json: &str| adb_photo(serde_json::from_str(json).unwrap());
+        assert_eq!(
+            photo(r#"{"artists":[{"strArtistThumb":"https://r2.theaudiodb.com/a/thumb/x.jpg"}]}"#)
+                .as_deref(),
+            Some("https://r2.theaudiodb.com/a/thumb/x.jpg/small")
+        );
+        assert_eq!(photo(r#"{"artists":[{"strArtistThumb":null}]}"#), None);
+        assert_eq!(photo(r#"{"artists":null}"#), None);
+    }
+
+    #[test]
+    fn theaudiodb_takes_musicbrainz_ids_only() {
+        let catalog = WebCatalog::new(WebSource::TheAudioDb, None).unwrap();
+        assert!(catalog.artist_photo("../x".to_owned()).is_err());
+        assert!(catalog.search_artists("Queen".to_owned()).is_err());
     }
 
     #[test]

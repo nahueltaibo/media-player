@@ -29,6 +29,7 @@ import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
@@ -85,6 +86,7 @@ fun main() {
         it.rules.follow(scope)
         it.follower.follow(player, scope)
         it.keeper.follow(scope)
+        ArtistPhotos(library, it.catalog).follow(scope)
     }
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)

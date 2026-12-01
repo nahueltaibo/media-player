@@ -76,7 +76,10 @@ fun MediaLibrary.saveCatalogAlbum(detail: CatalogAlbumDetail, nowMs: Long): Pair
         )
     }
     batch {
-        if (artistId != null) upsert(Artist(artistId, detail.artistName), nowMs)
+        if (artistId != null) {
+            val photo = (item(artistId) as? Artist)?.artworkUrl
+            upsert(Artist(artistId, detail.artistName, photo), nowMs)
+        }
         upsert(album, nowMs)
         tracks.forEach { upsert(it, nowMs) }
     }

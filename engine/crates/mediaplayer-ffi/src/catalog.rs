@@ -216,7 +216,7 @@ fn year(date: Option<&str>) -> Option<i32> {
 }
 
 /// `MusicBrainz` ids are UUIDs; anything else never reaches a URL.
-fn check_id(id: &str) -> Result<&str, CatalogError> {
+pub(crate) fn check_id(id: &str) -> Result<&str, CatalogError> {
     let ok = id.len() == 36
         && id.chars().enumerate().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {

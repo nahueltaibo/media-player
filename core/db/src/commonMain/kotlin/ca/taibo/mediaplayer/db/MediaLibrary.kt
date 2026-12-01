@@ -21,6 +21,7 @@ import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOne
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 
@@ -170,7 +171,20 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     // Music browsing, limited to what has a source to play. Flows re-emit when their tables change.
 
-    fun artists(): Flow<List<Artist>> = media.playableArtists().listFlow()
+    /** One without a photo shows the cover of their newest album, or of a track. */
+    fun artists(): Flow<List<Artist>> = combine(
+        artistsWithoutCovers(),
+        media.artistCovers().asFlow().mapToList(Dispatchers.Default),
+    ) { artists, rows ->
+        val covers = HashMap<String, String>()
+        rows.forEach { (artist, url) -> covers.putIfAbsent(artist, url) }
+        artists.map { if (it.artworkUrl == null) it.copy(artworkUrl = covers[it.id.value]) else it }
+    }
+
+    /** Artists with only their own photo, if they have one. */
+    fun artistsWithoutCovers(): Flow<List<Artist>> = media.playableArtists().listFlow()
+
+    fun setArtwork(id: MediaId, url: String?) = media.setArtwork(url, id.value)
 
     fun albums(): Flow<List<Album>> = media.playableAlbums().listFlow()
 

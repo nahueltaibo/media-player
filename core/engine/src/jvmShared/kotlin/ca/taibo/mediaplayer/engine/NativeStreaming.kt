@@ -5,6 +5,7 @@ import ca.taibo.mediaplayer.engine.ffi.CatalogAlbum as FfiCatalogAlbum
 import ca.taibo.mediaplayer.engine.ffi.CatalogAlbumDetail as FfiCatalogAlbumDetail
 import ca.taibo.mediaplayer.engine.ffi.CatalogArtist as FfiCatalogArtist
 import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
+import ca.taibo.mediaplayer.engine.ffi.ListenBrainz
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
 import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
@@ -106,6 +107,8 @@ private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
     override fun cancelSearch() = catalog.cancelSearch()
 
     override fun album(albumId: String) = catalogCall { catalog.album(albumId).toDetail() }
+
+    override fun lookupMusicBrainzArtists(query: String) = catalogCall { catalog.lookupArtists(query).map { it.toArtist() } }
 }
 
 private class NativeWebCatalog(private val catalog: WebCatalog) : MusicCatalog {
@@ -171,6 +174,9 @@ actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
         ),
         musicBrainz = NativeCatalog(Catalog(cacheDir)),
         musicBrainzPhotos = NativeWebCatalog(WebCatalog(WebSource.THE_AUDIO_DB, cacheDir)),
+        similar = ListenBrainz(cacheDir).let { lb ->
+            { mbid -> catalogCall { lb.similarArtists(mbid).map { SimilarArtist(it.mbid, it.name, it.score) } } }
+        },
     )
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)

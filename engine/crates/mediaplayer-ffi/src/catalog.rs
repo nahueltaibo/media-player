@@ -365,34 +365,18 @@ impl Catalog {
             *g += 1;
             mine = *g;
         });
-        // Searches ignore case and spacing, so one cache entry serves every spelling.
-        let query = query
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
-        let query = query.as_str();
-        if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
-            return Err(CatalogError::Refused {
-                reason: "Type an artist's name.".to_owned(),
-            });
-        }
-        let list: ArtistList = self.get(
-            "artist",
-            &[("query", query), ("limit", "25")],
-            Some(mine),
-            SEARCH_FRESH,
-        )?;
-        Ok(list
-            .artists
-            .into_iter()
-            .map(|a| CatalogArtist {
-                id: a.id,
-                name: a.name,
-                disambiguation: a.disambiguation.filter(|d| !d.is_empty()),
-                country: a.country,
-            })
-            .collect())
+        self.artists(&query, Some(mine))
+    }
+
+    /// Like [`Catalog::search_artists`], for lookups in the background: it neither replaces
+    /// the user's search nor is replaced by one.
+    ///
+    /// # Errors
+    ///
+    /// [`CatalogError::Refused`] for an empty query, [`CatalogError::Failed`] when the catalog
+    /// doesn't answer.
+    pub fn lookup_artists(&self, query: String) -> Result<Vec<CatalogArtist>, CatalogError> {
+        self.artists(&query, None)
     }
 
     /// The artist's albums, EPs and singles.
@@ -515,6 +499,41 @@ impl Catalog {
             searches: tokio::sync::watch::Sender::new(0),
             cache: cache_dir.map(DiskCache::new),
         }))
+    }
+
+    fn artists(
+        &self,
+        query: &str,
+        search: Option<u64>,
+    ) -> Result<Vec<CatalogArtist>, CatalogError> {
+        // Searches ignore case and spacing, so one cache entry serves every spelling.
+        let query = query
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let query = query.as_str();
+        if query.is_empty() || query.chars().count() > 200 || query.chars().any(char::is_control) {
+            return Err(CatalogError::Refused {
+                reason: "Type an artist's name.".to_owned(),
+            });
+        }
+        let list: ArtistList = self.get(
+            "artist",
+            &[("query", query), ("limit", "25")],
+            search,
+            SEARCH_FRESH,
+        )?;
+        Ok(list
+            .artists
+            .into_iter()
+            .map(|a| CatalogArtist {
+                id: a.id,
+                name: a.name,
+                disambiguation: a.disambiguation.filter(|d| !d.is_empty()),
+                country: a.country,
+            })
+            .collect())
     }
 
     fn address(&self, path: &str, params: &[(&str, &str)]) -> Result<url::Url, CatalogError> {
@@ -875,6 +894,20 @@ mod tests {
         assert!(latest.is_ok());
         assert!(!sent(&seen, "query=ricardo&"));
         assert!(sent(&seen, "query=ricardo+arjona"));
+    }
+
+    #[test]
+    fn a_lookup_leaves_the_search_in_flight_alone() {
+        let (api, seen) = stub(|_, line| slow(line, Duration::from_millis(400)));
+        let catalog = Catalog::build(api, Duration::from_millis(10), TIMEOUT, None).unwrap();
+        let search = {
+            let c = Arc::clone(&catalog);
+            std::thread::spawn(move || c.search_artists("slow".to_owned()))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(catalog.lookup_artists("soda stereo".to_owned()).is_ok());
+        assert!(search.join().unwrap().is_ok());
+        assert!(sent(&seen, "query=soda+stereo"));
     }
 
     #[test]

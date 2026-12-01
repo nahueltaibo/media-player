@@ -174,13 +174,17 @@ actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
         ),
         musicBrainz = NativeCatalog(Catalog(cacheDir)),
         musicBrainzPhotos = NativeWebCatalog(WebCatalog(WebSource.THE_AUDIO_DB, cacheDir)),
-        similar = ListenBrainz(cacheDir).let { lb ->
-            { mbid -> catalogCall { lb.similarArtists(mbid).map { SimilarArtist(it.mbid, it.name, it.score) } } }
-        },
+        similar = similarArtists(cacheDir),
     )
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)
 }
+
+// Without ListenBrainz only similar artists go missing, so its failure stays here.
+private fun similarArtists(cacheDir: String?): ((String) -> List<SimilarArtist>)? =
+    runCatching { ListenBrainz(cacheDir) }.getOrNull()?.let { lb ->
+        { mbid -> catalogCall { lb.similarArtists(mbid).map { SimilarArtist(it.mbid, it.name, it.score) } } }
+    }
 
 // UniFFI's own message is "reason=…"; the field holds the sentence to show.
 private fun FfiStreamException.reason(): String = when (this) {

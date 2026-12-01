@@ -14,8 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Turns tracks into playable queue items and remembers which entry each item is. The app and
  * Android Auto both queue through it, so the phone's queue shows what the car started.
- * [resolve] finds a URI for a track and may block, so call [items] off the main thread.
- * [available] says, without blocking, whether a track has anything to play.
+ * [resolve] may block, so call [items] off the main thread; [available] never blocks.
  */
 class QueueItems(
     private val resolve: (Track) -> String?,
@@ -26,9 +25,8 @@ class QueueItems(
     private val nextKey = AtomicLong(1)
 
     /**
-     * With [lazy], each item points at [LAZY_SCHEME] and its track resolves only when the player
-     * loads it, through [resolver]: one torrent that takes a minute to add then holds up one
-     * track, not the whole queue a car is waiting for.
+     * With [lazy], tracks resolve through [resolver] only as the player loads them, so one slow
+     * torrent holds up one track, not the whole queue a car is waiting for.
      */
     fun items(tracks: List<Track>, lazy: Boolean = false): List<MediaItem> = tracks.mapNotNull { track ->
         val key = nextKey.getAndIncrement()

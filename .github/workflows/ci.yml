@@ -80,6 +80,7 @@ jobs:
           ./gradlew
           :core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
           :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
+          :core:streaming:desktopTest
           :player:android:testDebugUnitTest :desktopApp:test
 
       - name: Decode signing key

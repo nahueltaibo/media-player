@@ -1,39 +1,61 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.VideoQuality
+import ca.taibo.mediaplayer.playback.missingEpisodes
+import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** A movie's or a show's page. */
@@ -86,8 +108,139 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
 
 @Composable
 private fun ShowPage(route: Route.Show, services: AppServices, navigator: Navigator, padding: PaddingValues) {
-    val title = remember(route) { services.library.item(route.id)?.title.orEmpty() }
-    LazyColumn(contentPadding = padding) { item { PageBar(title, navigator) } }
+    val library = services.library
+    val show = remember(route) { library.item(route.id) as? Show }
+    val seasons by remember(route) { library.seasonsOf(route.id) }.collectAsState(emptyList())
+    val episodes by remember(route) { library.episodesOf(route.id) }.collectAsState(emptyList())
+    val progress by remember { library.videoProgress() }.collectAsState(emptyMap())
+    var picked by rememberSaveable(route) { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    val c = AppTheme.colors
+    val next = nextToWatch(episodes, progress)
+    // Opens on the season of the episode Play would start.
+    val season = picked ?: next?.episode?.seasonNumber ?: seasons.firstOrNull()?.number
+    val inSeason = episodes.filter { it.seasonNumber == season }
+    LazyColumn(contentPadding = padding) {
+        item { PageBar(show?.title.orEmpty(), navigator) }
+        if (show == null) return@LazyColumn
+        item {
+            Artwork(
+                show.artworkUrl,
+                Modifier.padding(horizontal = Space.screen).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
+            )
+        }
+        item {
+            Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Text(show.year?.let { "${show.title} ($it)" } ?: show.title, style = AppTheme.type.display, color = c.text)
+                Text(
+                    "${plural(seasons.size, "season")} · ${plural(episodes.size, "episode")}",
+                    style = AppTheme.type.body, color = c.muted,
+                )
+                if (next != null) {
+                    Button(onClick = { navigator.playVideo(next.episode, next.startMs) }) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Text(next.label)
+                    }
+                }
+            }
+        }
+        if (season != null) {
+            item {
+                SeasonBar(
+                    seasons.map { it.number }, season, inSeason,
+                    allWatched = inSeason.isNotEmpty() && inSeason.all { progress[it.id]?.played == true },
+                    onPick = { picked = it },
+                    onMarkAll = { watched ->
+                        scope.launch(Dispatchers.Default) { inSeason.forEach { library.setPlayed(it.id, watched, services.now()) } }
+                    },
+                )
+            }
+        }
+        items(inSeason, key = { it.id.value }) { EpisodeRow(it, progress[it.id], services, navigator) }
+        item { Spacer(Modifier.padding(bottom = Space.xl)) }
+    }
+}
+
+// The season dropdown, "8 episodes · Missing E3", and the whole-season watched action.
+@Composable
+private fun SeasonBar(
+    seasons: List<Int>,
+    season: Int,
+    episodes: List<Episode>,
+    allWatched: Boolean,
+    onPick: (Int) -> Unit,
+    onMarkAll: (Boolean) -> Unit,
+) {
+    val c = AppTheme.colors
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = Space.screen)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                OutlinedButton(onClick = { open = true }) {
+                    Text(seasonName(season))
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(open, onDismissRequest = { open = false }) {
+                    seasons.forEach {
+                        DropdownMenuItem(
+                            text = { Text(seasonName(it)) },
+                            onClick = {
+                                onPick(it)
+                                open = false
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { onMarkAll(!allWatched) }) { Text(if (allWatched) "Mark unwatched" else "Mark season watched") }
+        }
+        val gaps = missingEpisodes(episodes.map { it.episodeNumber })
+        Text(
+            (listOf(plural(episodes.size, "episode")) + gaps.map { "Missing $it" }).joinToString(" · "),
+            style = AppTheme.type.caption, color = c.muted, modifier = Modifier.padding(vertical = Space.xs),
+        )
+    }
+}
+
+private fun seasonName(n: Int) = if (n == 0) "Specials" else "Season $n"
+
+private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
+
+/** Frame, number and title, length, a progress bar, and a check when watched. Long-press toggles watched. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, services: AppServices, navigator: Navigator) {
+    val c = AppTheme.colors
+    val scope = rememberCoroutineScope()
+    Row(
+        Modifier.fillMaxWidth().combinedClickable(
+            onClick = { navigator.playVideo(episode, saved?.takeIf { !it.played }?.positionMs ?: 0) },
+            onLongClick = { scope.launch { toggleWatched(episode, saved, services) } },
+        ).padding(horizontal = Space.screen, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
+            Artwork(episode.artworkUrl, Modifier.fillMaxSize())
+            fractionOf(saved, episode.durationMs)?.let { fraction ->
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp),
+                    color = c.accent,
+                )
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${episode.episodeNumber}. ${episode.title}", style = AppTheme.type.title, color = c.text,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            val facts = listOfNotNull(episode.durationMs?.let(::runtime), episode.quality?.resolution).joinToString(" · ")
+            if (facts.isNotEmpty()) Text(facts, style = AppTheme.type.caption, color = c.muted)
+        }
+        if (saved?.played == true) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
+    }
 }
 
 /** Play from the start, or Resume with Start over beside it. [onPlay] gets the start position. */

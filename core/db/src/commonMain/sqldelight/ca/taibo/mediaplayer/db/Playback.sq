@@ -51,11 +51,12 @@ SELECT * FROM progress WHERE item_id = ?;
 recordPlay:
 INSERT INTO play(item_id, played_at) VALUES (?, ?);
 
+-- Music, podcasts and books: videos have their own Continue watching row.
 recentlyPlayed:
 SELECT item.* FROM item
 JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p ON p.item_id = item.id
-WHERE item.kind != 'track'
-    OR item.id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+WHERE item.kind NOT IN ('movie', 'episode') AND (item.kind != 'track'
+    OR item.id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1))
 ORDER BY p.last DESC
 LIMIT :limit;
 
@@ -79,3 +80,22 @@ LIMIT :limit;
 
 torrentSourceCount:
 SELECT count(*) FROM source WHERE kind = 'torrent' AND location = ?;
+
+-- Unfinished movies and episodes, newest first: the Watch tab's "Continue watching" row.
+continueWatching:
+SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
+WHERE progress.played = 0 AND progress.position_ms > 0 AND item.kind IN ('movie', 'episode')
+ORDER BY progress.updated_at DESC
+LIMIT :limit;
+
+videoProgress:
+SELECT progress.* FROM progress JOIN item ON item.id = progress.item_id
+WHERE item.kind IN ('movie', 'episode');
+
+-- Marking watched or unwatched starts the item over either way.
+setPlayed:
+INSERT OR REPLACE INTO progress(item_id, position_ms, duration_ms, played, updated_at)
+VALUES (:id, 0, (SELECT duration_ms FROM item WHERE id = :id), :played, :now);
+
+removeSourcesOfKind:
+DELETE FROM source WHERE item_id = ? AND kind = ?;

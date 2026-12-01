@@ -286,3 +286,37 @@ SELECT count(*) FROM owned_source WHERE album_id = :album AND (source_kind != 't
 
 changes:
 SELECT changes();
+
+-- Video browsing.
+
+movies:
+SELECT * FROM item WHERE kind = 'movie' ORDER BY sort_title;
+
+shows:
+SELECT * FROM item WHERE kind = 'show' ORDER BY sort_title;
+
+-- Movies and shows, newest first. A show counts as new when its newest episode is.
+recentlyAddedVideos:
+SELECT item.* FROM item
+LEFT JOIN (SELECT parent_id, max(added_at) AS newest FROM item WHERE kind = 'episode' GROUP BY parent_id) e
+    ON e.parent_id = item.id
+WHERE item.kind IN ('movie', 'show')
+ORDER BY coalesce(e.newest, item.added_at) DESC, item.sort_title
+LIMIT :limit;
+
+seasonsOf:
+SELECT * FROM item WHERE kind = 'season' AND parent_id = ? ORDER BY number;
+
+episodesOf:
+SELECT * FROM item WHERE kind = 'episode' AND parent_id = :show AND season_number = :season ORDER BY number, sort_title;
+
+showEpisodes:
+SELECT * FROM item WHERE kind = 'episode' AND parent_id = ? ORDER BY season_number, number, sort_title;
+
+-- Movies not watched, and shows with an episode not watched.
+unwatchedVideos:
+SELECT * FROM item WHERE (kind = 'movie' AND id NOT IN (SELECT item_id FROM progress WHERE played = 1))
+    OR (kind = 'show' AND id IN (
+        SELECT parent_id FROM item WHERE kind = 'episode' AND id NOT IN (SELECT item_id FROM progress WHERE played = 1)
+    ))
+ORDER BY sort_title;

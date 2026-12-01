@@ -1,7 +1,10 @@
 package ca.taibo.mediaplayer.library
 
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.model.VideoQuality
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -104,6 +107,150 @@ class LibraryScannerTest {
         library.removeFolder("/music")
         assertTrue(library.tracks().first().isEmpty())
         assertTrue(library.artists().first().isEmpty())
+    }
+
+    private fun addVideo(uri: String, size: Long = 100, subtitles: List<String> = emptyList()) {
+        files.removeAll { it.uri == uri }
+        val parts = uri.split('/').filter { it.isNotEmpty() }
+        files += AudioFile(uri, parts.last(), size, 1, isVideo = true, subtitles = subtitles, folders = parts.drop(1).dropLast(1))
+    }
+
+    @Test
+    fun videosNeverBecomeTracks() = runTest {
+        library.addFolder("/music", 1)
+        add("/music/a.mp3", AudioTags(title = "A", artist = "X", album = "One"))
+        addVideo("/music/clip.mkv")
+        scanner.scan()
+        assertEquals(listOf("A"), library.tracks().first().map { it.title })
+        assertEquals(1, reads)
+    }
+
+    private var frames = 0
+    private val infos = mutableMapOf<String, VideoInfo>()
+    private var clock = 1000L
+    private val videos = object : VideoReader {
+        override fun read(file: AudioFile) = infos[file.uri] ?: VideoInfo(durationMs = 1_000_000, width = 1920, height = 800, codec = "hevc")
+        override fun frame(file: AudioFile, atMs: Long): ByteArray {
+            frames++
+            return byteArrayOf(9)
+        }
+    }
+    private val videoScanner = LibraryScanner(library, folders, tags, artwork, videos) { clock }
+
+    private fun subtitles(id: MediaId) =
+        library.sources(id).map { it.source }.filterIsInstance<MediaSource.Subtitle>().map { it.path }.sorted()
+
+    @Test
+    fun videosBecomeMoviesAndShowsWithStills() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/The.Matrix.1999.1080p.BluRay.x264.mkv")
+        addVideo("/videos/Breaking Bad/Season 1/Breaking.Bad.S01E02.720p.mkv")
+        addVideo("/videos/Breaking Bad/Season 1/1x03.mkv")
+        val done = videoScanner.scan()
+
+        assertEquals(3, done.added)
+        assertEquals(0, reads)
+        val movie = library.movies().first().single()
+        assertEquals("The Matrix" to 1999, movie.title to movie.year)
+        assertEquals(VideoQuality(1080, codec = "hevc"), movie.quality)
+        assertTrue(movie.artworkUrl != null)
+        val show = library.shows().first().single()
+        assertEquals("Breaking Bad", show.title)
+        assertTrue(show.artworkUrl != null)
+        assertEquals(listOf(1), library.seasonsOf(show.id).first().map { it.number })
+        val episodes = library.episodesOf(show.id, 1).first()
+        assertEquals(listOf(2, 3), episodes.map { it.episodeNumber })
+        assertTrue(episodes.all { it.showTitle == "Breaking Bad" })
+        assertEquals(3, frames)
+
+        videoScanner.scan()
+        assertEquals(3, frames)
+    }
+
+    @Test
+    fun renamingAndRemovingVideosFollowsTheFiles() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/Arrival.2016.mkv")
+        addVideo("/videos/Fargo/Season 2/01.mkv")
+        videoScanner.scan()
+
+        files.removeAll { it.uri == "/videos/Arrival.2016.mkv" }
+        addVideo("/videos/Arrival (2016).mkv")
+        files.removeAll { it.uri.contains("Fargo") }
+        val done = videoScanner.scan()
+
+        assertEquals(2, done.removed)
+        assertEquals(listOf("Arrival"), library.movies().first().map { it.title })
+        assertTrue(library.shows().first().isEmpty())
+        assertTrue(library.children(MediaId("local:show:${LibraryScanner.key("fargo")}")).isEmpty())
+    }
+
+    @Test
+    fun unchangedSidecarsAreNotRewritten() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/clip.mkv", subtitles = listOf("/videos/clip.en.srt"))
+        videoScanner.scan()
+        val movie = library.movies().first().single()
+        clock = 5000
+        videoScanner.scan()
+        assertEquals(listOf(1000L), library.sources(movie.id).filter { it.source is MediaSource.Subtitle }.map { it.addedAtMs })
+    }
+
+    @Test
+    fun aPortraitClipIsNamedByItsHeight() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/phone.mp4")
+        addVideo("/videos/wide.mkv")
+        infos["/videos/phone.mp4"] = VideoInfo(durationMs = 10_000, width = 1080, height = 1920)
+        infos["/videos/wide.mkv"] = VideoInfo(durationMs = 10_000, width = 1920, height = 800)
+        videoScanner.scan()
+        val labels = library.movies().first().associate { it.title to it.quality?.resolution }
+        assertEquals(mapOf("phone" to "1080p", "wide" to "1080p"), labels)
+    }
+
+    @Test
+    fun sidecarsAddedOrDeletedLaterFollowTheScan() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/clip.mkv")
+        videoScanner.scan()
+        val movie = library.movies().first().single()
+        assertTrue(subtitles(movie.id).isEmpty())
+
+        files.replaceAll { if (it.uri == "/videos/clip.mkv") it.copy(subtitles = listOf("/videos/clip.en.srt")) else it }
+        videoScanner.scan()
+        assertEquals(listOf("/videos/clip.en.srt"), subtitles(movie.id))
+        assertEquals(1, library.sources(movie.id).count { it.source is MediaSource.UserFile })
+
+        files.replaceAll { if (it.uri == "/videos/clip.mkv") it.copy(subtitles = emptyList()) else it }
+        videoScanner.scan()
+        assertTrue(subtitles(movie.id).isEmpty())
+    }
+
+    @Test
+    fun removingAFolderRemovesItsMoviesShowsAndSeasons() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/Dune (2021)/Dune.mkv", subtitles = listOf("/videos/Dune (2021)/Dune.en.srt"))
+        addVideo("/videos/Severance/Season 1/Severance.S01E01.mkv")
+        addVideo("/videos/Severance/Season 2/Severance.S02E01.mkv")
+        videoScanner.scan()
+        val movie = library.movies().first().single()
+        val show = library.shows().first().single()
+
+        library.removeFolder("/videos")
+
+        assertTrue(library.movies().first().isEmpty())
+        assertTrue(library.shows().first().isEmpty())
+        assertTrue(library.children(show.id).isEmpty())
+        assertTrue(library.sources(movie.id).isEmpty())
+    }
+
+    @Test
+    fun withoutAVideoReaderVideosAreSkipped() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/clip.mkv")
+        val done = scanner.scan()
+        assertEquals(0, done.added + done.failed)
+        assertTrue(library.movies().first().isEmpty())
     }
 
     @Test

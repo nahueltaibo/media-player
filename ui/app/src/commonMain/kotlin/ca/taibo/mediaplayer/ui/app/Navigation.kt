@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.Playable
 
 /** A page inside a tab. Each tab keeps its own back stack, as music and video apps do. */
 sealed interface Route {
@@ -34,6 +35,10 @@ sealed interface Route {
 
     data class CatalogAlbum(val id: String, val title: String) : Route
 
+    data class Movie(val id: MediaId) : Route
+
+    data class Show(val id: MediaId) : Route
+
     /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
     data object Diagnostics : Route
 }
@@ -43,10 +48,16 @@ class Navigator {
         private set
     var nowPlayingOpen by mutableStateOf(false)
     var queueOpen by mutableStateOf(false)
+
+    /** The movie or episode open full screen, and where it starts. */
+    var video by mutableStateOf<Playable?>(null)
+        private set
+    var videoStartMs by mutableStateOf(0L)
+        private set
     private val stacks = mutableStateMapOf<Tab, List<Route>>()
 
     val route: Route? get() = stacks[tab]?.lastOrNull()
-    val canGoBack: Boolean get() = queueOpen || nowPlayingOpen || !stacks[tab].isNullOrEmpty()
+    val canGoBack: Boolean get() = video != null || queueOpen || nowPlayingOpen || !stacks[tab].isNullOrEmpty()
 
     /** Selecting the current tab again returns it to its top, like the big apps. */
     fun select(target: Tab) {
@@ -60,8 +71,16 @@ class Navigator {
         stacks[tab] = stacks[tab].orEmpty() + route
     }
 
+    fun playVideo(item: Playable, startMs: Long) {
+        nowPlayingOpen = false
+        queueOpen = false
+        videoStartMs = startMs
+        video = item
+    }
+
     fun back() {
         when {
+            video != null -> video = null
             queueOpen -> queueOpen = false
             nowPlayingOpen -> nowPlayingOpen = false
             else -> stacks[tab] = stacks[tab].orEmpty().dropLast(1)

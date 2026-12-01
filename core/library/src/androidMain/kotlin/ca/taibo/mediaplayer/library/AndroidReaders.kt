@@ -1,23 +1,28 @@
 package ca.taibo.mediaplayer.library
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import java.io.ByteArrayOutputStream
 
 /** Walks a folder picked with the system folder picker (a document tree URI). */
 class SafFolderReader(private val context: Context) : FolderReader {
     override fun audioFiles(folder: String): List<AudioFile> {
         val tree = Uri.parse(folder)
         val out = mutableListOf<AudioFile>()
-        walk(tree, DocumentsContract.getTreeDocumentId(tree), out)
+        walk(tree, DocumentsContract.getTreeDocumentId(tree), emptyList(), out)
         return out
     }
 
     private data class Child(val id: String, val name: String, val mime: String, val size: Long, val modified: Long)
 
-    private fun walk(tree: Uri, documentId: String, out: MutableList<AudioFile>) {
+    private fun walk(tree: Uri, documentId: String, path: List<String>, out: MutableList<AudioFile>) {
         val children = mutableListOf<Child>()
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
         val columns = arrayOf(
@@ -32,17 +37,29 @@ class SafFolderReader(private val context: Context) : FolderReader {
         val cover = pickCover(children.map { it.name })
             ?.let { name -> children.first { it.name == name } }
             ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.id).toString() }
+        val names = children.map { it.name }
+        fun uriOf(child: Child) = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString()
         for (child in children) {
-            when {
-                child.mime == Document.MIME_TYPE_DIR -> walk(tree, child.id, out)
-                child.mime.startsWith("audio/") || isAudioName(child.name) -> out += AudioFile(
-                    uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString(),
-                    name = child.name,
-                    sizeBytes = child.size,
-                    modifiedAtMs = child.modified,
-                    coverUri = cover,
-                )
+            if (child.mime == Document.MIME_TYPE_DIR) {
+                walk(tree, child.id, path + child.name, out)
+                continue
             }
+            val type = mediaTypeOf(child.name, child.mime) ?: continue
+            val subtitles = if (type == MediaFileType.Video) {
+                sidecarsOf(child.name, names).map { name -> uriOf(children.first { it.name == name }) }
+            } else {
+                emptyList()
+            }
+            out += AudioFile(
+                uri = uriOf(child),
+                name = child.name,
+                sizeBytes = child.size,
+                modifiedAtMs = child.modified,
+                coverUri = cover,
+                isVideo = type == MediaFileType.Video,
+                subtitles = subtitles,
+                folders = path,
+            )
         }
     }
 
@@ -82,5 +99,74 @@ class RetrieverTagReader(private val context: Context) : TagReader {
         } finally {
             r.release()
         }
+    }
+}
+
+/** Reads a video's length, size, HDR and codec, and grabs stills, through the platform's own decoders. */
+class RetrieverVideoReader(private val context: Context) : VideoReader {
+    override fun read(file: AudioFile): VideoInfo {
+        val r = MediaMetadataRetriever()
+        val info = try {
+            r.setDataSource(context, Uri.parse(file.uri))
+            fun get(key: Int) = r.extractMetadata(key)
+            // Transfer 6 is PQ (HDR10, Dolby Vision) and 7 is HLG.
+            val hdr = Build.VERSION.SDK_INT >= 30 && get(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER) in setOf("6", "7")
+            VideoInfo(
+                durationMs = get(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(),
+                width = get(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull(),
+                height = get(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull(),
+                hdr = hdr,
+            )
+        } finally {
+            r.release()
+        }
+        val mime = runCatching { videoMime(file) }.getOrNull()
+        return info.copy(codec = codecOf(mime), hdr = info.hdr || mime == MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION)
+    }
+
+    override fun frame(file: AudioFile, atMs: Long): ByteArray? {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, Uri.parse(file.uri))
+            val bitmap = r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            val scaled = if (bitmap.width > STILL_WIDTH) {
+                Bitmap.createScaledBitmap(bitmap, STILL_WIDTH, bitmap.height * STILL_WIDTH / bitmap.width, true)
+            } else {
+                bitmap
+            }
+            return ByteArrayOutputStream().use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                out.toByteArray()
+            }
+        } finally {
+            r.release()
+        }
+    }
+
+    private fun videoMime(file: AudioFile): String? {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, Uri.parse(file.uri), null)
+            return (0 until extractor.trackCount)
+                .mapNotNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
+                .firstOrNull { it.startsWith("video/") }
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun codecOf(mime: String?) = when (mime) {
+        MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION -> "hevc"
+        MediaFormat.MIMETYPE_VIDEO_AVC -> "h264"
+        MediaFormat.MIMETYPE_VIDEO_AV1 -> "av1"
+        MediaFormat.MIMETYPE_VIDEO_VP9 -> "vp9"
+        MediaFormat.MIMETYPE_VIDEO_VP8 -> "vp8"
+        MediaFormat.MIMETYPE_VIDEO_MPEG4 -> "mpeg4"
+        MediaFormat.MIMETYPE_VIDEO_MPEG2 -> "mpeg2"
+        else -> null
+    }
+
+    private companion object {
+        const val STILL_WIDTH = 480
     }
 }

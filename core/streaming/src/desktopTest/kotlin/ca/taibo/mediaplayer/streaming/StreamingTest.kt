@@ -182,6 +182,15 @@ class StreamingTest {
     private fun hit(title: String, link: String, seeders: Int? = 5) = TorrentHit(title, link, null, null, seeders, false, 0)
 
     @Test
+    fun subtitlesAreNeverWhatPlays() {
+        val id = MediaId("local:movie:1")
+        library.setSubtitles(id, listOf("/videos/clip.en.srt"), clock)
+        assertEquals(null, sources.playable(id))
+        library.addSource(id, StoredSource(MediaSource.UserFile("/videos/clip.mkv"), 1, pinned = false, addedAtMs = 1))
+        assertEquals(Playable.Local("/videos/clip.mkv"), sources.playable(id))
+    }
+
+    @Test
     fun resolverMatchesTracksByTitleThenNumberAndRemembersTheTorrent() = runTest {
         val (album, tracks) = library.saveCatalogAlbum(detail, clock)
         engine.torrentsByLink["magnet:good"] = torrent

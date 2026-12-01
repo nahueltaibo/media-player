@@ -5,9 +5,15 @@ import ca.taibo.mediaplayer.db.ScannedFile
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
+import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Playable
+import ca.taibo.mediaplayer.model.Season
+import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.model.VideoQuality
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,18 +30,28 @@ sealed interface ScanState {
 
 /**
  * Keeps the library in step with the picked folders. Only files that are new or whose size or
- * date changed have their tags read, so a rescan of a big unchanged library is quick.
+ * date changed have their tags read, so a rescan of a big unchanged library is quick. Videos
+ * become movies and episodes when there is a [video] reader; without one they are skipped.
  */
 class LibraryScanner(
     private val library: MediaLibrary,
     private val folders: FolderReader,
     private val tags: TagReader,
     private val artwork: ArtworkStore,
+    private val video: VideoReader? = null,
     private val now: () -> Long,
 ) {
     private val _state = MutableStateFlow<ScanState>(ScanState.Idle)
     val state: StateFlow<ScanState> = _state.asStateFlow()
     private val mutex = Mutex()
+
+    private class FolderWork(val folder: String, val found: List<AudioFile>, val changed: List<AudioFile>, val gone: Set<String>)
+
+    private sealed interface Entry {
+        class Audio(val file: AudioFile, val tags: AudioTags) : Entry
+
+        class Video(val file: AudioFile, val info: VideoInfo, val still: String?) : Entry
+    }
 
     /** Scans every folder. Call it from a background dispatcher; concurrent calls run one at a time. */
     suspend fun scan(): ScanState.Done = mutex.withLock {
@@ -46,38 +62,106 @@ class LibraryScanner(
         val work = library.folderList().map { folder ->
             val known = library.scannedFiles(folder).associateBy { it.uri }
             val found = runCatching { folders.audioFiles(folder) }.getOrElse { emptyList() }
+                .filter { !it.isVideo || video != null }
             val changed = found.filter { file ->
                 val seen = known[file.uri]
                 seen == null || seen.sizeBytes != file.sizeBytes || seen.modifiedAtMs != file.modifiedAtMs
             }
-            val gone = known.keys - found.map { it.uri }.toSet()
-            Triple(folder, changed, gone)
+            FolderWork(folder, found, changed, known.keys - found.map { it.uri }.toSet())
         }
-        val toRead = work.sumOf { it.second.size }
+        val toRead = work.sumOf { it.changed.size }
         var read = 0
         _state.value = ScanState.Scanning(0, toRead)
         val albumArt = mutableMapOf<MediaId, String?>()
-        for ((folder, changed, gone) in work) {
-            library.batch { gone.forEach(library::forgetScannedFile) }
-            removed += gone.size
+        val posters = mutableMapOf<MediaId, String?>()
+        for (w in work) {
+            library.batch { w.gone.forEach(library::forgetScannedFile) }
+            removed += w.gone.size
             // Writes go in chunks, so the library updates on screen while a big first scan runs.
-            for (chunk in changed.chunked(CHUNK)) {
+            for (chunk in w.changed.chunked(CHUNK)) {
                 val entries = chunk.mapNotNull { file ->
-                    runCatching { file to tags.read(file) }.getOrElse { failed++; null }
+                    runCatching {
+                        val reader = video
+                        if (file.isVideo && reader != null) readVideo(file, reader) else Entry.Audio(file, tags.read(file))
+                    }.getOrElse { failed++; null }
                 }
+                // Reads and frame grabs happen above, so the write transaction stays short.
                 library.batch {
-                    for ((file, tagged) in entries) {
-                        save(folder, file, tagged, albumArt)
+                    for (entry in entries) {
+                        when (entry) {
+                            is Entry.Audio -> save(w.folder, entry.file, entry.tags, albumArt)
+                            is Entry.Video -> saveVideo(w.folder, entry, posters)
+                        }
                         added++
                     }
                 }
                 read += chunk.size
                 _state.value = ScanState.Scanning(read, toRead)
             }
+            // Adding or deleting a sidecar leaves the video unchanged, so every video is checked, and
+            // only those whose sidecars differ are rewritten.
+            val videos = w.found.filter { it.isVideo }
+            if (videos.isNotEmpty()) {
+                val ids = library.scannedFiles(w.folder).associate { it.uri to it.trackId }
+                val stale = videos.mapNotNull { v -> ids[v.uri]?.let { it to v.subtitles } }.filter { (id, paths) ->
+                    library.sources(id).mapNotNull { (it.source as? MediaSource.Subtitle)?.path }.toSet() != paths.toSet()
+                }
+                if (stale.isNotEmpty()) library.batch { stale.forEach { (id, paths) -> library.setSubtitles(id, paths, now()) } }
+            }
         }
         library.pruneOrphans()
         return ScanState.Done(added, removed, failed, now() - started).also { _state.value = it }
     }
+
+    private fun readVideo(file: AudioFile, reader: VideoReader): Entry.Video {
+        val info = reader.read(file)
+        return Entry.Video(file, info, frameFor(key(file.uri), file, info))
+    }
+
+    private fun saveVideo(folder: String, entry: Entry.Video, posters: MutableMap<MediaId, String?>) {
+        val file = entry.file
+        val info = entry.info
+        val name = parseVideoName((file.folders + file.name).joinToString("/"))
+        // A letterboxed 1920x800 film is still 1080p, so a landscape width counts too.
+        val (width, height) = info.width to info.height
+        val lines = (if (width != null && height != null && width > height) maxOf(height, width * 9 / 16) else height)?.takeIf { it > 0 }
+        val quality = VideoQuality(lines ?: name.resolution, info.hdr || name.hdr, info.codec ?: name.codec)
+            .takeIf { it.height != null || it.hdr || it.codec != null }
+        val stamp = now()
+        val fileKey = key(file.uri)
+        val season = name.season
+        val number = name.episode
+        val item: Playable = if (season != null && number != null) {
+            val showKey = key(name.title.lowercase())
+            val showId = MediaId("local:show:$showKey")
+            val id = MediaId("local:episode:$fileKey")
+            val still = entry.still
+            val existing = library.item(showId) as? Show
+            // The show's poster is the first episode still found for it, kept across scans.
+            val poster = posters[showId] ?: (existing?.artworkUrl ?: still).also { posters[showId] = it }
+            library.upsert(Show(showId, existing?.title ?: name.title, name.year ?: existing?.year, artworkUrl = poster), stamp)
+            library.upsert(Season(MediaId("local:season:${key("${name.title.lowercase()}|$season")}"), showId, season), stamp)
+            Episode(
+                id, name.episodeTitle ?: "Episode $number", showId, season, number, info.durationMs, still,
+                showTitle = existing?.title ?: name.title, quality = quality,
+            )
+        } else {
+            Movie(
+                MediaId("local:movie:$fileKey"), name.title, name.year, durationMs = info.durationMs,
+                artworkUrl = entry.still, quality = quality,
+            )
+        }
+        library.upsert(item, stamp)
+        library.addSource(item.id, StoredSource(MediaSource.UserFile(file.uri), file.sizeBytes, pinned = false, stamp))
+        library.saveScannedFile(folder, ScannedFile(file.uri, file.sizeBytes, file.modifiedAtMs, item.id))
+    }
+
+    // A still from a tenth of the way in, grabbed once: a stored one is never replaced.
+    private fun frameFor(key: String, file: AudioFile, info: VideoInfo): String? =
+        artwork.find(key) ?: frameBytes(file, info)?.let { artwork.save(key, it) }
+
+    private fun frameBytes(file: AudioFile, info: VideoInfo): ByteArray? =
+        runCatching { video?.frame(file, (info.durationMs ?: 0) / 10) }.getOrNull()
 
     private fun save(folder: String, file: AudioFile, tagged: AudioTags, albumArt: MutableMap<MediaId, String?>) {
         val title = tagged.title.clean() ?: file.name.substringBeforeLast('.')

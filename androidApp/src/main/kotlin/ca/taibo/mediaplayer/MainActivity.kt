@@ -64,12 +64,20 @@ class MainActivity : ComponentActivity() {
             now = System::currentTimeMillis,
             streaming = app.streaming,
             casting = app.casting,
+            video = app.video,
+            videoSurface = { VideoSurface(app.video) },
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
             LaunchedEffect(Unit) { about = withContext(Dispatchers.IO) { aboutLines() } }
             App(services, about)
         }
+    }
+
+    // Leaving the app pauses a video, which saves where it was.
+    override fun onStop() {
+        super.onStop()
+        (application as MediaPlayerApp).video.pause()
     }
 
     private suspend fun pickFolder(): String? {

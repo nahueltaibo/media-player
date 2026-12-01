@@ -68,6 +68,34 @@ data class Track(
 
 // Video
 
+/** A video file's picture: [height] in lines, HDR or not, and the codec's short name, such as `hevc`. */
+data class VideoQuality(val height: Int? = null, val hdr: Boolean = false, val codec: String? = null) {
+    /** The usual name for [height]: 4K, 1080p and so on. */
+    val resolution: String?
+        get() = height?.let {
+            when {
+                it >= 2000 -> "4K"
+                it >= 1000 -> "1080p"
+                it >= 700 -> "720p"
+                it >= 560 -> "576p"
+                else -> "${it}p"
+            }
+        }
+
+    /** A short string such as `2160p|hdr|hevc`, for storage. */
+    fun token(): String = listOfNotNull(height?.let { "${it}p" }, "hdr".takeIf { hdr }, codec).joinToString("|")
+
+    companion object {
+        fun parse(token: String?): VideoQuality? {
+            val parts = token?.split('|')?.filter { it.isNotBlank() }.orEmpty()
+            if (parts.isEmpty()) return null
+            fun heightOf(part: String) = if (part.endsWith("p")) part.dropLast(1).toIntOrNull() else null
+            val codec = parts.firstOrNull { it != "hdr" && heightOf(it) == null }
+            return VideoQuality(parts.firstNotNullOfOrNull(::heightOf), "hdr" in parts, codec)
+        }
+    }
+}
+
 data class Movie(
     override val id: MediaId,
     override val title: String,
@@ -75,6 +103,7 @@ data class Movie(
     val overview: String? = null,
     override val durationMs: Long? = null,
     override val artworkUrl: String? = null,
+    val quality: VideoQuality? = null,
 ) : Playable {
     override val kind get() = MediaKind.Video
 }
@@ -103,6 +132,9 @@ data class Episode(
     val episodeNumber: Int,
     override val durationMs: Long? = null,
     override val artworkUrl: String? = null,
+    /** The show's name, so an episode card can say which show it's from. */
+    val showTitle: String? = null,
+    val quality: VideoQuality? = null,
 ) : Playable {
     override val kind get() = MediaKind.Video
 }

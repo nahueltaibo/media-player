@@ -7,6 +7,9 @@ import ca.taibo.mediaplayer.playback.PlayerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +36,15 @@ class StreamFollower(
     private val failedAt = mutableMapOf<MediaId, Long>()
     private var waitingSince: Long? = null
     private val stallsHandled = mutableSetOf<Pair<MediaId, String>>()
+    private val _isStreaming = MutableStateFlow(false)
+
+    /** True while a streamed track is playing, so background checks keep off the network. */
+    val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
+
+    /** Torrents playing or downloading for the queue, which nothing else may remove. */
+    suspend fun busyHashes(): Set<String> = lock.withLock {
+        (listOfNotNull(playing) + pending.values).map { it.stream.infoHash }.toSet()
+    }
 
     /** Runs until [scope] ends. */
     fun follow(player: Player, scope: CoroutineScope) {
@@ -75,6 +87,7 @@ class StreamFollower(
                 pending[now.id] = now
             }
             playing = now
+            _isStreaming.value = now != null
         }
         if (now != null) streaming.reportPosition(state.positionMs, state.durationMs)
     }
@@ -148,7 +161,7 @@ class StreamFollower(
             admitted = true
         }
         done.forEach(pending::remove)
-        if (admitted) cache.enforce(playing?.id, playing?.stream?.infoHash)
+        if (admitted) cache.enforce(playing?.id, playing?.stream?.infoHash, pending.values.map { it.stream.infoHash }.toSet())
     }
 
     private companion object {

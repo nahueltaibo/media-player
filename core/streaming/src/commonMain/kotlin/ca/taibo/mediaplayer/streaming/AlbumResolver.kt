@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.Finding
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.db.SuggestionState
 import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
 import ca.taibo.mediaplayer.engine.StreamException
@@ -170,10 +171,61 @@ class AlbumResolver(
         val albumId = (library.item(track) as? Track)?.albumId ?: return@withLock false
         val album = library.item(albumId) as? Album ?: return@withLock false
         val tracks = library.children(albumId).filterIsInstance<Track>()
+        val replaced = tryCandidates(album, tracks, others(albumId, stalledHash), Bar.Play) != null
+        // A suggestion is shown only while it plays well: a stall takes it off the row.
+        if (!replaced && library.suggestion(albumId) != null) {
+            library.setSuggestionState(albumId, SuggestionState.Stale, now())
+            DiscoveryLog.count(library, DiscoveryTotal.Stalled)
+        }
+        replaced
+    }
+
+    /**
+     * Resolves a suggested album in the background. True only when a torrent matching most
+     * tracks sends data fast with at least [MIN_PEERS] live peers. An album found before is
+     * checked as [recheck] does.
+     */
+    suspend fun preResolve(album: Album, tracks: List<Track>): Boolean = lock.withLock {
+        if (library.finding(album.id)?.found == true) return@withLock recheckLocked(album, tracks)
+        search(album, tracks, Bar.Suggest) != null
+    }
+
+    /**
+     * Checks that the album's torrent still has [MIN_PEERS] live peers, from its details alone,
+     * without downloading. When it hasn't, tries the album's other torrents as [preResolve] would.
+     */
+    suspend fun recheck(album: Album, tracks: List<Track>): Boolean = lock.withLock { recheckLocked(album, tracks) }
+
+    /** True when a discography of [artist]'s already fit one of their albums. */
+    fun hasCollection(artist: MediaId): Boolean = library.setting(collectionKey(artist)) != null
+
+    private suspend fun recheckLocked(album: Album, tracks: List<Track>): Boolean {
+        val hash = library.finding(album.id)?.takeIf { it.found }?.infoHash
+        if (hash != null) {
+            val link = library.candidates(album.id).firstOrNull { it.infoHash == hash }?.link
+                ?: library.torrent(hash)?.link ?: "magnet:?xt=urn:btih:$hash"
+            val info = open(link)
+            if (info != null && livePeers(info.infoHash) >= MIN_PEERS) return true
+        }
+        return tryCandidates(album, tracks, others(album.id, hash), Bar.Suggest) != null
+    }
+
+    /** Marks the torrent [hash] stalled and returns the album's other torrents worth trying. */
+    private fun others(albumId: MediaId, hash: String?): List<TorrentCandidate> {
         val all = library.candidates(albumId)
-        all.filter { it.infoHash == stalledHash }.forEach { library.saveCandidate(albumId, it.copy(state = CandidateState.Stalled)) }
-        val left = all.filter { it.infoHash != stalledHash && (it.state == CandidateState.Untried || it.state == CandidateState.Fits) }
-        tryCandidates(album, tracks, left) != null
+        all.filter { hash != null && it.infoHash == hash }.forEach { library.saveCandidate(albumId, it.copy(state = CandidateState.Stalled)) }
+        return all.filter { it.infoHash != hash && (it.state == CandidateState.Untried || it.state == CandidateState.Fits) }
+    }
+
+    /** The most live peers seen within [RECHECK_SECS] of watching an open torrent. */
+    private suspend fun livePeers(infoHash: String): Int {
+        var peers = 0
+        repeat(RECHECK_SECS) {
+            peers = maxOf(peers, runCatching { streaming.stats(infoHash).peersLive }.getOrDefault(0))
+            if (peers >= MIN_PEERS) return peers
+            wait(1_000)
+        }
+        return peers
     }
 
     private fun known(tracks: List<Track>) = AlbumAvailability.Known(
@@ -188,7 +240,8 @@ class AlbumResolver(
 
     private fun local(id: MediaId) = sources.playable(id) is Playable.Local
 
-    private suspend fun search(album: Album, tracks: List<Track>) {
+    /** Returns the torrent chosen in this search, if one cleared [bar]. */
+    private suspend fun search(album: Album, tracks: List<Track>, bar: Bar = Bar.Play): TorrentCandidate? {
         // An album query alone misses albums that only come inside a discography.
         val queries = listOfNotNull(listOfNotNull(album.artistName, album.title).joinToString(" "), album.artistName).distinct()
         val answers = queries.map { q -> runCatching { streaming.search(q, music = true) }.getOrNull() }
@@ -202,19 +255,39 @@ class AlbumResolver(
         // The torrent in use stays listed, last, even when this search no longer returns it.
         val kept = chosen?.takeIf { c -> found.none { it.link == c.link } }?.copy(rank = ranked.size)
         library.saveCandidates(album.id, ranked + listOfNotNull(kept))
-        if (tryCandidates(album, tracks, ranked) != null || kept != null) return
+        val picked = tryCandidates(album, tracks, ranked, bar)
+        if (picked != null || kept != null) return picked
         // A failed search, or torrents that never answered, may work soon; no fit won't.
         val failed = hits == null || (ranked.isNotEmpty() && library.candidates(album.id).take(MAX_TRIES).all { it.state == CandidateState.Unreachable })
         library.saveFinding(album.id, Finding(found = false, infoHash = null, checkedAtMs = now(), searchFailed = failed))
+        return null
     }
 
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val matched: Map<MediaId, Int>, val bps: Long)
 
     /**
-     * Tries up to [MAX_TRIES] of [candidates], opening [PARALLEL_OPENS] at a time since most
-     * never answer, and uses the first fast fit in order, else the fastest fit.
+     * What a torrent must do to be chosen. [Play] is for an album the user opened: most tracks,
+     * and the fastest fit when none is fast. [Suggest] shows an album unasked, so it wants
+     * nearly every track, a fast probe and [MIN_PEERS] live peers.
      */
-    private suspend fun tryCandidates(album: Album, tracks: List<Track>, candidates: List<TorrentCandidate>): TorrentCandidate? {
+    private enum class Bar(val share: Int, val minPeers: Int, val slowFits: Boolean) {
+        Play(6, 0, true),
+        Suggest(8, MIN_PEERS, false),
+        ;
+
+        fun needed(tracks: Int) = maxOf(1, (tracks * share + 9) / 10)
+    }
+
+    /**
+     * Tries up to [MAX_TRIES] of [candidates], opening [PARALLEL_OPENS] at a time since most
+     * never answer, and uses the first fast fit in order, else the fastest fit if [bar] allows.
+     */
+    private suspend fun tryCandidates(
+        album: Album,
+        tracks: List<Track>,
+        candidates: List<TorrentCandidate>,
+        bar: Bar = Bar.Play,
+    ): TorrentCandidate? {
         val wanted = tracks.filterNot { local(it.id) }
         var slowest: Fit? = null
         for (batch in candidates.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
@@ -231,9 +304,14 @@ class AlbumResolver(
                     drop(info.infoHash)
                     continue
                 }
-                val health = probe(info.infoHash, matched.values.first(), c.webSeed)
+                if (matched.size < bar.needed(wanted.size)) {
+                    library.saveCandidate(album.id, c.copy(state = CandidateState.Fits, infoHash = info.infoHash, matched = matched.size))
+                    drop(info.infoHash)
+                    continue
+                }
+                val health = probe(info.infoHash, matched.values.first(), c.webSeed, bar.minPeers)
                 val tried = c.copy(infoHash = info.infoHash, matched = matched.size, peers = health.peers)
-                if (health.fast) {
+                if (health.fast && health.peers >= bar.minPeers) {
                     val keep = info.infoHash
                     (listOfNotNull(slowest?.info) + opened.drop(i + 1).filterNotNull())
                         .map { it.infoHash }.filter { it != keep }.forEach(::drop)
@@ -241,6 +319,10 @@ class AlbumResolver(
                     return tried
                 }
                 library.saveCandidate(album.id, tried.copy(state = CandidateState.Fits))
+                if (!bar.slowFits) {
+                    drop(info.infoHash)
+                    continue
+                }
                 val best = slowest
                 if (best == null || health.bps > best.bps) {
                     best?.let { if (it.info.infoHash != info.infoHash) drop(it.info.infoHash) }
@@ -270,19 +352,22 @@ class AlbumResolver(
     /**
      * Downloads [file] for a few seconds and measures it: the search's seeder count is often
      * stale. A web seed counts as fast once any data comes, since its server sets the pace.
+     * Ends early once fast with [minPeers] live peers.
      */
-    private suspend fun probe(infoHash: String, file: Int, webSeed: Boolean): Health {
+    private suspend fun probe(infoHash: String, file: Int, webSeed: Boolean, minPeers: Int): Health {
         runCatching { streaming.download(infoHash, file) }
         var peers = 0
         var bps = 0L
+        var fast = false
         repeat(PROBE_SECS) {
             wait(1_000)
             val stats = runCatching { streaming.stats(infoHash) }.getOrNull() ?: return@repeat
             peers = maxOf(peers, stats.peersLive)
             bps = maxOf(bps, stats.downloadBps)
-            if (bps >= FAST_BPS || (webSeed && bps > 0)) return Health(true, peers, bps)
+            fast = fast || bps >= FAST_BPS || (webSeed && bps > 0)
+            if (fast && peers >= minPeers) return Health(true, peers, bps)
         }
-        return Health(false, peers, bps)
+        return Health(fast, peers, bps)
     }
 
     private fun save(album: Album, tracks: List<Track>, info: TorrentInfo, matched: Map<MediaId, Int>, chosen: TorrentCandidate) {
@@ -389,6 +474,10 @@ class AlbumResolver(
         const val PARALLEL_OPENS = 3
         const val MAX_CANDIDATES = 16
         const val PROBE_SECS = 8
+
+        /** Live peers a suggested album's torrent needs, at its probe and at each re-check. */
+        const val MIN_PEERS = 3
+        const val RECHECK_SECS = 10
 
         /** About what a FLAC track needs to play without waiting. */
         const val FAST_BPS = 128L * 1024

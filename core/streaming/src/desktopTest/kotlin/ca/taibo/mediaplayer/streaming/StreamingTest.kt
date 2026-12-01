@@ -35,7 +35,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-private class FakeStreaming : Streaming {
+internal class FakeStreaming : Streaming {
     val torrentsByLink = mutableMapOf<String, TorrentInfo>()
     val added = mutableMapOf<String, TorrentInfo>()
     val progress = mutableMapOf<Pair<String, Int>, Long>()
@@ -45,6 +45,9 @@ private class FakeStreaming : Streaming {
     var stopped = 0
     /** Download speed per torrent; unset ones are fast. */
     val speed = mutableMapOf<String, Long>()
+
+    /** Live peers per torrent; unset ones have 3 while data comes. */
+    val peers = mutableMapOf<String, Int>()
 
     override fun open(link: String, timeoutSecs: Int): TorrentInfo =
         (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also { added[it.infoHash] = it }
@@ -67,7 +70,7 @@ private class FakeStreaming : Streaming {
         val info = added.getValue(infoHash)
         val bytes = info.files.map { progress[infoHash to it.index] ?: 0 }
         val bps = speed[infoHash] ?: 1_000_000
-        return TorrentStats("live", bps, 0, if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
+        return TorrentStats("live", bps, 0, peers[infoHash] ?: if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
     }
 
     override fun savedFile(infoHash: String, file: Int) = "/engine/$infoHash/$file.flac"
@@ -118,7 +121,7 @@ private class FakeStreaming : Streaming {
 /** One for the album, one for the artist. */
 private const val SEARCHES_PER_RESOLVE = 2
 
-private class FakeFiles : CacheFiles {
+internal class FakeFiles : CacheFiles {
     val files = mutableMapOf<String, Long>()
 
     override fun exists(path: String) = path in files

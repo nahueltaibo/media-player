@@ -22,9 +22,12 @@ import ca.taibo.mediaplayer.player.QueueItems
 import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
+import ca.taibo.mediaplayer.streaming.Discovery
+import ca.taibo.mediaplayer.streaming.DiscoveryLog
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
@@ -35,6 +38,9 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -95,12 +101,22 @@ class MediaPlayerApp : Application(), LibraryHost {
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
             val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
-            val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
+            val unmetered = UnmeteredWatcher(this).unmetered
+            val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)
             val catalog = openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath)
             val gate = StreamGate(library, engine, rules.waitingForWifi)
-            streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy)
+            val log = DiscoveryLog(library, System::currentTimeMillis)
+            val discovery = Discovery(library, catalog, engine, resolver, log, System::currentTimeMillis)
+            // Background checks use Wi-Fi only, whatever the Wi-Fi only setting says.
+            val allowed = combine(unmetered, follower.isStreaming, gate.held) { free, playing, held -> free && !playing && !held }
+                .stateIn(scope, SharingStarted.Eagerly, false)
+            val preResolver = PreResolver(
+                library, catalog, engine, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
+            )
+            streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
             rules.follow(scope)
             gate.follow(scope)
+            preResolver.follow(scope)
             follower.follow(player, scope)
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)

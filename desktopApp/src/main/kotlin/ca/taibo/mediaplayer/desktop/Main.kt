@@ -30,15 +30,21 @@ import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
+import ca.taibo.mediaplayer.streaming.Discovery
+import ca.taibo.mediaplayer.streaming.DiscoveryLog
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -75,8 +81,17 @@ fun main() {
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
         val catalog = openMusicCatalog(File(dataDir, "catalog").absolutePath)
-        StreamGate(library, it, rules.waitingForWifi).follow(scope)
-        StreamingServices(it, catalog, sources, resolver, cache, keeper, follower, rules, privacy)
+        val gate = StreamGate(library, it, rules.waitingForWifi).also { g -> g.follow(scope) }
+        val log = DiscoveryLog(library, System::currentTimeMillis)
+        val discovery = Discovery(library, catalog, it, resolver, log, System::currentTimeMillis)
+        // Counted as unmetered, as the rules above do.
+        val allowed = combine(follower.isStreaming, gate.held) { playing, held -> !playing && !held }
+            .stateIn(scope, SharingStarted.Eagerly, false)
+        val preResolver = PreResolver(
+            library, catalog, it, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
+        )
+        preResolver.follow(scope)
+        StreamingServices(it, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
     }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }

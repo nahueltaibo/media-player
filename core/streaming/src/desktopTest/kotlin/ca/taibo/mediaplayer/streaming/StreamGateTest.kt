@@ -40,4 +40,14 @@ class StreamGateTest {
         assertTrue(gate.held.value)
         assertFalse(gate.trafficAllowed.value)
     }
+
+    @Test
+    fun oneFailedCheckKeepsTheListsButStopsBackgroundWork() {
+        engine.health = health("connected", allowed = true)
+        gate.poll()
+        engine.health = null
+        gate.poll()
+        assertFalse(gate.held.value)
+        assertFalse(gate.trafficAllowed.value)
+    }
 }

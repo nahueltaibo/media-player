@@ -52,9 +52,17 @@ class StreamGate(
 
     internal fun poll() {
         val health = runCatching { streaming.networkHealth() }.getOrNull()
-        _held.value = health == null || held(health)
         _trafficAllowed.value = health?.trafficAllowed == true
+        // One failed check keeps the lists as they were; before any answer they stay closed.
+        if (health != null) {
+            _held.value = held(health)
+            answered = true
+        } else if (!answered) {
+            _held.value = true
+        }
     }
+
+    private var answered = false
 
     companion object {
         private const val POLL_MS = 5_000L

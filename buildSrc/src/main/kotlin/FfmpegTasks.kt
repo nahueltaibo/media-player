@@ -69,7 +69,10 @@ abstract class FfmpegAndroidBuild : DefaultTask() {
         fs.sync {
             into(jniLibsDir)
             for (abi in abis.get()) {
-                from(File(cache, "jniLibs/$abi")) { into(abi) }
+                from(File(cache, "jniLibs/$abi")) {
+                    include("libffmpegJNI.so")
+                    into(abi)
+                }
             }
         }
     }

@@ -14,7 +14,14 @@ abis=("$@")
 
 ffmpeg_version=6.0.1
 ffmpeg_sha256=9b16b8731d78e596b4be0d720428ca42df642bb2d78342881ff7f5bc29fc9623
+media3_version=1.11.1
+media3_commit=8c6678b657ede1e7883fc164ef73ed483c7796c3
 decoders=(ac3 eac3 dca truehd mlp)
+
+if [[ $media3 != "$media3_version" ]]; then
+    echo "Media3 is $media3 but this script pins $media3_version; update media3_version and media3_commit" >&2
+    exit 1
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -46,13 +53,20 @@ case "$(uname -s)" in
 esac
 bin=$ndk/toolchains/llvm/prebuilt/$host/bin
 
-git clone -q --depth 1 --branch "$media3" --filter=blob:none --sparse \
+git -c advice.detachedHead=false clone -q --depth 1 --branch "$media3" --filter=blob:none --sparse \
     https://github.com/androidx/media.git "$work/media"
 git -C "$work/media" sparse-checkout set libraries/decoder_ffmpeg/src/main
+[[ $(git -C "$work/media" rev-parse HEAD) == "$media3_commit" ]] ||
+    { echo "Media3 tag $media3 isn't commit $media3_commit" >&2; exit 1; }
 ext=$work/media/libraries/decoder_ffmpeg/src/main
+
+# Results go to a temporary name in $out and are renamed into place, so an interrupted
+# build never leaves a partial file that Gradle would take as cached.
 mkdir -p "$out"
+rm -rf "$out/.java.tmp"
+cp -r "$ext/java" "$out/.java.tmp"
 rm -rf "$out/java"
-cp -r "$ext/java" "$out/java"
+mv "$out/.java.tmp" "$out/java"
 
 [[ ${#abis[@]} -gt 0 ]] || exit 0
 
@@ -91,13 +105,16 @@ for abi in "${abis[@]}"; do
 
     flags=()
     [[ $abi == arm64-v8a ]] && flags+=(-Wl,-Bsymbolic)
-    mkdir -p "$out/jniLibs/$abi"
+    lib=$work/install/$abi/libffmpegJNI.so
     "$bin/$triple$min_sdk-clang++" -std=c++11 -O2 -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden \
         -ffunction-sections -fdata-sections -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
-        -I"$prefix/include" "$ext/jni/ffmpeg_jni.cc" -o "$out/jniLibs/$abi/libffmpegJNI.so" \
+        -I"$prefix/include" "$ext/jni/ffmpeg_jni.cc" -o "$lib" \
         -L"$prefix/lib" -lswresample -lavcodec -lavutil -landroid -llog -lm -static-libstdc++ \
         -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,--build-id=sha1 \
         -Wl,-z,max-page-size=16384 ${flags[@]+"${flags[@]}"}
-    "$bin/llvm-strip" --strip-unneeded "$out/jniLibs/$abi/libffmpegJNI.so"
+    "$bin/llvm-strip" --strip-unneeded "$lib"
+    mkdir -p "$out/jniLibs/$abi"
+    cp "$lib" "$out/jniLibs/$abi/.libffmpegJNI.so.tmp"
+    mv "$out/jniLibs/$abi/.libffmpegJNI.so.tmp" "$out/jniLibs/$abi/libffmpegJNI.so"
     echo "Built $abi"
 done

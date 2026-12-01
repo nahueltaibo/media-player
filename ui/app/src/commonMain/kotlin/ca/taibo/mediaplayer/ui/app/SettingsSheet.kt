@@ -65,6 +65,7 @@ internal fun SettingsSheet(
     var cacheUsed by remember { mutableStateOf<Long?>(null) }
     var cacheLimit by remember { mutableStateOf(services.streaming?.cache?.limitBytes) }
     var confirmClear by remember { mutableStateOf(false) }
+    var licences by remember { mutableStateOf<String?>(null) }
     suspend fun measure() {
         cacheUsed = services.streaming?.let { withContext(Dispatchers.Default) { it.cache.usedBytes() } }
     }
@@ -189,8 +190,12 @@ internal fun SettingsSheet(
                     },
                 )
             }
+            services.licences?.let { read ->
+                TextButton(onClick = { scope.launch { licences = read() } }) { Text("Open-source licences") }
+            }
         }
     }
+    licences?.let { LicencesDialog(it, onDismiss = { licences = null }) }
     val streaming = services.streaming
     if (confirmClear && streaming != null) {
         ClearCacheDialog(
@@ -198,6 +203,16 @@ internal fun SettingsSheet(
             onDismiss = { confirmClear = false },
         )
     }
+}
+
+@Composable
+private fun LicencesDialog(text: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open-source licences") },
+        text = { Text(text, style = AppTheme.type.caption, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 @Composable

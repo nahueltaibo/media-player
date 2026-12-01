@@ -114,6 +114,8 @@ private class NativeWebCatalog(private val catalog: WebCatalog) : MusicCatalog {
     override fun artistAlbums(artistId: String) = catalogCall { catalog.artistAlbums(artistId).map { it.toAlbum() } }
 
     override fun album(albumId: String) = catalogCall { catalog.album(albumId).toDetail() }
+
+    override fun artistPhoto(artistId: String) = catalogCall { catalog.artistPhoto(artistId) }
 }
 
 private fun FfiCatalogArtist.toArtist() = CatalogArtist(id, name, disambiguation, country)
@@ -168,6 +170,7 @@ actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
             "it" to NativeWebCatalog(WebCatalog(WebSource.ITUNES, cacheDir)),
         ),
         musicBrainz = NativeCatalog(Catalog(cacheDir)),
+        musicBrainzPhotos = NativeWebCatalog(WebCatalog(WebSource.THE_AUDIO_DB, cacheDir)),
     )
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)

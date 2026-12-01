@@ -19,6 +19,7 @@ import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.player.Media3Player
 import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
@@ -83,10 +84,12 @@ class MediaPlayerApp : Application() {
             val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
             val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
-            streaming = StreamingServices(engine, openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath), sources, resolver, cache, keeper, follower, rules, privacy)
+            val catalog = openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath)
+            streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy)
             rules.follow(scope)
             follower.follow(player, scope)
             keeper.follow(scope)
+            ArtistPhotos(library, catalog).follow(scope)
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)

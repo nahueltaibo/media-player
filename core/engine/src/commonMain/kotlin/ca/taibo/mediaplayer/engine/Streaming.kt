@@ -151,6 +151,9 @@ interface MusicCatalog {
     fun artistAlbums(artistId: String): List<CatalogAlbum>
 
     fun album(albumId: String): CatalogAlbumDetail
+
+    /** A photo of the artist, or null when no service has one. */
+    fun artistPhoto(artistId: String): String? = null
 }
 
 /** Starts streaming with its files under [dataDir], its traffic going through [privacy]. Fails like [loadStreamingEngine]. */

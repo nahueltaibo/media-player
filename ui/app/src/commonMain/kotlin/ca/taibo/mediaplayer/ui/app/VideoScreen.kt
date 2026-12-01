@@ -84,31 +84,38 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
 
     LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
     DisposableEffect(Unit) { onDispose { video.close() } }
-    // Controls fade after a few seconds of playing untouched.
-    LaunchedEffect(controls, state.playing, lastTouch) {
-        if (controls && state.playing) {
+    // Controls fade a few seconds after the last touch, once the video plays.
+    LaunchedEffect(controls, menu, lastTouch) {
+        if (controls && !menu) {
             delay(HIDE_AFTER_MS)
+            video.state.first { it.playing }
             controls = false
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // Taps land on the controls first; only those they leave unconsumed toggle or skip.
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).pointerInput(item) {
+            detectTapGestures(
+                onTap = {
+                    if (menu) menu = false else controls = !controls
+                    lastTouch++
+                },
+                onDoubleTap = { at ->
+                    val skip = if (at.x > size.width / 2) item.profile.skipForwardMs else -item.profile.skipBackMs
+                    video.seekTo(video.state.value.positionMs + skip)
+                    lastTouch++
+                },
+            )
+        },
+    ) {
         services.videoSurface?.invoke(video)
-        Box(
-            Modifier.fillMaxSize().pointerInput(item) {
-                detectTapGestures(
-                    onTap = { controls = !controls },
-                    onDoubleTap = { at ->
-                        val skip = if (at.x > size.width / 2) item.profile.skipForwardMs else -item.profile.skipBackMs
-                        video.seekTo(video.state.value.positionMs + skip)
-                        lastTouch++
-                    },
-                )
-            },
-        )
         if (state.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, onTouch = { lastTouch++ }, onMenu = { menu = true })
+            Controls(item, video, navigator, onTouch = { lastTouch++ }, onMenu = {
+                menu = true
+                lastTouch++
+            })
         }
         val upNext = next
         val duration = state.durationMs ?: item.durationMs
@@ -199,7 +206,8 @@ private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator,
 private fun TrackMenu(item: Playable, video: VideoPlayback, onClose: () -> Unit, modifier: Modifier) {
     val state by video.state.collectAsState()
     Column(
-        modifier.fillMaxHeight().width(300.dp).background(Color.Black.copy(alpha = 0.85f)).safeDrawingPadding()
+        modifier.fillMaxHeight().width(300.dp).background(Color.Black.copy(alpha = 0.85f))
+            .pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(Space.l),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

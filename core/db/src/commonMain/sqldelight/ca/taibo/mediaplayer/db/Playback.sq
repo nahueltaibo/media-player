@@ -96,3 +96,6 @@ WHERE item.kind IN ('movie', 'episode');
 setPlayed:
 INSERT OR REPLACE INTO progress(item_id, position_ms, duration_ms, played, updated_at)
 VALUES (:id, 0, (SELECT duration_ms FROM item WHERE id = :id), :played, :now);
+
+removeSourcesOfKind:
+DELETE FROM source WHERE item_id = ? AND kind = ?;

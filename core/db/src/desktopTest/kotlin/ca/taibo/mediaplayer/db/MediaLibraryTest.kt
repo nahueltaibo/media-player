@@ -183,6 +183,24 @@ class MediaLibraryTest {
     }
 
     @Test
+    fun subtitlesRoundTripAndAreReplacedAsAGroup() {
+        val movie = Movie(MediaId("local:movie:1"), "Clip")
+        library.upsert(movie, 1)
+        val file = StoredSource(MediaSource.UserFile("/videos/clip.mkv"), 10, pinned = false, addedAtMs = 1)
+        library.addSource(movie.id, file)
+        library.setSubtitles(movie.id, listOf("/videos/clip.en.srt", "/videos/clip.srt"), 2)
+
+        val subtitles = library.sources(movie.id).map { it.source }.filterIsInstance<MediaSource.Subtitle>()
+        assertEquals(listOf("en", null), subtitles.sortedBy { it.path }.map { it.language })
+
+        library.setSubtitles(movie.id, listOf("/videos/clip.es.srt"), 3)
+        assertEquals(
+            setOf(file.source, MediaSource.Subtitle("/videos/clip.es.srt", "es")),
+            library.sources(movie.id).map { it.source }.toSet(),
+        )
+    }
+
+    @Test
     fun musicListsLeaveVideosOut() = runBlocking {
         val song = track(1, "Come Together")
         val movie = Movie(MediaId("local:movie:1"), "Yellow Submarine")

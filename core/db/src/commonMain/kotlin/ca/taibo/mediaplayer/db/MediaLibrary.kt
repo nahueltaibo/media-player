@@ -261,6 +261,7 @@ class MediaLibrary(private val db: MediaDatabase) {
             "user" -> MediaSource.UserFile(it.location)
             "cache" -> MediaSource.CachedFile(it.location)
             "torrent" -> MediaSource.TorrentFile(it.location, it.file_index?.toInt() ?: 0)
+            SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location)
             else -> MediaSource.Remote(it.location)
         }
         StoredSource(source, it.size_bytes, it.pinned != 0L, it.added_at)
@@ -269,6 +270,12 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun removeSource(id: MediaId, source: MediaSource) {
         val (kind, location) = source.columns()
         playback.removeSource(id.value, kind, location)
+    }
+
+    /** Replaces [id]'s subtitle sources with [paths]. */
+    fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long) = db.transaction {
+        playback.removeSourcesOfKind(id.value, SUBTITLE_SOURCE)
+        paths.forEach { addSource(id, StoredSource(MediaSource.Subtitle(it), null, pinned = false, nowMs)) }
     }
 
     // Music browsing, limited to what has a source to play. Flows re-emit when their tables change.
@@ -608,6 +615,7 @@ class MediaLibrary(private val db: MediaDatabase) {
         is MediaSource.CachedFile -> Triple("cache", path, null)
         is MediaSource.TorrentFile -> Triple("torrent", infoHash, fileIndex.toLong())
         is MediaSource.Remote -> Triple("remote", url, null)
+        is MediaSource.Subtitle -> Triple(SUBTITLE_SOURCE, path, null)
     }
 
     private fun Item.toItem(): CatalogItem {
@@ -653,6 +661,7 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val PODCAST = "podcast"
         const val PODCAST_EPISODE = "podcast_episode"
         const val BOOK = "book"
+        const val SUBTITLE_SOURCE = "subtitle"
 
         fun rowKindsOf(kind: MediaKind) = when (kind) {
             MediaKind.Music -> listOf(ARTIST, ALBUM, TRACK)

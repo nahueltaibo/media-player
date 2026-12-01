@@ -29,7 +29,7 @@ use torrentplayer_stream::{MediaReader, MediaSource};
 use tracing::{debug, info, warn};
 
 use crate::media::{FileKind, mime_type};
-use crate::paths::{UnsafePath, validate_components};
+use crate::paths::{UnsafePath, validate_components, validate_disk_components};
 use crate::source::{
     PublicResolver, SourceError, TorrentSource, fetch_torrent_file, http_client_builder,
 };
@@ -614,7 +614,7 @@ impl Engine {
                 return self.info(id);
             }
         };
-        validate_metadata(&listed.info)?;
+        validate_metadata(&listed.info, true)?;
 
         // Step 2: add it for real, from the validated bytes, with no files selected. Files are
         // selected only when the user plays or queues them.
@@ -667,7 +667,7 @@ impl Engine {
             let AddTorrentResponse::ListOnly(listed) = self.list_only(first, peers).await? else {
                 return Ok(None);
             };
-            validate_metadata(&listed.info)?;
+            validate_metadata(&listed.info, false)?;
             let torrent_bytes = if trackers.is_empty() {
                 listed.torrent_bytes
             } else {
@@ -1031,14 +1031,25 @@ fn checked_torrent(bytes: bytes::Bytes) -> Result<bytes::Bytes, EngineError> {
     Ok(bytes)
 }
 
-/// Refuses torrents whose names or file paths could escape the download directory.
+/// Refuses torrents whose names or file paths could escape the download directory. librqbit
+/// creates files under their original names, so on Windows it also refuses names that Windows
+/// cannot create (the swarm engine renames those instead).
 fn validate_metadata(
     info: &librqbit::ValidatedTorrentMetaV1Info<librqbit::ByteBufOwned>,
+    creates_files: bool,
 ) -> Result<(), EngineError> {
+    fn validate<S: AsRef<str>>(parts: &[S], strict: bool) -> Result<(), UnsafePath> {
+        if strict {
+            validate_disk_components(parts)
+        } else {
+            validate_components(parts)
+        }
+    }
+    let strict = creates_files && cfg!(windows);
     if let Some(name) = info.name()
         && !name.is_empty()
     {
-        validate_components(&[name.as_ref()])?;
+        validate(&[name.as_ref()], strict)?;
     }
     let mut count = 0usize;
     for details in info.iter_file_details() {
@@ -1047,7 +1058,7 @@ fn validate_metadata(
             return Err(EngineError::TooManyFiles);
         }
         let parts: Vec<Cow<'_, str>> = details.filename.iter_components().collect();
-        validate_components(&parts)?;
+        validate(&parts, strict)?;
     }
     Ok(())
 }

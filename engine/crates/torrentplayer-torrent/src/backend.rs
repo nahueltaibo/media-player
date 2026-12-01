@@ -2672,7 +2672,7 @@ mod tests {
 
     #[test]
     fn swarm_metadata_gets_the_same_path_checks() {
-        for bad in ["CON", "a:b", "trailing.", "COM1.mp4"] {
+        for bad in ["CON", "trailing.", "COM1.mp4"] {
             let meta = Metainfo::from_bytes(&torrent_named(bad, 10)).unwrap();
             assert!(
                 matches!(
@@ -2682,8 +2682,10 @@ mod tests {
                 "{bad}"
             );
         }
-        let ok = Metainfo::from_bytes(&torrent_named("lecture.mp4", 10)).unwrap();
-        assert!(validate_swarm_metadata(&ok).is_ok());
+        for ok in ["lecture.mp4", "06. Are We Dreaming?.flac", "a:b"] {
+            let meta = Metainfo::from_bytes(&torrent_named(ok, 10)).unwrap();
+            assert!(validate_swarm_metadata(&meta).is_ok(), "{ok}");
+        }
     }
 
     #[test]
@@ -2708,7 +2710,7 @@ mod tests {
             files: vec![
                 FileEntry {
                     index: 0,
-                    path: "a".into(),
+                    path: r"ab".into(),
                     len: 150,
                     offset_in_torrent: 0,
                     kind: FileKind::Other,

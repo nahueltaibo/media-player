@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use torrentplayer_swarm::Torrent;
 
-use crate::paths::validate_components;
+use crate::paths::{disk_component, validate_components};
 use crate::{FileEntry, TorrentId};
 
 const RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -210,11 +210,12 @@ enum Destination {
 }
 
 /// Validate before joining, and reject links in the output tree. The separate `files` directory
-/// keeps original names away from the piece store and its housekeeping markers.
+/// keeps torrent names away from the piece store and its housekeeping markers.
 fn prepare(root: &Path, relative: &str, len: u64) -> io::Result<(PathBuf, Destination)> {
     let components: Vec<_> = relative.split('/').collect();
     validate_components(&components)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let components: Vec<_> = components.into_iter().map(disk_component).collect();
     if !fs::symlink_metadata(root)?.file_type().is_dir() {
         return Err(io::Error::other(
             "the torrent download directory is not a regular directory",
@@ -222,7 +223,7 @@ fn prepare(root: &Path, relative: &str, len: u64) -> io::Result<(PathBuf, Destin
     }
     let mut parent = root.to_path_buf();
     for component in
-        std::iter::once("files").chain(components[..components.len() - 1].iter().copied())
+        std::iter::once("files").chain(components[..components.len() - 1].iter().map(AsRef::as_ref))
     {
         parent.push(component);
         match fs::create_dir(&parent) {
@@ -236,7 +237,7 @@ fn prepare(root: &Path, relative: &str, len: u64) -> io::Result<(PathBuf, Destin
             ));
         }
     }
-    let path = parent.join(components[components.len() - 1]);
+    let path = parent.join(&*components[components.len() - 1]);
     let destination = match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_file() && meta.len() == len => {
             Destination::Existing(File::open(&path)?)
@@ -473,6 +474,22 @@ mod tests {
             );
         }
         assert!(!root.path().join("files").exists());
+    }
+
+    #[test]
+    fn names_some_filesystems_refuse_are_saved_with_safe_names() {
+        let root = tempfile::tempdir().unwrap();
+        for (relative, saved) in [
+            (
+                "Parasomnia: 2025/06. Are We Dreaming?.flac",
+                "files/Parasomnia_ 2025/06. Are We Dreaming_.flac",
+            ),
+            ("C:evil.flac", "files/C_evil.flac"),
+        ] {
+            let (path, _) = prepare(root.path(), relative, 1).unwrap();
+            assert_eq!(path, root.path().join(saved));
+            assert!(path.parent().unwrap().is_dir());
+        }
     }
 
     #[cfg(unix)]

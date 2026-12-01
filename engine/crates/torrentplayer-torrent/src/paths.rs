@@ -5,8 +5,13 @@
 //! Torrent metadata is attacker-controlled. librqbit already rejects `..` components and
 //! embedded separators; this module adds the rest of the rules needed so that a file can never
 //! be written outside the download directory or alias another file, on any OS. Torrents that
-//! break a rule are refused rather than silently renamed, so what the user sees is what gets
-//! written.
+//! break a rule are refused rather than silently renamed.
+//!
+//! Characters that only some filesystems refuse (`: < > " | ? *`, common in song titles) are
+//! allowed in names. [`disk_component`] replaces them in paths written to disk, so the original
+//! name stays available for display and track matching.
+
+use std::borrow::Cow;
 
 /// Longest single path component, in bytes. Matches the common filesystem limit.
 pub const MAX_COMPONENT_BYTES: usize = 255;
@@ -28,8 +33,8 @@ pub enum UnsafePath {
     /// A component is longer than [`MAX_COMPONENT_BYTES`].
     #[error("a path component is too long")]
     TooLong,
-    /// A component contains a separator, a drive or stream marker (`:`), or a control
-    /// character.
+    /// A component contains a separator or a control character, or, under
+    /// [`validate_disk_components`], a character some filesystems refuse.
     #[error("a path component contains a forbidden character ({0:?})")]
     ForbiddenCharacter(String),
     /// A component ends with a dot or space, which Windows silently strips, so two different
@@ -43,12 +48,41 @@ pub enum UnsafePath {
 }
 
 /// Checks that every component of a relative path is safe to create on Windows, macOS, and
-/// Linux inside the download directory.
+/// Linux inside the download directory, once each is written through [`disk_component`].
 ///
 /// # Errors
 ///
 /// Returns the first rule the path breaks.
 pub fn validate_components<S: AsRef<str>>(components: &[S]) -> Result<(), UnsafePath> {
+    validate_with(components, false)
+}
+
+/// Like [`validate_components`], but also refuses the characters [`disk_component`] replaces.
+/// For storage that creates files under their original names.
+///
+/// # Errors
+///
+/// Returns the first rule the path breaks.
+pub fn validate_disk_components<S: AsRef<str>>(components: &[S]) -> Result<(), UnsafePath> {
+    validate_with(components, true)
+}
+
+/// The name to create on disk for a validated component: characters that some filesystems
+/// refuse, or that Windows reads as a drive or stream marker (`:`), become `_`.
+#[must_use]
+pub fn disk_component(c: &str) -> Cow<'_, str> {
+    if c.contains(is_non_portable) {
+        Cow::Owned(c.replace(is_non_portable, "_"))
+    } else {
+        Cow::Borrowed(c)
+    }
+}
+
+fn is_non_portable(ch: char) -> bool {
+    matches!(ch, ':' | '<' | '>' | '"' | '|' | '?' | '*')
+}
+
+fn validate_with<S: AsRef<str>>(components: &[S], strict: bool) -> Result<(), UnsafePath> {
     if components.is_empty() {
         return Err(UnsafePath::Empty);
     }
@@ -57,19 +91,19 @@ pub fn validate_components<S: AsRef<str>>(components: &[S]) -> Result<(), Unsafe
     }
     components
         .iter()
-        .try_for_each(|c| validate_component(c.as_ref()))
+        .try_for_each(|c| validate_component(c.as_ref(), strict))
 }
 
-fn validate_component(c: &str) -> Result<(), UnsafePath> {
+fn validate_component(c: &str, strict: bool) -> Result<(), UnsafePath> {
     if c.is_empty() || c == "." || c == ".." {
         return Err(UnsafePath::Relative(c.to_owned()));
     }
     if c.len() > MAX_COMPONENT_BYTES {
         return Err(UnsafePath::TooLong);
     }
-    if c.chars().any(|ch| {
-        matches!(ch, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') || ch.is_control()
-    }) {
+    if c.chars()
+        .any(|ch| matches!(ch, '/' | '\\') || ch.is_control() || (strict && is_non_portable(ch)))
+    {
         return Err(UnsafePath::ForbiddenCharacter(c.to_owned()));
     }
     if c.ends_with('.') || c.ends_with(' ') {
@@ -152,24 +186,67 @@ mod tests {
     }
 
     #[test]
-    fn rejects_drive_letters_streams_and_separators() {
-        for bad in [
-            "C:",
-            "C:evil",
-            "file.txt:stream",
-            "a\\..\\b",
-            "nul\0byte",
-            "tab\there",
-            "what?",
-            "star*",
-            "pipe|",
-            "quote\"",
-            "<angle>",
-        ] {
+    fn rejects_separators_and_control_characters() {
+        for bad in ["a\\..\\b", "back\\slash", "nul\0byte", "tab\there"] {
+            for strict in [false, true] {
+                assert!(
+                    matches!(
+                        validate_with(&["Album", bad], strict),
+                        Err(UnsafePath::ForbiddenCharacter(_))
+                    ),
+                    "{bad:?}"
+                );
+            }
+        }
+    }
+
+    const NON_PORTABLE: [&str; 9] = [
+        "06. Are We Dreaming?.flac",
+        "01. Intro: The Beginning.flac",
+        "C:",
+        "C:evil",
+        "file.txt:stream",
+        "star*",
+        "pipe|",
+        "quote\"",
+        "<angle>",
+    ];
+
+    #[test]
+    fn accepts_characters_some_filesystems_refuse() {
+        for name in NON_PORTABLE {
+            assert_eq!(check(&format!("Album/{name}")), Ok(()), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn strict_check_refuses_characters_some_filesystems_refuse() {
+        for name in NON_PORTABLE {
             assert!(
-                matches!(check(bad), Err(UnsafePath::ForbiddenCharacter(_))),
-                "{bad:?}"
+                matches!(
+                    validate_disk_components(&["Album", name]),
+                    Err(UnsafePath::ForbiddenCharacter(_))
+                ),
+                "{name:?}"
             );
+        }
+    }
+
+    #[test]
+    fn disk_names_replace_characters_some_filesystems_refuse() {
+        assert_eq!(
+            disk_component("06. Are We Dreaming?.flac"),
+            "06. Are We Dreaming_.flac"
+        );
+        assert_eq!(
+            disk_component("01. Intro: The Beginning.flac"),
+            "01. Intro_ The Beginning.flac"
+        );
+        assert_eq!(disk_component("C:evil"), "C_evil");
+        assert_eq!(disk_component("<a|b*c\">"), "_a_b_c__");
+        assert!(matches!(disk_component("plain.flac"), Cow::Borrowed(_)));
+        for name in NON_PORTABLE {
+            assert_eq!(validate_disk_components(&[disk_component(name)]), Ok(()));
         }
     }
 
@@ -201,14 +278,14 @@ mod tests {
     }
 
     proptest! {
-        /// Whatever the input, an accepted path joined under a root stays under that root.
+        /// Whatever the input, an accepted path, written with its disk names, stays under the root.
         #[test]
         fn accepted_paths_stay_inside_the_root(parts in proptest::collection::vec(".{0,12}", 1..6)) {
             if validate_components(&parts).is_ok() {
                 let root = std::path::Path::new("root");
                 let mut joined = root.to_path_buf();
                 for p in &parts {
-                    joined.push(p);
+                    joined.push(&*disk_component(p));
                 }
                 prop_assert!(joined.starts_with(root));
                 prop_assert!(joined.components().all(|c| matches!(c, std::path::Component::Normal(_))));

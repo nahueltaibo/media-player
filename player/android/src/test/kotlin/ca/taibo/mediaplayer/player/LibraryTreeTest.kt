@@ -11,6 +11,7 @@ import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Track
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.runBlocking
@@ -152,6 +153,18 @@ class LibraryTreeTest {
     private fun voice(query: String) = MediaItem.Builder()
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery(query).build())
         .build()
+
+    @Test
+    fun videosStayOutOfTheCar() = runBlocking {
+        val movie = Movie(MediaId("local:movie:1"), "Soda Stereo: El Último Concierto")
+        library.upsert(movie, 1)
+        library.addSource(movie.id, StoredSource(MediaSource.UserFile("/videos/concierto.mkv"), 1, false, 1))
+        library.recordPlay(movie.id, 5)
+        library.recordPlay(cachedTrack.id, 4)
+
+        assertEquals(listOf(trackNode("recent", cachedTrack)), ids(tree.children("recent")))
+        assertTrue(ids(tree.search("soda")).none { "local:movie" in it })
+    }
 
     private suspend fun queued(request: MediaItem): List<Track> =
         tree.playable(listOf(request)).first.mapNotNull { queueItems.entry(it.mediaId)?.track }

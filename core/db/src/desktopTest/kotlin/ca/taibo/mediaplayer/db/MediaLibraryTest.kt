@@ -96,7 +96,7 @@ class MediaLibraryTest {
 
         assertEquals(PlaybackProgress(60_000, 888_000, false, 10), library.progress(movie.id))
         assertEquals(listOf(movie), library.inProgress())
-        assertEquals(listOf(song.id, movie.id), library.recentlyPlayed().map { it.id })
+        assertEquals(listOf(song.id), library.recentlyPlayed().map { it.id })
 
         val torrent = StoredSource(MediaSource.TorrentFile("08ada5a7", 3), 1_000, pinned = false, addedAtMs = 5)
         library.addSource(movie.id, torrent)
@@ -180,6 +180,29 @@ class MediaLibraryTest {
         library.setPlayed(e1.id, played = false, nowMs = 50)
         assertEquals(PlaybackProgress(0, 3_000_000, played = false, updatedAtMs = 50), library.progress(e1.id))
         assertEquals(listOf(movie.id), library.continueWatching().first().map { it.id })
+    }
+
+    @Test
+    fun musicListsLeaveVideosOut() = runBlocking {
+        val song = track(1, "Come Together")
+        val movie = Movie(MediaId("local:movie:1"), "Yellow Submarine")
+        val show = Show(MediaId("local:show:1"), "The Beatles Anthology")
+        val episode = Episode(MediaId("local:ep:1"), "Part 1", show.id, 1, 1)
+        listOf(beatles, abbeyRoad, song, movie, show, episode).forEach { library.upsert(it, 1) }
+        listOf(song, movie, episode).forEach {
+            library.addSource(it.id, StoredSource(MediaSource.UserFile("/${it.id.value}"), 1, pinned = false, addedAtMs = 1))
+        }
+        library.recordPlay(song.id, 1)
+        library.recordPlay(movie.id, 2)
+        library.recordPlay(episode.id, 3)
+
+        assertEquals(listOf(song.id), library.recentlyPlayed().map { it.id })
+        assertEquals(listOf(song.id), library.recentlyPlayedFlow().first().map { it.id })
+        assertEquals(listOf(song.id), library.mostPlayed(MediaKind.Music).first().map { it.id })
+        assertEquals(listOf(song), library.tracks().first())
+        assertEquals(listOf(abbeyRoad), library.albums().first())
+        assertEquals(listOf(beatles), library.artists().first())
+        assertTrue(library.search("beatles", setOf(MediaKind.Music)).none { it is Show || it is Episode })
     }
 
     @Test

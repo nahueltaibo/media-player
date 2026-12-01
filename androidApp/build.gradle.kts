@@ -80,4 +80,5 @@ dependencies {
     implementation(project(":core:cast"))
     implementation(project(":player:android"))
     implementation(libs.activity.compose)
+    implementation(libs.media3.ui)
 }

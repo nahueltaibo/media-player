@@ -1,11 +1,13 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.runtime.Composable
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
@@ -31,6 +33,10 @@ class AppServices(
     val streaming: StreamingServices? = null,
     /** Null where casting isn't set up; the cast button stays hidden. */
     val casting: Casting? = null,
+    /** Plays movies and episodes; null where video can't play yet, as on desktop. */
+    val video: VideoPlayback? = null,
+    /** Draws [video]'s picture full screen. */
+    val videoSurface: (@Composable (VideoPlayback) -> Unit)? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

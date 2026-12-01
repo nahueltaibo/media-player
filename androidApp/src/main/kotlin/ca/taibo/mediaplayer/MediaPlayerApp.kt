@@ -17,9 +17,11 @@ import ca.taibo.mediaplayer.library.SafFolderReader
 import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
+import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.player.LibraryHost
 import ca.taibo.mediaplayer.player.Media3Player
 import ca.taibo.mediaplayer.player.QueueItems
+import ca.taibo.mediaplayer.player.VideoSession
 import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
@@ -63,6 +65,9 @@ class MediaPlayerApp : Application(), LibraryHost {
         private set
     /** Null when the engine didn't load; the app then plays local music only. */
     var streaming: StreamingServices? = null
+        private set
+    /** Plays movies and episodes, apart from the music player. */
+    lateinit var video: VideoSession
         private set
     var streamingError: String? = null
         private set
@@ -125,6 +130,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
+        video = VideoSession(this, library, player, casting)
+        VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) { scanner.scan() }
     }

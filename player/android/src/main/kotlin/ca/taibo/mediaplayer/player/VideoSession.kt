@@ -106,13 +106,14 @@ class VideoSession(
         }
     }
 
-    // Casting moves the music back here, playing; it is paused once it lands.
+    // Casting moves the music back here, playing on if it was; it is paused once it lands.
     private suspend fun stopMusic() {
         val cast = casting
         if (cast != null && cast.session.value !is CastSession.Local) {
+            val wasPlaying = music.state.value.playing
             cast.disconnect()
             withTimeoutOrNull(HANDOFF_WAIT_MS) { cast.session.first { it is CastSession.Local } }
-            withTimeoutOrNull(HANDOFF_WAIT_MS) { music.state.first { it.playing } }
+            if (wasPlaying) withTimeoutOrNull(HANDOFF_WAIT_MS) { music.state.first { it.playing } }
         }
         if (music.state.value.playing) music.playPause()
     }

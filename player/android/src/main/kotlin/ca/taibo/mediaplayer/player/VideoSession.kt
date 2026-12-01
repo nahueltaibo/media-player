@@ -195,18 +195,21 @@ class VideoSession(
         }
     }
 
-    private fun options(type: Int): List<MediaTrackOption> = tracks.groups.withIndex()
-        .filter { it.value.type == type }
-        .flatMap { (g, group) ->
-            (0 until group.length).filter { group.isTrackSupported(it) }.map { i ->
-                val format = group.getTrackFormat(i)
-                val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }
-                val name = language?.let { Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) }
-                val label = listOfNotNull(name, format.label?.takeIf { it != name }).joinToString(" · ")
-                    .ifEmpty { if (type == C.TRACK_TYPE_AUDIO) "Track ${g + 1}" else "Subtitles ${g + 1}" }
-                MediaTrackOption("$g:$i", label, language, group.isTrackSelected(i))
-            }
+    private fun options(type: Int): List<MediaTrackOption> {
+        val found = tracks.groups.withIndex().filter { it.value.type == type }.flatMap { (g, group) ->
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { i -> Triple(g, i, group) }
         }
+        val named = found.map { (_, i, group) ->
+            val format = group.getTrackFormat(i)
+            val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }
+            language to format.label
+        }
+        val labels = trackLabels(
+            named.map { (language, label) -> language?.let { Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) } to label },
+            if (type == C.TRACK_TYPE_AUDIO) "Track" else "Subtitles",
+        )
+        return found.mapIndexed { n, (g, i, group) -> MediaTrackOption("$g:$i", labels[n], named[n].first, group.isTrackSelected(i)) }
+    }
 
     private fun find(id: String, type: Int): Pair<Tracks.Group, Int>? {
         val g = id.substringBefore(':').toIntOrNull() ?: return null
@@ -231,3 +234,12 @@ class VideoSession(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     }
 }
+
+/**
+ * Labels for one type's tracks, in order: the language name and the track's own label, or else
+ * [unnamed] numbered by position among that type's tracks, as in "Track 1".
+ */
+internal fun trackLabels(tracks: List<Pair<String?, String?>>, unnamed: String): List<String> =
+    tracks.mapIndexed { n, (language, label) ->
+        listOfNotNull(language, label?.takeIf { it != language }).joinToString(" · ").ifEmpty { "$unnamed ${n + 1}" }
+    }

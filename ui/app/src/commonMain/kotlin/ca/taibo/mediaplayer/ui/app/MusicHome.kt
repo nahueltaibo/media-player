@@ -15,10 +15,14 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import ca.taibo.mediaplayer.db.SuggestedAlbum
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.Album
@@ -32,6 +36,7 @@ import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -44,6 +49,13 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     val most by remember { library.mostPlayed(MediaKind.Music) }.collectAsState(emptyList())
     val scan by services.scanner.state.collectAsState()
     val scope = rememberCoroutineScope()
+    // Read once each time the page opens, so an album that stops playing leaves the row at
+    // the next visit, never under the user's finger.
+    var forYou by remember { mutableStateOf(emptyList<SuggestedAlbum>()) }
+    LaunchedEffect(Unit) {
+        val discovery = services.streaming?.discovery ?: return@LaunchedEffect
+        forYou = withContext(Dispatchers.IO) { discovery.row() }
+    }
 
     LazyColumn(contentPadding = padding) {
         val search = services.streaming?.let { { navigator.open(Route.CatalogSearch) } }
@@ -76,6 +88,19 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
             return@LazyColumn
         }
         item { BrowseChips(navigator) }
+        if (forYou.isNotEmpty()) {
+            item {
+                Shelf("For you") {
+                    items(forYou, key = { it.albumId.value }) { s ->
+                        MediaCard(
+                            s.title, s.artistName, CardStyle.Square,
+                            onClick = { navigator.open(Route.CatalogAlbum(s.catalogId, s.title)) },
+                            artwork = artworkOrNull(s.coverUrl),
+                        )
+                    }
+                }
+            }
+        }
         playedShelf("Recently played", recent, services)
         playedShelf("Most played", most, services)
         item {

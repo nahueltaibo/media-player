@@ -35,7 +35,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-private class FakeStreaming : Streaming {
+internal class FakeStreaming : Streaming {
     val torrentsByLink = mutableMapOf<String, TorrentInfo>()
     val added = mutableMapOf<String, TorrentInfo>()
     val progress = mutableMapOf<Pair<String, Int>, Long>()
@@ -45,6 +45,9 @@ private class FakeStreaming : Streaming {
     var stopped = 0
     /** Download speed per torrent; unset ones are fast. */
     val speed = mutableMapOf<String, Long>()
+
+    /** Live peers per torrent; unset ones have 3 while data comes. */
+    val peers = mutableMapOf<String, Int>()
 
     override fun open(link: String, timeoutSecs: Int): TorrentInfo =
         (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also { added[it.infoHash] = it }
@@ -67,7 +70,7 @@ private class FakeStreaming : Streaming {
         val info = added.getValue(infoHash)
         val bytes = info.files.map { progress[infoHash to it.index] ?: 0 }
         val bps = speed[infoHash] ?: 1_000_000
-        return TorrentStats("live", bps, 0, if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
+        return TorrentStats("live", bps, 0, peers[infoHash] ?: if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
     }
 
     override fun savedFile(infoHash: String, file: Int) = "/engine/$infoHash/$file.flac"
@@ -94,7 +97,10 @@ private class FakeStreaming : Streaming {
         return networkHealth()
     }
 
-    override fun networkHealth() = NetworkHealth("direct", "direct", null, null, trafficAllowed = true, killSwitchEngaged = false)
+    /** Null makes the health check fail. */
+    var health: NetworkHealth? = NetworkHealth("direct", "direct", null, null, trafficAllowed = true, killSwitchEngaged = false)
+
+    override fun networkHealth() = health ?: throw StreamException("engine stopped")
 
     override fun setRules(rules: NetworkRules) {
         appliedRules = rules
@@ -103,13 +109,21 @@ private class FakeStreaming : Streaming {
     var searchFails = false
     var searches = 0
 
+    /** Runs during each search, as other parts of the app do work meanwhile. */
+    var onSearch: () -> Unit = {}
+
     override fun search(query: String, music: Boolean): List<TorrentHit> {
         searches++
+        onSearch()
         if (searchFails) throw StreamException("search down")
         return hits
     }
 
+    /** Runs before each file match, to make the engine fail mid-resolve. */
+    var matchHook: () -> Unit = {}
+
     override fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int> {
+        matchHook()
         val wanted = title.lowercase()
         return files.filter { it.path.lowercase().contains(wanted) }.map { it.index }
     }
@@ -118,7 +132,7 @@ private class FakeStreaming : Streaming {
 /** One for the album, one for the artist. */
 private const val SEARCHES_PER_RESOLVE = 2
 
-private class FakeFiles : CacheFiles {
+internal class FakeFiles : CacheFiles {
     val files = mutableMapOf<String, Long>()
 
     override fun exists(path: String) = path in files

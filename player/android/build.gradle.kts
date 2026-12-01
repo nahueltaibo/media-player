@@ -10,6 +10,9 @@ android {
         minSdk = 26
     }
 
+    // Media3 builds items through android.net.Uri, which the plain JVM test jar only stubs.
+    testOptions.unitTests.isReturnDefaultValues = true
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -26,4 +29,6 @@ dependencies {
     implementation(libs.cast.framework)
     implementation(libs.mediarouter)
     testImplementation(libs.kotlin.test.junit)
+    // An in-memory library for the browse tree's tests.
+    testImplementation(libs.sqldelight.jvm)
 }

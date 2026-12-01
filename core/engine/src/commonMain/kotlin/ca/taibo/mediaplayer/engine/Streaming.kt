@@ -154,7 +154,19 @@ interface MusicCatalog {
 
     /** A photo of the artist, or null when no service has one. */
     fun artistPhoto(artistId: String): String? = null
+
+    /**
+     * MusicBrainz artists matching [query], for background lookups: unlike [searchArtists], it
+     * neither cancels nor is cancelled by the user's search. Empty where there is no MusicBrainz.
+     */
+    fun lookupMusicBrainzArtists(query: String): List<CatalogArtist> = emptyList()
+
+    /** Artists listeners often play next to the one with MusicBrainz id [mbid], most similar first. */
+    fun similarArtists(mbid: String): List<SimilarArtist> = emptyList()
 }
+
+/** An artist similar to another; [score] only orders one answer. */
+data class SimilarArtist(val mbid: String, val name: String, val score: Double)
 
 /** Starts streaming with its files under [dataDir], its traffic going through [privacy]. Fails like [loadStreamingEngine]. */
 expect fun startStreaming(dataDir: String, privacy: PrivacyMode = PrivacyMode.Direct): Streaming

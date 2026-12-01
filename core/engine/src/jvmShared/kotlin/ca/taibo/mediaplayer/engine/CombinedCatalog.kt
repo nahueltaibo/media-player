@@ -19,6 +19,8 @@ class CombinedCatalog(
     /** Answers [artistPhoto] for MusicBrainz ids, which MusicBrainz itself has no photos for. */
     private val musicBrainzPhotos: MusicCatalog? = null,
     private val graceMs: Long = 1_500,
+    /** Answers [similarArtists]: ListenBrainz, keyed by MusicBrainz ids. */
+    private val similar: ((String) -> List<SimilarArtist>)? = null,
 ) : MusicCatalog {
     private val pool: ExecutorService = Executors.newCachedThreadPool { r ->
         Thread(r, "catalog").apply { isDaemon = true }
@@ -79,6 +81,11 @@ class CombinedCatalog(
         val (source, catalog, id) = route(artistId)
         return if (source == MUSICBRAINZ) musicBrainzPhotos?.artistPhoto(id) else catalog.artistPhoto(id)
     }
+
+    override fun lookupMusicBrainzArtists(query: String): List<CatalogArtist> =
+        musicBrainz?.lookupMusicBrainzArtists(query).orEmpty()
+
+    override fun similarArtists(mbid: String): List<SimilarArtist> = similar?.invoke(mbid).orEmpty()
 
     private fun route(id: String): Triple<String, MusicCatalog, String> {
         val source = id.substringBefore(':', MUSICBRAINZ)

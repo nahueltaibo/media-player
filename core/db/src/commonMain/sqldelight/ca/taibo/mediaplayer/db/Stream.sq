@@ -67,10 +67,12 @@ LEFT JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p
 WHERE source.kind = 'cache'
 ORDER BY last_used ASC;
 
--- Info hashes still used by a source that hasn't been cached yet.
+-- Info hashes still used by a source that hasn't been cached yet. Suggested albums' torrents
+-- don't count: they are added again when played.
 torrentsInUse:
 SELECT DISTINCT location FROM source WHERE kind = 'torrent'
-AND item_id NOT IN (SELECT item_id FROM source WHERE kind = 'cache');
+AND item_id NOT IN (SELECT item_id FROM source WHERE kind = 'cache')
+AND item_id NOT IN (SELECT t.id FROM item t JOIN suggestion g ON g.album_id = t.parent_id);
 
 candidates:
 SELECT * FROM candidate WHERE album_id = ? ORDER BY rank;

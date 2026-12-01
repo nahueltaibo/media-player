@@ -163,6 +163,7 @@ internal fun SettingsSheet(
 
             services.streaming?.let {
                 NetworkSettings(it.rules)
+                it.discovery?.let { d -> DiscoverySetting(d) }
                 PrivacySection(services, it)
             }
 

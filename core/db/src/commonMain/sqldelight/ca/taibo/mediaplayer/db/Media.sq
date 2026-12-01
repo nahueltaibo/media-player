@@ -51,6 +51,42 @@ CREATE TRIGGER item_search_delete AFTER DELETE ON item BEGIN
     DELETE FROM item_search WHERE rowid = old.rowid;
 END;
 
+-- Albums suggested to the user: browsing hides them until engaging with one deletes its row.
+-- origin is gap or similar; state is candidate, searched, verified, stale or missing.
+CREATE TABLE suggestion (
+    album_id TEXT NOT NULL PRIMARY KEY,
+    catalog_id TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    seed_artist TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    catalog_artist_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    kind TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    score REAL NOT NULL,
+    state TEXT NOT NULL,
+    checked_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX suggestion_state ON suggestion(state, score);
+
+-- A library artist's MusicBrainz id and catalog id, from an exact name match. Both are null
+-- when the search found none or several, so it isn't asked again until checked_at ages.
+CREATE TABLE artist_link (
+    artist_id TEXT NOT NULL PRIMARY KEY,
+    mbid TEXT,
+    catalog_id TEXT,
+    checked_at INTEGER NOT NULL
+);
+
+-- Each source of a track the user has: tracks of suggested albums are left out.
+CREATE VIEW owned_source AS
+SELECT t.id AS track_id, t.parent_id AS album_id, t.subtitle_id AS artist_id, s.kind AS source_kind
+FROM item t JOIN source s ON s.item_id = t.id
+WHERE t.kind = 'track' AND coalesce(t.parent_id, '') NOT IN (SELECT album_id FROM suggestion);
+
 -- Updates in place rather than INSERT OR REPLACE, which would give the row a new rowid and
 -- leave its search entry behind.
 updateItem:
@@ -75,23 +111,28 @@ SELECT * FROM item WHERE parent_id = ?
 ORDER BY coalesce(disc_number, 0), coalesce(season_number, 0), coalesce(number, 0), sort_title;
 
 -- Browsing lists only what can play: a catalog album opened but never found has no sources.
+-- :streams is 0 when torrents can't play now, so only files on the device count.
 playableTracks:
-SELECT * FROM item WHERE kind = 'track' AND id IN (SELECT item_id FROM source) ORDER BY sort_title;
+SELECT * FROM item WHERE id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY sort_title;
 
 playableAlbums:
-SELECT * FROM item WHERE kind = 'album'
-    AND id IN (SELECT t.parent_id FROM item t JOIN source s ON s.item_id = t.id WHERE t.kind = 'track')
+SELECT * FROM item WHERE kind = 'album' AND id IN (SELECT album_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
 ORDER BY sort_title;
 
 -- An artist plays through their own tracks or through albums credited to them.
 playableArtists:
 SELECT * FROM item WHERE kind = 'artist' AND id IN (
-    SELECT t.subtitle_id FROM item t JOIN source s ON s.item_id = t.id WHERE t.kind = 'track'
+    SELECT artist_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
     UNION
-    SELECT a.subtitle_id FROM item a JOIN item t ON t.parent_id = a.id JOIN source s ON s.item_id = t.id
-    WHERE a.kind = 'album' AND t.kind = 'track'
+    SELECT a.subtitle_id FROM item a JOIN owned_source o ON o.album_id = a.id
+    WHERE a.kind = 'album' AND (o.source_kind != 'torrent' OR :streams = 1)
 )
 ORDER BY sort_title;
+
+playableChildren:
+SELECT * FROM item WHERE parent_id = :parent AND id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY coalesce(disc_number, 0), coalesce(number, 0), sort_title;
 
 deleteItem:
 DELETE FROM item WHERE id = ?;
@@ -99,29 +140,57 @@ DELETE FROM item WHERE id = ?;
 setArtwork:
 UPDATE item SET artwork_url = ? WHERE id = ?;
 
--- Covers credited to each artist, albums before tracks, newest first.
+-- Covers credited to each artist, albums before tracks, newest first. Suggested albums don't count.
 artistCovers:
 SELECT subtitle_id, artwork_url FROM item
 WHERE kind IN ('album', 'track') AND subtitle_id IS NOT NULL AND artwork_url IS NOT NULL
+    AND id NOT IN (SELECT album_id FROM suggestion)
+    AND coalesce(parent_id, '') NOT IN (SELECT album_id FROM suggestion)
 ORDER BY kind = 'track', coalesce(year, 0) DESC;
 
 albumsByArtist:
-SELECT * FROM item WHERE kind = 'album' AND subtitle_id = ? ORDER BY coalesce(year, 0) DESC, sort_title;
+SELECT * FROM item WHERE kind = 'album' AND subtitle_id = :artist
+    AND id IN (SELECT album_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY coalesce(year, 0) DESC, sort_title;
 
 tracksByArtist:
-SELECT * FROM item WHERE kind = 'track' AND subtitle_id = ? ORDER BY sort_title;
+SELECT * FROM item WHERE kind = 'track' AND subtitle_id = :artist
+    AND id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY sort_title;
 
 genres:
 SELECT genre, count(*) AS tracks FROM item
 WHERE kind = 'track' AND genre IS NOT NULL AND genre != ''
+    AND id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
 GROUP BY lower(genre) ORDER BY lower(genre);
 
 tracksByGenre:
-SELECT * FROM item WHERE kind = 'track' AND lower(genre) = lower(?) ORDER BY subtitle, parent_title, number;
+SELECT * FROM item WHERE kind = 'track' AND lower(genre) = lower(:genre)
+    AND id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
+ORDER BY subtitle, parent_title, number;
 
 search:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds
+ORDER BY item.sort_title
+LIMIT :limit;
+
+-- Like search, but artists, albums and tracks only when they play, as browsing lists them.
+searchPlayable:
+SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
+WHERE item_search MATCH :query AND item.kind IN :kinds AND (
+    item.kind NOT IN ('artist', 'album', 'track')
+    OR item.id IN (
+        SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
+        UNION
+        SELECT album_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
+        UNION
+        SELECT artist_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
+        UNION
+        SELECT a.subtitle_id FROM item a JOIN owned_source o ON o.album_id = a.id
+        WHERE a.kind = 'album' AND (o.source_kind != 'torrent' OR :streams = 1)
+    )
+)
 ORDER BY item.sort_title
 LIMIT :limit;
 
@@ -133,3 +202,87 @@ INSERT INTO chapter(book_id, start_ms, title) VALUES (?, ?, ?);
 
 deleteChapters:
 DELETE FROM chapter WHERE book_id = ?;
+
+-- Discovery.
+
+-- Playing, liking, listing or keeping an item or its album makes a suggestion the user's own.
+engage:
+DELETE FROM suggestion WHERE album_id = :id
+    OR album_id IN (SELECT parent_id FROM item WHERE id = :id AND parent_id IS NOT NULL);
+
+-- Kept once, and never over an album the library already has.
+insertSuggestion:
+INSERT OR IGNORE INTO suggestion(album_id, catalog_id, origin, seed_artist, artist_name, catalog_artist_id,
+    title, year, kind, cover_url, score, state, checked_at, created_at)
+SELECT :album_id, :catalog_id, :origin, :seed_artist, :artist_name, :catalog_artist_id,
+    :title, :year, :kind, :cover_url, :score, :state, :checked_at, :created_at
+WHERE NOT EXISTS (SELECT 1 FROM item WHERE id = :album_id);
+
+suggestion:
+SELECT * FROM suggestion WHERE album_id = ?;
+
+suggestionsIn:
+SELECT * FROM suggestion WHERE state = ? ORDER BY score DESC;
+
+allSuggestions:
+SELECT * FROM suggestion ORDER BY score DESC;
+
+setSuggestionState:
+UPDATE suggestion SET state = :state, checked_at = :checked_at WHERE album_id = :album_id;
+
+setSuggestionScore:
+UPDATE suggestion SET score = :score WHERE album_id = :album_id;
+
+suggestionCounts:
+SELECT state, count(*) AS n FROM suggestion GROUP BY state;
+
+-- What the row may show: verified since :fresh_since while torrents play, or on the device.
+shownSuggestions:
+SELECT * FROM suggestion WHERE album_id IN (SELECT id FROM item WHERE kind = 'album') AND (
+    (state = 'verified' AND checked_at >= :fresh_since AND :streams = 1)
+    OR album_id IN (
+        SELECT t.parent_id FROM item t JOIN source s ON s.item_id = t.id
+        WHERE t.kind = 'track' AND s.kind IN ('user', 'cache')
+    )
+)
+ORDER BY score DESC;
+
+-- Owned albums by artist line and title, to tell a catalog album the user already has.
+ownedAlbums:
+SELECT DISTINCT subtitle, title FROM item WHERE kind = 'album' AND id IN (SELECT album_id FROM owned_source);
+
+ownedArtists:
+SELECT id, title FROM item WHERE kind = 'artist' AND id IN (
+    SELECT artist_id FROM owned_source
+    UNION
+    SELECT a.subtitle_id FROM item a JOIN owned_source o ON o.album_id = a.id WHERE a.kind = 'album'
+);
+
+-- Signals for artist affinity: plays, likes, playlist entries and kept albums, by artist.
+artistPlays:
+SELECT t.subtitle_id AS artist_id, p.played_at FROM play p JOIN item t ON t.id = p.item_id
+WHERE t.kind = 'track' AND t.subtitle_id IS NOT NULL AND p.played_at >= :since;
+
+artistLikes:
+SELECT t.subtitle_id AS artist_id, count(*) AS n FROM liked l JOIN item t ON t.id = l.item_id
+WHERE t.subtitle_id IS NOT NULL GROUP BY t.subtitle_id;
+
+artistPlaylistEntries:
+SELECT t.subtitle_id AS artist_id, count(*) AS n FROM playlist_item p JOIN item t ON t.id = p.item_id
+WHERE t.subtitle_id IS NOT NULL GROUP BY t.subtitle_id;
+
+artistKeptAlbums:
+SELECT a.subtitle_id AS artist_id, count(*) AS n FROM kept k JOIN item a ON a.id = k.collection
+WHERE a.kind = 'album' AND a.subtitle_id IS NOT NULL GROUP BY a.subtitle_id;
+
+artistLink:
+SELECT * FROM artist_link WHERE artist_id = ?;
+
+saveArtistLink:
+INSERT OR REPLACE INTO artist_link(artist_id, mbid, catalog_id, checked_at) VALUES ?;
+
+hasPlayableTrack:
+SELECT count(*) FROM owned_source WHERE album_id = :album AND (source_kind != 'torrent' OR :streams = 1);
+
+changes:
+SELECT changes();

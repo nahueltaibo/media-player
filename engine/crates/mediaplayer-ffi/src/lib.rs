@@ -13,6 +13,7 @@ mod audio;
 mod audio_stream;
 mod catalog;
 mod catalog_cache;
+mod listenbrainz;
 mod network;
 mod stream;
 mod web_catalog;
@@ -20,6 +21,7 @@ pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use catalog::{
     Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
 };
+pub use listenbrainz::{ListenBrainz, SimilarArtist};
 pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,

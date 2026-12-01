@@ -22,18 +22,25 @@ import ca.taibo.mediaplayer.player.QueueItems
 import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
+import ca.taibo.mediaplayer.streaming.Discovery
+import ca.taibo.mediaplayer.streaming.DiscoveryLog
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
+import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -72,8 +79,14 @@ class MediaPlayerApp : Application(), LibraryHost {
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
+        // Without the engine no torrent plays, so browsing lists files on the device only.
+        if (engine == null) library.setStreams(false)
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
-        queueItems = QueueItems({ track -> sources.uri(track.id) }, { ArtworkProvider.share(this, it) })
+        queueItems = QueueItems(
+            { track -> sources.uri(track.id) },
+            { ArtworkProvider.share(this, it) },
+            { track -> sources.playable(track.id) != null },
+        )
         val local = Media3Player(this, queueItems)
         // Device and torrent calls block, so casting runs off the main thread.
         // A casting bug logs instead of closing the app.
@@ -88,10 +101,22 @@ class MediaPlayerApp : Application(), LibraryHost {
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
             val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
-            val rules = StreamRules(library, engine, UnmeteredWatcher(this).unmetered, detectsMobileData = true)
+            val unmetered = UnmeteredWatcher(this).unmetered
+            val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)
             val catalog = openMusicCatalog(File(noBackupFilesDir, "catalog").absolutePath)
-            streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy)
+            val gate = StreamGate(library, engine, rules.waitingForWifi)
+            val log = DiscoveryLog(library, System::currentTimeMillis)
+            val discovery = Discovery(library, catalog, engine, resolver, log, System::currentTimeMillis)
+            // Background checks use Wi-Fi only, whatever the Wi-Fi only setting says.
+            val allowed = combine(unmetered, follower.isStreaming, gate.trafficAllowed) { free, playing, open -> free && !playing && open }
+                .stateIn(scope, SharingStarted.Eagerly, false)
+            val preResolver = PreResolver(
+                library, catalog, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
+            )
+            streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
             rules.follow(scope)
+            gate.follow(scope)
+            preResolver.follow(scope)
             follower.follow(player, scope)
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)

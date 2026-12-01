@@ -9,6 +9,7 @@ import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
@@ -43,4 +44,6 @@ class StreamingServices(
     val follower: StreamFollower,
     val rules: StreamRules,
     val privacy: PrivacySettings,
+    /** Suggests albums for the Music home row; null where it isn't set up. */
+    val discovery: PreResolver? = null,
 )

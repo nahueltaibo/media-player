@@ -1,0 +1,31 @@
+-- Discovery: suggested albums kept out of browsing, and artists mapped to MusicBrainz.
+CREATE TABLE suggestion (
+    album_id TEXT NOT NULL PRIMARY KEY,
+    catalog_id TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    seed_artist TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    catalog_artist_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    kind TEXT NOT NULL,
+    cover_url TEXT NOT NULL,
+    score REAL NOT NULL,
+    state TEXT NOT NULL,
+    checked_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX suggestion_state ON suggestion(state, score);
+
+CREATE TABLE artist_link (
+    artist_id TEXT NOT NULL PRIMARY KEY,
+    mbid TEXT,
+    catalog_id TEXT,
+    checked_at INTEGER NOT NULL
+);
+
+CREATE VIEW owned_source AS
+SELECT t.id AS track_id, t.parent_id AS album_id, t.subtitle_id AS artist_id, s.kind AS source_kind
+FROM item t JOIN source s ON s.item_id = t.id
+WHERE t.kind = 'track' AND coalesce(t.parent_id, '') NOT IN (SELECT album_id FROM suggestion);

@@ -109,8 +109,10 @@ class VideoMatcher(
         val local = library.episodesOf(show.id).first()
             .groupBy { it.seasonNumber }.mapValues { (_, eps) -> eps.maxOf { it.episodeNumber } }
         // A year names one show; without it, the episodes on disk must fit TMDB's seasons.
-        val details = candidates.take(if (show.year == null) MAX_DETAILS else 1).asSequence().map { tmdb.show(it.id) }
-        val d = details.firstOrNull { fits(it, local) } ?: details.first()
+        val fetched = mutableListOf<ShowDetail>()
+        val d = candidates.take(if (show.year == null) MAX_DETAILS else 1)
+            .firstNotNullOfOrNull { c -> tmdb.show(c.id).also { fetched += it }.takeIf { fits(it, local) } }
+            ?: fetched.first()
         library.saveVideoMatch(
             show.id,
             VideoMatch(d.id, d.title, d.year, d.overview, d.posterUrl, d.backdropUrl, d.cast.map { it.name }),

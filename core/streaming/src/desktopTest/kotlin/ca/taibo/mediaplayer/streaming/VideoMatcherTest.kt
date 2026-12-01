@@ -169,6 +169,19 @@ class VideoMatcherTest {
     }
 
     @Test
+    fun whenNoShowFitsTheFirstIsTakenWithoutAskingTwice() = runBlocking {
+        val show = Show(MediaId("local:show:x"), "Doctor Who")
+        library.upsert(show, 1)
+        library.upsert(episode(show, 99, 1), 1)
+        library.saveNoVideoMatch(MediaId("${show.id.value}:99:1"), clock)
+
+        matcher.matchPending()
+
+        assertEquals(57243L, (library.item(show.id) as Show).tmdbId)
+        assertEquals(listOf("show 57243", "show 121", "show 239770"), tmdb.asked.filter { it.startsWith("show ") })
+    }
+
+    @Test
     fun aShowSplitAcrossNamesBecomesOneWithTmdbEpisodes() = runBlocking {
         val dated = Show(MediaId("local:show:a"), "Doctor Who", 2005)
         val bare = Show(MediaId("local:show:b"), "Doctor Who")

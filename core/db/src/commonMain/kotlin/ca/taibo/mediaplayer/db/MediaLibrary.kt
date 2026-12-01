@@ -439,6 +439,9 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     fun forgetTorrent(infoHash: String) = stream.forgetTorrent(infoHash)
 
+    /** True while any item streams from the torrent, so its link must stay. */
+    fun hasTorrentSources(infoHash: String): Boolean = playback.torrentSourceCount(infoHash).executeAsOne() > 0
+
     fun saveFinding(id: MediaId, finding: Finding) = stream.saveResolution(
         Resolution(
             id.value,

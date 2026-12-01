@@ -119,7 +119,11 @@ internal class FakeStreaming : Streaming {
         return hits
     }
 
+    /** Runs before each file match, to make the engine fail mid-resolve. */
+    var matchHook: () -> Unit = {}
+
     override fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int> {
+        matchHook()
         val wanted = title.lowercase()
         return files.filter { it.path.lowercase().contains(wanted) }.map { it.index }
     }

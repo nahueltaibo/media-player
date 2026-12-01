@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -110,7 +112,7 @@ fun interface StreamFallback {
 }
 
 /**
- * One background resolve: the torrents it added, for its caller to remove, and the searches it
+ * One background resolve: the torrents it newly added, for its caller to remove, and the work it
  * spent. A torrent whose open finishes after [close] goes to [discard] instead.
  */
 class BackgroundRun(private val discard: suspend (String) -> Unit) {
@@ -122,9 +124,9 @@ class BackgroundRun(private val discard: suspend (String) -> Unit) {
     var searches = 0
         internal set
 
-    /** True when a re-check went on to try other torrents: a full resolve's worth of work. */
+    /** True once a torrent was probed: the run then counts as a full resolve. */
     @Volatile
-    var triedOthers = false
+    var probed = false
         internal set
 
     internal suspend fun opened(hash: String) {
@@ -162,6 +164,11 @@ class AlbumResolver(
     @Volatile
     private var run: BackgroundRun? = null
 
+    // Foreground calls in progress, and torrents they opened: background clean-up leaves those.
+    private val state = Mutex()
+    private var foregroundCalls = 0
+    private val touched = mutableSetOf<String>()
+
     // Blocking engine calls run apart, so cancelling a background resolve frees the lock at once.
     private val detached = CoroutineScope(SupervisorJob() + opening)
 
@@ -170,13 +177,19 @@ class AlbumResolver(
         if (library.finding(album.id) == null && tracks.none { local(it.id) }) AlbumAvailability.Unknown else known(tracks)
 
     /** Resolves the album unless it already was; returns each track's availability. Blocks. */
-    suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability = foreground {
-        val finding = library.finding(album.id)
-        val retryAfter = if (finding?.searchFailed == true) RETRY_FAILED_MS else RETRY_MISSING_MS
-        if (finding == null || (!finding.found && now() - finding.checkedAtMs > retryAfter)) {
-            search(album, tracks)
+    suspend fun resolve(album: Album, tracks: List<Track>): AlbumAvailability {
+        // Nothing to search, as for the offline keeper's periodic checks: leave background work be.
+        if (!due(album)) return known(tracks)
+        return foreground {
+            if (due(album)) search(album, tracks)
+            known(tracks)
         }
-        known(tracks)
+    }
+
+    private fun due(album: Album): Boolean {
+        val finding = library.finding(album.id) ?: return true
+        val retryAfter = if (finding.searchFailed) RETRY_FAILED_MS else RETRY_MISSING_MS
+        return !finding.found && now() - finding.checkedAtMs > retryAfter
     }
 
     /** The torrents considered for [album], in the order they are tried. */
@@ -254,9 +267,17 @@ class AlbumResolver(
 
     /** User calls first stop any background resolve, so they never wait minutes for the lock. */
     private suspend fun <T> foreground(block: suspend () -> T): T {
-        background?.cancel()
-        return lock.withLock { block() }
+        state.withLock { foregroundCalls++ }
+        try {
+            background?.cancel()
+            return lock.withLock { block() }
+        } finally {
+            withContext(NonCancellable) { state.withLock { foregroundCalls-- } }
+        }
     }
+
+    /** False while a user call runs, or for a torrent one opened: it may be about to play. */
+    suspend fun mayDiscard(infoHash: String): Boolean = state.withLock { foregroundCalls == 0 && infoHash !in touched }
 
     private suspend fun <T> inBackground(run: BackgroundRun, block: suspend () -> T): T = coroutineScope {
         val job = async {
@@ -286,7 +307,6 @@ class AlbumResolver(
             if (info != null && livePeers(info.infoHash) >= MIN_PEERS) return true
         }
         if (!fallback) return false
-        run?.triedOthers = true
         return tryCandidates(album, tracks, others(album.id, hash), Bar.Suggest) != null
     }
 
@@ -324,8 +344,10 @@ class AlbumResolver(
     private suspend fun search(album: Album, tracks: List<Track>, bar: Bar = Bar.Play): TorrentCandidate? {
         // An album query alone misses albums that only come inside a discography.
         val queries = listOfNotNull(listOfNotNull(album.artistName, album.title).joinToString(" "), album.artistName).distinct()
-        run?.let { it.searches += queries.size }
-        val answers = queries.map { q -> blocking { runCatching { streaming.search(q, music = true) }.getOrNull() } }
+        val answers = queries.map { q ->
+            run?.let { it.searches++ }
+            blocking { runCatching { streaming.search(q, music = true) }.getOrNull() }
+        }
         val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.flatten()?.distinctBy { it.link }
         val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }
         val remembered = album.artistId?.let(::rememberedCollection)
@@ -420,11 +442,15 @@ class AlbumResolver(
     private suspend fun open(link: String): TorrentInfo? {
         val run = run
         return blocking {
+            val before = if (run == null) emptySet() else runCatching { streaming.torrents().toSet() }.getOrDefault(emptySet())
             val info = runCatching { sources.open(link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
                 if (e !is StreamException) throw e
                 null
             }
-            info?.let { run?.opened(it.infoHash) }
+            if (info != null) {
+                // A torrent already in the engine belongs to whoever added it.
+                if (run == null) state.withLock { touched += info.infoHash } else if (info.infoHash !in before) run.opened(info.infoHash)
+            }
             info
         }
     }
@@ -446,6 +472,7 @@ class AlbumResolver(
      * Ends early once fast with [minPeers] live peers.
      */
     private suspend fun probe(infoHash: String, file: Int, webSeed: Boolean, minPeers: Int): Health {
+        run?.probed = true
         runCatching { streaming.download(infoHash, file) }
         var peers = 0
         var bps = 0L

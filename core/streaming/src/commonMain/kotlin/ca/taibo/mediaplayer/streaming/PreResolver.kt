@@ -15,8 +15,6 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -95,7 +93,7 @@ class PreResolver(
         val due = library.suggestions(SuggestionState.Verified).filter { now() - it.checkedAtMs >= RECHECK_AFTER_MS }
         for (s in due.take(RECHECKS_PER_RUN)) {
             val (album, tracks) = saved(s) ?: continue
-            val ok = background { run -> resolver.recheck(album, tracks, run, fallback = budgetLeft()) } ?: return
+            val ok = background { run -> resolver.recheck(album, tracks, run, fallback = budgetLeft()) } ?: continue
             library.setSuggestionState(s.albumId, if (ok) SuggestionState.Verified else SuggestionState.Stale, now())
         }
     }
@@ -113,7 +111,7 @@ class PreResolver(
                 } else {
                     resolver.preResolve(album, tracks, run)
                 }
-            } ?: return
+            } ?: continue
             val state = when {
                 ok -> SuggestionState.Verified
                 s.state == SuggestionState.Stale -> SuggestionState.Stale
@@ -127,22 +125,21 @@ class PreResolver(
     private fun budgetLeft() = resolvesThisRun < RESOLVES_PER_RUN && log.resolvesToday() < RESOLVES_PER_DAY
 
     /**
-     * Runs one background resolve, then charges its searches and tries to the budgets and removes
-     * the torrents it added. Null when a user call or a lost condition cancelled it.
+     * Runs one background resolve, then charges what it spent and removes the torrents it added.
+     * Null when it failed; a cancel, by a user call or a lost condition, ends the whole run.
      */
     private suspend fun background(block: suspend (BackgroundRun) -> Boolean): Boolean? {
         val run = BackgroundRun(::discard)
         try {
             return block(run)
         } catch (e: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            return null
+            throw e
         } catch (_: Exception) {
-            return false
+            return null
         } finally {
             withContext(NonCancellable) {
                 repeat(run.searches) { log.countSearch() }
-                if (run.triedOthers || run.searches > 0) {
+                if (run.probed) {
                     resolvesThisRun++
                     log.countResolve()
                 }
@@ -151,8 +148,11 @@ class PreResolver(
         }
     }
 
+    // Its link stays while a source streams from it, so a play can add it back.
     private suspend fun discard(hash: String) {
-        if (hash !in busyHashes()) runCatching { streaming.remove(hash) }
+        if (!resolver.mayDiscard(hash) || hash in busyHashes()) return
+        runCatching { streaming.remove(hash) }
+        if (!library.hasTorrentSources(hash)) library.forgetTorrent(hash)
     }
 
     /** Searched albums best first, then Stale ones due another try, artists short of two Verified first. */

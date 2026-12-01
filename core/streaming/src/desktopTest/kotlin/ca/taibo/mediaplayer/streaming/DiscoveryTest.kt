@@ -387,6 +387,72 @@ class DiscoveryTest {
         assertTrue(job.isCompleted)
         assertEquals(SuggestionState.Searched, library.suggestion(s.albumId)?.state)
         assertTrue(engine.added.isEmpty())
+        // Nothing streams from it, so its stored link goes too.
+        assertNull(library.torrent("h1"))
+    }
+
+    @Test
+    fun aUserOpeningTheSameAlbumKeepsItsTorrentAndEndsTheRun() = runTest {
+        catalog.details["g1"] = detail
+        catalog.details["g3"] = detail.copy(id = "g3")
+        val s = searched()
+        val next = searched("g3", score = 0.5, artist = "Someone Else")
+        offer(torrent("h1", allTitles))
+        slow = true
+        val job = launch { pre.run() }
+        runCurrent()
+        assertNotNull(engine.added["h1"])
+
+        slow = false
+        val album = library.item(s.albumId) as Album
+        resolver.resolve(album, library.children(s.albumId).filterIsInstance<Track>())
+        runCurrent()
+        assertTrue(job.isCompleted)
+        assertNotNull(engine.added["h1"])
+        assertNotNull(library.torrent("h1"))
+        assertEquals(Playable.Stream("h1", 0), sources.playable(library.children(s.albumId).first().id))
+        // The cancelled run didn't go on to the next album.
+        assertEquals(SuggestionState.Searched, library.suggestion(next.albumId)?.state)
+    }
+
+    @Test
+    fun aResolveWithNothingToDoLeavesTheBackgroundAlone() = runTest {
+        catalog.details["g1"] = detail
+        searched()
+        offer(torrent("h1", allTitles))
+        slow = true
+        val job = launch { pre.run() }
+        runCurrent()
+        val (album, tracks) = library.saveCatalogAlbum(detail.copy(id = "g9"), clock)
+        library.saveFinding(album.id, ca.taibo.mediaplayer.db.Finding(found = false, infoHash = null, checkedAtMs = clock))
+        resolver.resolve(album, tracks)
+        runCurrent()
+        assertFalse(job.isCompleted)
+        job.cancel()
+    }
+
+    @Test
+    fun aSearchWithNothingToProbeChargesSearchesOnly() = runTest {
+        catalog.details["g1"] = detail
+        val s = searched()
+        pre.run()
+        assertEquals(2, log.searchesToday())
+        assertEquals(0, log.resolvesToday())
+        assertEquals(SuggestionState.Missing, library.suggestion(s.albumId)?.state)
+    }
+
+    @Test
+    fun anErrorLeavesTheStateAndTheRunGoesOn() = runTest {
+        catalog.details["g1"] = detail
+        catalog.details["g2"] = detail.copy(id = "g2")
+        val broken = searched()
+        val fine = searched("g2", score = 0.5, artist = "Someone Else")
+        offer(torrent("h1", allTitles))
+        var failures = 1
+        engine.matchHook = { if (failures-- > 0) error("engine broke") }
+        pre.run()
+        assertEquals(SuggestionState.Searched, library.suggestion(broken.albumId)?.state)
+        assertEquals(SuggestionState.Verified, library.suggestion(fine.albumId)?.state)
     }
 
     @Test
@@ -432,7 +498,9 @@ class DiscoveryTest {
             catalog.details[id] = detail.copy(id = id)
             searched(id, score = 100.0 - i, artist = "Artist $i")
         }
-        // Nothing fits, so each resolve is spent without filling the row.
+        // Each resolve probes a torrent with too few peers, so it is spent without filling the row.
+        offer(torrent("h1", allTitles))
+        engine.peers["h1"] = 1
         pre.run()
         assertEquals(PreResolver.RESOLVES_PER_RUN, log.resolvesToday())
         repeat(3) { pre.run() }

@@ -76,3 +76,6 @@ SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
 WHERE progress.played = 0 AND progress.position_ms > 0
 ORDER BY progress.updated_at DESC
 LIMIT :limit;
+
+torrentSourceCount:
+SELECT count(*) FROM source WHERE kind = 'torrent' AND location = ?;

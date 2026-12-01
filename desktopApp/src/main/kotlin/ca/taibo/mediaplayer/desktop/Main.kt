@@ -88,7 +88,7 @@ fun main() {
         val allowed = combine(follower.isStreaming, gate.trafficAllowed) { playing, open -> !playing && open }
             .stateIn(scope, SharingStarted.Eagerly, false)
         val preResolver = PreResolver(
-            library, catalog, it, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
+            library, catalog, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
         )
         preResolver.follow(scope)
         StreamingServices(it, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)

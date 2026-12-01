@@ -111,7 +111,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             val allowed = combine(unmetered, follower.isStreaming, gate.trafficAllowed) { free, playing, open -> free && !playing && open }
                 .stateIn(scope, SharingStarted.Eagerly, false)
             val preResolver = PreResolver(
-                library, catalog, engine, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
+                library, catalog, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
             )
             streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
             rules.follow(scope)

@@ -73,7 +73,7 @@ class DiscoveryTest {
     private val discovery = Discovery(library, catalog, engine, resolver, log) { clock }
     private val allowed = MutableStateFlow(true)
     private val busy = mutableSetOf<String>()
-    private val pre = PreResolver(library, catalog, engine, resolver, discovery, log, allowed, { busy.toSet() }) { clock }
+    private val pre = PreResolver(library, catalog, resolver, discovery, log, allowed, { busy.toSet() }) { clock }
         .also { it.setEnabled(true) }
 
     private val glenn = Artist(MediaId("dz:artist:1"), "Glenn Miller")
@@ -354,13 +354,13 @@ class DiscoveryTest {
         pre.setEnabled(false)
         pre.run()
         assertEquals(0, engine.searches)
-        assertFalse(PreResolver(library, catalog, engine, resolver, discovery, log, allowed, { emptySet() }) { clock }.enabled.value)
+        assertFalse(PreResolver(library, catalog, resolver, discovery, log, allowed, { emptySet() }) { clock }.enabled.value)
     }
 
     @Test
     fun backgroundChecksStartSwitchedOffAndShowOnlyDownloadedAlbumsThen() = runTest {
         val fresh = openMediaLibrary(null)
-        val off = PreResolver(fresh, catalog, engine, resolver, discovery, DiscoveryLog(fresh) { clock }, allowed, { emptySet() }) { clock }
+        val off = PreResolver(fresh, catalog, resolver, discovery, DiscoveryLog(fresh) { clock }, allowed, { emptySet() }) { clock }
         assertFalse(off.enabled.value)
         catalog.details["g1"] = detail
         val s = searched()
@@ -413,6 +413,29 @@ class DiscoveryTest {
         assertEquals(Playable.Stream("h1", 0), sources.playable(library.children(s.albumId).first().id))
         // The cancelled run didn't go on to the next album.
         assertEquals(SuggestionState.Searched, library.suggestion(next.albumId)?.state)
+    }
+
+    @Test
+    fun torrentsOfARunAUserCallCancelledGoOnceTheCallEnds() = runTest {
+        catalog.details["g1"] = detail
+        val s = searched()
+        offer(torrent("h1", allTitles))
+        slow = true
+        val job = launch { pre.run() }
+        runCurrent()
+        assertNotNull(engine.added["h1"])
+
+        slow = false
+        val (album, tracks) = library.saveCatalogAlbum(detail.copy(id = "g2"), clock)
+        engine.torrentsByLink["magnet:h2"] = torrent("h2", allTitles)
+        engine.hits = listOf(TorrentHit("Glenn Miller - Moonlight Serenade", "magnet:h2", null, null, 9, false, 0))
+        resolver.resolve(album, tracks)
+        runCurrent()
+        assertTrue(job.isCompleted)
+        assertNull(engine.added["h1"])
+        assertNull(library.torrent("h1"))
+        assertNotNull(engine.added["h2"])
+        assertEquals(SuggestionState.Searched, library.suggestion(s.albumId)?.state)
     }
 
     @Test

@@ -5,7 +5,6 @@ import ca.taibo.mediaplayer.db.SuggestedAlbum
 import ca.taibo.mediaplayer.db.SuggestionState
 import ca.taibo.mediaplayer.engine.CatalogException
 import ca.taibo.mediaplayer.engine.MusicCatalog
-import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.CancellationException
@@ -42,7 +41,6 @@ data class DiscoveryStats(
 class PreResolver(
     private val library: MediaLibrary,
     private val catalog: MusicCatalog,
-    private val streaming: Streaming,
     private val resolver: AlbumResolver,
     private val discovery: Discovery,
     private val log: DiscoveryLog,
@@ -129,7 +127,7 @@ class PreResolver(
      * Null when it failed; a cancel, by a user call or a lost condition, ends the whole run.
      */
     private suspend fun background(block: suspend (BackgroundRun) -> Boolean): Boolean? {
-        val run = BackgroundRun(::discard)
+        val run = BackgroundRun { resolver.discardBackground(listOf(it), busyHashes) }
         try {
             return block(run)
         } catch (e: CancellationException) {
@@ -143,16 +141,9 @@ class PreResolver(
                     resolvesThisRun++
                     log.countResolve()
                 }
-                run.close().forEach { discard(it) }
+                resolver.discardBackground(run.close(), busyHashes)
             }
         }
-    }
-
-    // Its link stays while a source streams from it, so a play can add it back.
-    private suspend fun discard(hash: String) {
-        if (!resolver.mayDiscard(hash) || hash in busyHashes()) return
-        runCatching { streaming.remove(hash) }
-        if (!library.hasTorrentSources(hash)) library.forgetTorrent(hash)
     }
 
     /** Searched albums best first, then Stale ones due another try, artists short of two Verified first. */

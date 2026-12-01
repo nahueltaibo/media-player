@@ -164,10 +164,13 @@ class AlbumResolver(
     @Volatile
     private var run: BackgroundRun? = null
 
-    // Foreground calls in progress, and torrents they opened: background clean-up leaves those.
+    // User calls in progress and the torrents they opened, which background clean-up leaves,
+    // and background torrents waiting for the user calls to end before they are removed.
     private val state = Mutex()
     private var foregroundCalls = 0
     private val touched = mutableSetOf<String>()
+    private val pendingDiscard = mutableSetOf<String>()
+    private var busy: suspend () -> Set<String> = { emptySet() }
 
     // Blocking engine calls run apart, so cancelling a background resolve frees the lock at once.
     private val detached = CoroutineScope(SupervisorJob() + opening)
@@ -272,14 +275,40 @@ class AlbumResolver(
             background?.cancel()
             return lock.withLock { block() }
         } finally {
-            withContext(NonCancellable) { state.withLock { foregroundCalls-- } }
+            withContext(NonCancellable) {
+                state.withLock {
+                    foregroundCalls--
+                    drainLocked()
+                }
+            }
         }
     }
 
-    /** False while a user call runs, or for a torrent one opened: it may be about to play. */
-    suspend fun mayDiscard(infoHash: String): Boolean = state.withLock { foregroundCalls == 0 && infoHash !in touched }
+    /**
+     * Removes torrents a background run added, with their links unless a source uses them. While
+     * a user call runs they wait; one it opened, or one in [busy], stays.
+     */
+    suspend fun discardBackground(hashes: Collection<String>, busy: suspend () -> Set<String>) = state.withLock {
+        this.busy = busy
+        pendingDiscard += hashes
+        drainLocked()
+    }
+
+    // Holds the state lock throughout, so no user call can start using a torrent mid-removal.
+    // The follower's lock is only ever taken inside this one, never the other way round.
+    private suspend fun drainLocked() {
+        if (foregroundCalls > 0 || pendingDiscard.isEmpty()) return
+        val inUse = runCatching { busy() }.getOrElse { return }
+        for (hash in pendingDiscard.toList()) {
+            pendingDiscard -= hash
+            if (hash in touched || hash in inUse) continue
+            runCatching { streaming.remove(hash) }
+            if (!library.hasTorrentSources(hash)) library.forgetTorrent(hash)
+        }
+    }
 
     private suspend fun <T> inBackground(run: BackgroundRun, block: suspend () -> T): T = coroutineScope {
+        state.withLock { drainLocked() }
         val job = async {
             lock.withLock {
                 this@AlbumResolver.run = run

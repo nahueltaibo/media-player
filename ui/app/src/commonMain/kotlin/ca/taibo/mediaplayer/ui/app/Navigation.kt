@@ -49,10 +49,10 @@ class Navigator {
     var nowPlayingOpen by mutableStateOf(false)
     var queueOpen by mutableStateOf(false)
 
-    /** The movie or episode open full screen, with where to start: null asks to resume or start over. */
+    /** The movie or episode open full screen, and where it starts. */
     var video by mutableStateOf<Playable?>(null)
         private set
-    var videoStartMs by mutableStateOf<Long?>(null)
+    var videoStartMs by mutableStateOf(0L)
         private set
     private val stacks = mutableStateMapOf<Tab, List<Route>>()
 
@@ -71,7 +71,7 @@ class Navigator {
         stacks[tab] = stacks[tab].orEmpty() + route
     }
 
-    fun playVideo(item: Playable, startMs: Long? = null) {
+    fun playVideo(item: Playable, startMs: Long) {
         nowPlayingOpen = false
         queueOpen = false
         videoStartMs = startMs

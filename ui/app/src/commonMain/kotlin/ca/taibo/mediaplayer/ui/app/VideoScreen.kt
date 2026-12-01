@@ -33,7 +33,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -55,7 +54,6 @@ import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.VideoPlayback
-import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.episodeAfter
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -67,14 +65,13 @@ import kotlinx.coroutines.withContext
 
 /**
  * The full-screen player for [Navigator.video]. Tap shows the controls, double-tap on either half
- * skips back or ahead. Opened without a start position, it offers to resume a saved one.
+ * skips back or ahead.
  */
 @Composable
 fun VideoScreen(services: AppServices, navigator: Navigator) {
     val video = services.video ?: return
     val item = navigator.video ?: return
     val state by video.state.collectAsState()
-    var asking by remember(item) { mutableStateOf<Long?>(null) }
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -85,15 +82,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         }
     }
 
-    LaunchedEffect(item, navigator.videoStartMs) {
-        val start = navigator.videoStartMs
-        if (start != null) {
-            video.play(item, start)
-        } else {
-            val resume = withContext(Dispatchers.Default) { VideoProgress.resumePoint(services.library.progress(item.id)) }
-            if (resume == null) video.play(item, 0) else asking = resume
-        }
-    }
+    LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
     DisposableEffect(Unit) { onDispose { video.close() } }
     // Controls fade after a few seconds of playing untouched.
     LaunchedEffect(controls, state.playing, lastTouch) {
@@ -118,13 +107,13 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             },
         )
         if (state.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
-        AnimatedVisibility(controls && asking == null && !menu, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
             Controls(item, video, navigator, onTouch = { lastTouch++ }, onMenu = { menu = true })
         }
         val upNext = next
         val duration = state.durationMs ?: item.durationMs
         val nearEnd = state.ended || (duration != null && state.positionMs > 0 && duration - state.positionMs <= NEXT_EPISODE_MS)
-        if (upNext != null && nearEnd && asking == null) {
+        if (upNext != null && nearEnd) {
             Button(
                 onClick = { navigator.playVideo(upNext, 0) },
                 modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
@@ -140,32 +129,6 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f)).padding(Space.l),
             )
         }
-        asking?.let { resume ->
-            ResumePrompt(
-                resume,
-                onResume = {
-                    asking = null
-                    video.play(item, resume)
-                },
-                onStartOver = {
-                    asking = null
-                    video.play(item, 0)
-                },
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ResumePrompt(resumeMs: Long, onResume: () -> Unit, onStartOver: () -> Unit, modifier: Modifier) {
-    Column(
-        modifier.background(Color.Black.copy(alpha = 0.8f)).padding(Space.xl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Space.s),
-    ) {
-        Button(onClick = onResume) { Text("Resume from ${formatTime(resumeMs)}") }
-        OutlinedButton(onClick = onStartOver) { Text("Start over", color = Color.White) }
     }
 }
 

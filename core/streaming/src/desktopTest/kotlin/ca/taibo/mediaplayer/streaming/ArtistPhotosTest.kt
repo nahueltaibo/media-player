@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.streaming
 
+import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogAlbum
 import ca.taibo.mediaplayer.engine.CatalogAlbumDetail
@@ -10,6 +11,8 @@ import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -44,6 +47,20 @@ class ArtistPhotosTest {
         listOf(CatalogTrack("dz:11", "One More Time", 1, 1, 320_000, name)),
     )
 
+    // Only artists with something to play are listed.
+    private fun playable(id: MediaId) =
+        library.addSource(id, StoredSource(MediaSource.Remote("https://x/${id.value}"), null, pinned = false, 0))
+
+    private fun track(id: String, artist: MediaId, album: MediaId? = null) {
+        library.upsert(Track(MediaId(id), id, artist, null, album, null), 0)
+        playable(MediaId(id))
+    }
+
+    private fun saveAlbum(artistId: String, name: String, nowMs: Long = 0) {
+        library.saveCatalogAlbum(detail(artistId, name), nowMs)
+        playable(CatalogIds.track("dz:9", "dz:11"))
+    }
+
     @Test
     fun an_artist_without_a_photo_shows_their_newest_album_cover() = runBlocking {
         val artist = MediaId("local:artist:a")
@@ -51,6 +68,8 @@ class ArtistPhotosTest {
         library.upsert(Album(MediaId("local:album:old"), "Old", artist, "A", 1990, "file:/old"), 0)
         library.upsert(Album(MediaId("local:album:new"), "New", artist, "A", 2020, "file:/new"), 0)
         library.upsert(Artist(MediaId("local:artist:b"), "B"), 0)
+        track("local:track:a", artist, MediaId("local:album:old"))
+        track("local:track:b", MediaId("local:artist:b"))
 
         val shown = library.artists().first().associate { it.title to it.artworkUrl }
 
@@ -59,8 +78,9 @@ class ArtistPhotosTest {
 
     @Test
     fun catalog_artists_get_a_photo_that_saving_their_albums_keeps() = runBlocking {
-        library.saveCatalogAlbum(detail("dz:27", "Daft Punk"), 0)
+        saveAlbum("dz:27", "Daft Punk")
         library.upsert(Artist(MediaId("local:artist:c"), "C"), 0)
+        track("local:track:c", MediaId("local:artist:c"))
         val catalog = PhotoCatalog(mapOf("dz:27" to "https://photos/27"))
         val scope = CoroutineScope(Dispatchers.Default)
         ArtistPhotos(library, catalog).follow(scope)
@@ -68,7 +88,7 @@ class ArtistPhotosTest {
         val withPhoto = withTimeout(5_000) {
             library.artistsWithoutCovers().first { list -> list.any { it.artworkUrl != null } }
         }
-        library.saveCatalogAlbum(detail("dz:27", "Daft Punk"), 1)
+        saveAlbum("dz:27", "Daft Punk", nowMs = 1)
         scope.cancel()
 
         assertEquals("https://photos/27", withPhoto.single { it.title == "Daft Punk" }.artworkUrl)
@@ -78,7 +98,7 @@ class ArtistPhotosTest {
 
     @Test
     fun a_failed_lookup_leaves_the_album_cover() = runBlocking {
-        library.saveCatalogAlbum(detail("dz:500", "Busy"), 0)
+        saveAlbum("dz:500", "Busy")
         val catalog = PhotoCatalog(emptyMap())
         val scope = CoroutineScope(Dispatchers.Default)
         ArtistPhotos(library, catalog).follow(scope)

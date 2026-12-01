@@ -169,26 +169,26 @@ class MediaLibrary(private val db: MediaDatabase) {
         playback.removeSource(id.value, kind, location)
     }
 
-    // Music browsing. Flows emit again whenever the tables they read change.
+    // Music browsing, limited to what has a source to play. Flows re-emit when their tables change.
 
-    /** Every artist; one without a photo shows the cover of their newest album, or of a track. */
+    /** One without a photo shows the cover of their newest album, or of a track. */
     fun artists(): Flow<List<Artist>> = combine(
         artistsWithoutCovers(),
         media.artistCovers().asFlow().mapToList(Dispatchers.Default),
     ) { artists, rows ->
         val covers = HashMap<String, String>()
-        rows.forEach { (artist, url) -> if (artist != null && url != null) covers.putIfAbsent(artist, url) }
+        rows.forEach { (artist, url) -> covers.putIfAbsent(artist, url) }
         artists.map { if (it.artworkUrl == null) it.copy(artworkUrl = covers[it.id.value]) else it }
     }
 
-    /** Every artist with only their own photo, if they have one. */
-    fun artistsWithoutCovers(): Flow<List<Artist>> = media.itemsOfKind(ARTIST, NO_LIMIT).listFlow()
+    /** Artists with only their own photo, if they have one. */
+    fun artistsWithoutCovers(): Flow<List<Artist>> = media.playableArtists().listFlow()
 
     fun setArtwork(id: MediaId, url: String?) = media.setArtwork(url, id.value)
 
-    fun albums(): Flow<List<Album>> = media.itemsOfKind(ALBUM, NO_LIMIT).listFlow()
+    fun albums(): Flow<List<Album>> = media.playableAlbums().listFlow()
 
-    fun tracks(): Flow<List<Track>> = media.itemsOfKind(TRACK, NO_LIMIT).listFlow()
+    fun tracks(): Flow<List<Track>> = media.playableTracks().listFlow()
 
     fun albumsBy(artist: MediaId): Flow<List<Album>> = media.albumsByArtist(artist.value).listFlow()
 
@@ -455,9 +455,6 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val PODCAST = "podcast"
         const val PODCAST_EPISODE = "podcast_episode"
         const val BOOK = "book"
-
-        /** SQLite's LIMIT for "no limit". */
-        const val NO_LIMIT = -1L
 
         fun rowKindsOf(kind: MediaKind) = when (kind) {
             MediaKind.Music -> listOf(ARTIST, ALBUM, TRACK)

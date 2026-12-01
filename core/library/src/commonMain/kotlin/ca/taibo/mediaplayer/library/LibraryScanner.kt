@@ -98,11 +98,15 @@ class LibraryScanner(
                 read += chunk.size
                 _state.value = ScanState.Scanning(read, toRead)
             }
-            // Adding or deleting a sidecar leaves the video unchanged, so every video's subtitles are rewritten.
+            // Adding or deleting a sidecar leaves the video unchanged, so every video is checked, and
+            // only those whose sidecars differ are rewritten.
             val videos = w.found.filter { it.isVideo }
             if (videos.isNotEmpty()) {
                 val ids = library.scannedFiles(w.folder).associate { it.uri to it.trackId }
-                library.batch { videos.forEach { v -> ids[v.uri]?.let { library.setSubtitles(it, v.subtitles, now()) } } }
+                val stale = videos.mapNotNull { v -> ids[v.uri]?.let { it to v.subtitles } }.filter { (id, paths) ->
+                    library.sources(id).mapNotNull { (it.source as? MediaSource.Subtitle)?.path }.toSet() != paths.toSet()
+                }
+                if (stale.isNotEmpty()) library.batch { stale.forEach { (id, paths) -> library.setSubtitles(id, paths, now()) } }
             }
         }
         library.pruneOrphans()

@@ -126,14 +126,16 @@ class LibraryScannerTest {
     }
 
     private var frames = 0
+    private val infos = mutableMapOf<String, VideoInfo>()
+    private var clock = 1000L
     private val videos = object : VideoReader {
-        override fun read(file: AudioFile) = VideoInfo(durationMs = 1_000_000, width = 1920, height = 800, codec = "hevc")
+        override fun read(file: AudioFile) = infos[file.uri] ?: VideoInfo(durationMs = 1_000_000, width = 1920, height = 800, codec = "hevc")
         override fun frame(file: AudioFile, atMs: Long): ByteArray {
             frames++
             return byteArrayOf(9)
         }
     }
-    private val videoScanner = LibraryScanner(library, folders, tags, artwork, videos) { 1000 }
+    private val videoScanner = LibraryScanner(library, folders, tags, artwork, videos) { clock }
 
     private fun subtitles(id: MediaId) =
         library.sources(id).map { it.source }.filterIsInstance<MediaSource.Subtitle>().map { it.path }.sorted()
@@ -181,6 +183,17 @@ class LibraryScannerTest {
         assertEquals(listOf("Arrival"), library.movies().first().map { it.title })
         assertTrue(library.shows().first().isEmpty())
         assertTrue(library.children(MediaId("local:show:${LibraryScanner.key("fargo")}")).isEmpty())
+    }
+
+    @Test
+    fun unchangedSidecarsAreNotRewritten() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/clip.mkv", subtitles = listOf("/videos/clip.en.srt"))
+        videoScanner.scan()
+        val movie = library.movies().first().single()
+        clock = 5000
+        videoScanner.scan()
+        assertEquals(listOf(1000L), library.sources(movie.id).filter { it.source is MediaSource.Subtitle }.map { it.addedAtMs })
     }
 
     @Test

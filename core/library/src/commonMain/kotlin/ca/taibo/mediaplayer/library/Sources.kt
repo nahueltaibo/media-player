@@ -97,12 +97,19 @@ internal fun mediaTypeOf(name: String, mime: String): MediaFileType? {
 
 internal enum class MediaFileType { Audio, Video }
 
-/** Sidecar subtitles of [video] among its folder's file names: `clip.srt`, `clip.en.srt`, `clip.en.forced.vtt`. */
+/**
+ * Sidecar subtitles of [video] among its folder's file names, ignoring case: `clip.srt`, `clip.en.srt`,
+ * `clip.en.forced.vtt`. When several videos match, as `Dune.mkv` and `Dune.2021.mkv` both match
+ * `Dune.2021.en.srt`, the subtitle goes to the longest name only.
+ */
 internal fun sidecarsOf(video: String, names: Collection<String>): List<String> {
-    val base = video.substringBeforeLast('.')
+    fun ext(name: String) = name.substringAfterLast('.', "").lowercase()
+    val base = video.substringBeforeLast('.').lowercase()
+    val videos = names.filter { ext(it) in videoExtensions }.map { it.substringBeforeLast('.').lowercase() } + base
     return names.filter { n ->
-        n.substringAfterLast('.', "").lowercase() in subtitleExtensions &&
-            (n.substringBeforeLast('.') == base || n.startsWith("$base."))
+        if (ext(n) !in subtitleExtensions) return@filter false
+        val stem = n.substringBeforeLast('.').lowercase()
+        videos.filter { stem == it || stem.startsWith("$it.") }.maxByOrNull { it.length } == base
     }.sorted()
 }
 

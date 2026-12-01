@@ -20,4 +20,16 @@ class MediaFilesTest {
         val names = listOf("clip.mkv", "clip.srt", "clip.en.srt", "clip.es.forced.vtt", "clip2.srt", "other.en.srt", "clip.nfo")
         assertEquals(listOf("clip.en.srt", "clip.es.forced.vtt", "clip.srt"), sidecarsOf("clip.mkv", names))
     }
+
+    @Test
+    fun aSidecarGoesToTheLongestMatchingVideo() {
+        val names = listOf("Dune.mkv", "Dune.2021.mkv", "Dune.2021.en.srt", "Dune.en.srt")
+        assertEquals(listOf("Dune.2021.en.srt"), sidecarsOf("Dune.2021.mkv", names))
+        assertEquals(listOf("Dune.en.srt"), sidecarsOf("Dune.mkv", names))
+    }
+
+    @Test
+    fun sidecarsMatchIgnoringCase() {
+        assertEquals(listOf("clip.EN.SRT", "clip.srt"), sidecarsOf("Clip.mkv", listOf("Clip.mkv", "clip.srt", "clip.EN.SRT")))
+    }
 }

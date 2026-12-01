@@ -65,4 +65,12 @@ class WatchNextTest {
         assertEquals("1 h 5 min left", timeLeft(0, 65 * 60_000))
         assertNull(timeLeft(0, null))
     }
+
+    @Test
+    fun runtimesUnderAMinuteShowSeconds() {
+        assertEquals("40 s", runtime(40_000))
+        assertEquals("1 min", runtime(60_000))
+        assertEquals("48 min", runtime(48 * 60_000L))
+        assertEquals("2 h 16 min", runtime(136 * 60_000L))
+    }
 }

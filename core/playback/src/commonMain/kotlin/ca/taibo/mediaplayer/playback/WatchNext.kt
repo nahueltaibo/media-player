@@ -58,3 +58,10 @@ fun timeLeft(positionMs: Long, durationMs: Long?): String? {
     val minutes = ((durationMs - positionMs).coerceAtLeast(0) + 59_999) / 60_000
     return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min left" else "$minutes min left"
 }
+
+/** "2 h 16 min", "48 min", or "40 s" under a minute. */
+fun runtime(ms: Long): String {
+    if (ms < 60_000) return "${(ms + 500) / 1000} s"
+    val minutes = (ms + 30_000) / 60_000
+    return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
+}

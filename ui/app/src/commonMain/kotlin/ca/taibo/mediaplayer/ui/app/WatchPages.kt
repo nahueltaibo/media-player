@@ -53,6 +53,7 @@ import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.VideoQuality
 import ca.taibo.mediaplayer.playback.missingEpisodes
 import ca.taibo.mediaplayer.playback.nextToWatch
+import ca.taibo.mediaplayer.playback.runtime
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
@@ -275,12 +276,6 @@ internal fun codecLabel(codec: String) = when (codec) {
     "mpeg2" -> "MPEG-2"
     "mpeg4" -> "MPEG-4"
     else -> codec.uppercase()
-}
-
-/** "2 h 16 min" or "48 min". */
-internal fun runtime(ms: Long): String {
-    val minutes = (ms + 30_000) / 60_000
-    return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 }
 
 /** The video file's size, such as "8.4 GB", from its source row. */

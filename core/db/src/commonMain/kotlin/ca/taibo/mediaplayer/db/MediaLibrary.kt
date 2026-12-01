@@ -274,21 +274,27 @@ class MediaLibrary(private val db: MediaDatabase) {
      * Saves what TMDB says about a movie, show or episode. Its title, year and overview then
      * survive rescans; [VideoMatch.year] of null keeps the file's.
      */
-    fun saveVideoMatch(id: MediaId, match: VideoMatch, atMs: Long) = media.setVideoMatch(
-        match.tmdbId, match.title, sortTitle(match.title), match.year?.toLong(), match.overview, match.posterUrl,
-        match.backdropUrl, castColumn(match.cast), atMs, id.value,
-    )
+    fun saveVideoMatch(id: MediaId, match: VideoMatch, atMs: Long) {
+        media.setVideoMatch(
+            match.tmdbId, match.title, sortTitle(match.title), match.year?.toLong(), match.overview, match.posterUrl,
+            match.backdropUrl, castColumn(match.cast), atMs, id.value,
+        )
+    }
 
     /** Records that TMDB was asked about [id] and had nothing. */
-    fun saveNoVideoMatch(id: MediaId, atMs: Long) = media.setNoVideoMatch(atMs, id.value)
+    fun saveNoVideoMatch(id: MediaId, atMs: Long) {
+        media.setNoVideoMatch(atMs, id.value)
+    }
 
     /** Saves TMDB's season [number] onto [show]'s season row; [VideoMatch.backdropUrl] and cast are unused. */
-    fun saveSeasonMatch(show: MediaId, number: Int, match: VideoMatch, atMs: Long) = media.setSeasonMatch(
-        match.tmdbId, match.title, sortTitle(match.title), match.overview, match.posterUrl, atMs, show.value, number.toLong(),
-    )
+    fun saveSeasonMatch(show: MediaId, number: Int, match: VideoMatch, atMs: Long) {
+        media.setSeasonMatch(match.tmdbId, match.title, sortTitle(match.title), match.overview, match.posterUrl, atMs, show.value, number.toLong())
+    }
 
     /** Renames the show on [show]'s episode cards. */
-    fun setShowTitleOfEpisodes(show: MediaId, title: String) = media.setShowTitleOfEpisodes(title, show.value)
+    fun setShowTitleOfEpisodes(show: MediaId, title: String) {
+        media.setShowTitleOfEpisodes(title, show.value)
+    }
 
     /** Unfinished movies and episodes, last watched first. */
     fun continueWatching(limit: Long = 20): Flow<List<Playable>> = playback.continueWatching(limit).listFlow()

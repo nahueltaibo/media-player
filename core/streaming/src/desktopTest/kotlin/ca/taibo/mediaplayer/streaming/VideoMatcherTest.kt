@@ -1,0 +1,262 @@
+package ca.taibo.mediaplayer.streaming
+
+import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.CastMember
+import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.EpisodeDetail
+import ca.taibo.mediaplayer.engine.ExternalIds
+import ca.taibo.mediaplayer.engine.MovieDetail
+import ca.taibo.mediaplayer.engine.SeasonDetail
+import ca.taibo.mediaplayer.engine.SeasonSummary
+import ca.taibo.mediaplayer.engine.ShowDetail
+import ca.taibo.mediaplayer.engine.VideoCatalog
+import ca.taibo.mediaplayer.engine.VideoHit
+import ca.taibo.mediaplayer.engine.VideoKind
+import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Season
+import ca.taibo.mediaplayer.model.Show
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private fun hit(id: Long, kind: VideoKind, title: String, year: Int?) =
+    VideoHit(id, kind, title, null, year, "About $title", "https://p/$id.jpg", "https://b/$id.jpg")
+
+/** TMDB as recorded for a few titles, counting what it is asked. */
+private class FakeTmdb(var down: Boolean = false) : VideoCatalog {
+    val asked = mutableListOf<String>()
+
+    private val movies = listOf(
+        hit(603, VideoKind.Movie, "The Matrix", 1999),
+        hit(604, VideoKind.Movie, "The Matrix Reloaded", 2003),
+        hit(11, VideoKind.Movie, "Star Wars", 1977),
+    )
+    private val shows = listOf(
+        hit(57243, VideoKind.Show, "Doctor Who", 2005),
+        hit(121, VideoKind.Show, "Doctor Who", 1963),
+        hit(239770, VideoKind.Show, "Doctor Who", 2024),
+    )
+    private val seasons = mapOf(
+        57243L to listOf(SeasonSummary(1, "Series 1", 13, 2005, null, "https://p/s1.jpg"), SeasonSummary(2, "Series 2", 13, 2006, null, null)),
+        121L to (1..26).map { SeasonSummary(it, "Season $it", 40, 1963 + it, null, null) },
+        239770L to listOf(SeasonSummary(1, "Season 1", 8, 2024, null, null)),
+    )
+
+    private fun call(what: String) {
+        asked += what
+        if (down) throw CatalogException("The video catalog didn't answer. Check the connection.")
+    }
+
+    private fun search(list: List<VideoHit>, query: String, year: Int?) =
+        list.filter { query.lowercase() in it.title.lowercase() && (year == null || it.year == year) }
+
+    override fun searchMovies(query: String, year: Int?) = lookupMovies(query, year)
+
+    override fun searchShows(query: String, year: Int?) = lookupShows(query, year)
+
+    override fun lookupMovies(query: String, year: Int?): List<VideoHit> {
+        call("movies $query $year")
+        return search(movies, query, year)
+    }
+
+    override fun lookupShows(query: String, year: Int?): List<VideoHit> {
+        call("shows $query $year")
+        return search(shows, query, year)
+    }
+
+    override fun movie(id: Long): MovieDetail {
+        call("movie $id")
+        val h = movies.first { it.id == id }
+        return MovieDetail(
+            id, h.title, null, h.year, h.overview, h.posterUrl, h.backdropUrl, 136, listOf("Action"),
+            listOf(CastMember("Keanu Reeves", "Neo", null)), "tt0133093",
+        )
+    }
+
+    override fun show(id: Long): ShowDetail {
+        call("show $id")
+        val h = shows.first { it.id == id }
+        return ShowDetail(id, h.title, null, h.year, h.overview, h.posterUrl, h.backdropUrl, emptyList(), emptyList(), null, seasons.getValue(id))
+    }
+
+    override fun season(showId: Long, number: Int): SeasonDetail {
+        call("season $showId $number")
+        val episodes = (1..3).map { EpisodeDetail(showId * 100 + it, number, it, "Episode $it of $showId", "Plot $it", "https://s/$it.jpg", null, 45, emptyList()) }
+        return SeasonDetail(showId * 10 + number, number, "Series $number", null, "https://p/season$number.jpg", episodes)
+    }
+
+    override fun trending(kind: VideoKind) = emptyList<VideoHit>()
+
+    override fun externalIds(kind: VideoKind, id: Long) = ExternalIds(null, null)
+}
+
+class VideoMatcherTest {
+    private val library = openMediaLibrary(null)
+    private val tmdb = FakeTmdb()
+    private var clock = 1_000L
+    private val matcher = VideoMatcher(library, { tmdb }, { clock })
+
+    private fun episode(show: Show, season: Int, number: Int) =
+        Episode(MediaId("${show.id.value}:$season:$number"), "Episode $number", show.id, season, number, artworkUrl = "file:///frame.jpg")
+
+    @Test
+    fun aMovieGetsItsPosterOverviewAndCastAndKeepsItsFrame() = runBlocking {
+        val file = Movie(MediaId("local:movie:matrix"), "The Matrix", 1999, artworkUrl = "file:///frames/matrix.jpg")
+        library.upsert(file, 1)
+
+        assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
+
+        val movie = library.item(file.id) as Movie
+        assertEquals(603L, movie.tmdbId)
+        assertEquals("https://p/603.jpg", movie.posterUrl)
+        assertEquals("About The Matrix", movie.overview)
+        assertEquals(listOf("Keanu Reeves"), movie.cast)
+        assertEquals("file:///frames/matrix.jpg", movie.artworkUrl)
+        tmdb.asked.clear()
+        matcher.matchPending()
+        assertTrue(tmdb.asked.isEmpty())
+    }
+
+    @Test
+    fun aTitleThatOnlyContainsAnotherNeedsTheYear() {
+        val star = listOf(hit(11, VideoKind.Movie, "Star Wars", 1977))
+        assertEquals(star, VideoMatcher.candidates("Star Wars Episode IV A New Hope", 1977, star))
+        assertTrue(VideoMatcher.candidates("Star Wars Episode IV A New Hope", null, star).isEmpty())
+        assertTrue(VideoMatcher.candidates("Star Wars", 1990, star).isEmpty())
+        assertEquals(star, VideoMatcher.candidates("star wars", 1978, star))
+        assertEquals(2, VideoMatcher.fit("Marvels Agents of S H I E L D", hit(1, VideoKind.Show, "Marvel's Agents of S.H.I.E.L.D.", 2013)))
+    }
+
+    @Test
+    fun unknownTitlesAreMissesAndAreNotAskedAgainSoon() = runBlocking {
+        val file = Movie(MediaId("local:movie:home"), "Birthday 2019")
+        library.upsert(file, 1)
+        assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
+        assertNull((library.item(file.id) as Movie).tmdbId)
+        tmdb.asked.clear()
+        matcher.matchPending()
+        assertTrue(tmdb.asked.isEmpty())
+        clock += VideoMatcher.RETRY_MISSES_MS + 1
+        matcher.matchPending()
+        assertTrue(tmdb.asked.isNotEmpty())
+    }
+
+    @Test
+    fun sameNamedShowsAreToldApartByYearAndEpisodeCount() = runBlocking {
+        val classic = Show(MediaId("local:show:classic"), "Doctor Who", 1963)
+        val revival = Show(MediaId("local:show:revival"), "Doctor Who", 2005)
+        // No year: only the 1963 show has a 26th season.
+        val bare = Show(MediaId("local:show:bare"), "Doctor Who")
+        listOf(classic, revival, bare).forEach { library.upsert(it, 1) }
+        listOf(episode(classic, 1, 1), episode(revival, 1, 1), episode(bare, 26, 4)).forEach { library.upsert(it, 1) }
+
+        matcher.matchPending()
+
+        assertEquals(121L, (library.item(classic.id) as Show).tmdbId)
+        assertEquals(57243L, (library.item(revival.id) as Show).tmdbId)
+        assertEquals(121L, (library.item(bare.id) as Show).tmdbId)
+        // The classic and the bare show are one show, listed under the lower id.
+        assertEquals(setOf(bare.id, revival.id), library.shows().first().map { it.id }.toSet())
+    }
+
+    @Test
+    fun aShowSplitAcrossNamesBecomesOneWithTmdbEpisodes() = runBlocking {
+        val dated = Show(MediaId("local:show:a"), "Doctor Who", 2005)
+        val bare = Show(MediaId("local:show:b"), "Doctor Who")
+        listOf(dated, bare).forEach { library.upsert(it, 1) }
+        val e1 = episode(dated, 1, 1)
+        val e2 = episode(bare, 1, 2)
+        val e9 = episode(bare, 1, 9)
+        listOf(e1, e2, e9).forEach { library.upsert(it, 1) }
+        library.upsert(Season(MediaId("local:season:a1"), dated.id, 1), 1)
+        library.upsert(Season(MediaId("local:season:b1"), bare.id, 1), 1)
+
+        matcher.matchPending()
+
+        val shows = library.shows().first()
+        assertEquals(1, shows.size)
+        assertEquals("https://p/57243.jpg", shows.single().posterUrl)
+        val episodes = library.episodesOf(dated.id).first()
+        assertEquals(listOf(e1.id, e2.id, e9.id), episodes.map { it.id })
+        assertEquals("Episode 1 of 57243", episodes[0].title)
+        assertEquals("https://s/1.jpg", episodes[0].backdropUrl)
+        assertEquals("file:///frame.jpg", episodes[0].artworkUrl)
+        // TMDB lists three episodes here, so the ninth keeps its file name.
+        assertEquals("Episode 9", episodes[2].title)
+        assertNull(episodes[2].tmdbId)
+        val season = library.seasonsOf(bare.id).first().single()
+        assertEquals("Series 1", season.title)
+        assertEquals("https://p/season1.jpg", season.posterUrl)
+        assertEquals(1, tmdb.asked.count { it == "season 57243 1" })
+    }
+
+    @Test
+    fun withoutTmdbTheLibraryKeepsFileNamesAndTriesAgainLater() = runBlocking {
+        val file = Movie(MediaId("local:movie:matrix"), "The Matrix", 1999, artworkUrl = "file:///frames/matrix.jpg")
+        library.upsert(file, 1)
+        tmdb.down = true
+
+        assertEquals(VideoMatcher.Outcome.Unreachable, matcher.matchPending())
+        assertEquals(file, library.item(file.id))
+        assertEquals(listOf(file.id), library.videosToMatch(clock).map { it.id })
+
+        tmdb.down = false
+        assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
+        assertEquals(603L, (library.item(file.id) as Movie).tmdbId)
+    }
+
+    @Test
+    fun noKeyMeansNoLookups() = runBlocking {
+        library.upsert(Movie(MediaId("local:movie:matrix"), "The Matrix", 1999), 1)
+        assertEquals(VideoMatcher.Outcome.NoCatalog, VideoMatcher(library, { null }, { clock }).matchPending())
+    }
+}
+
+private class MemorySecrets(override val available: Boolean = true) : SecretStore {
+    val saved = mutableMapOf<String, String>()
+
+    override fun read(name: String) = saved[name]
+
+    override fun write(name: String, value: String?) {
+        if (value == null) saved.remove(name) else saved[name] = value
+    }
+}
+
+class TmdbAccessTest {
+    private val opened = mutableListOf<String>()
+    private fun access(secrets: SecretStore, builtIn: String) = TmdbAccess(secrets, builtIn) { key ->
+        opened += key
+        if (key == "bad") throw CatalogException("That isn't a TMDB key.")
+        FakeTmdb()
+    }
+
+    @Test
+    fun aSavedKeyWinsOverTheBuiltInOneAndBlankGoesBack() {
+        val secrets = MemorySecrets()
+        val tmdb = access(secrets, "built-in")
+        assertEquals(TmdbKeySource.BuiltIn, tmdb.source())
+        val first = tmdb.catalog()
+        assertTrue(first === tmdb.catalog())
+
+        tmdb.save("  mine ")
+        assertEquals(TmdbKeySource.Saved, tmdb.source())
+        tmdb.catalog()
+        assertEquals(listOf("built-in", "mine"), opened)
+
+        tmdb.save(" ")
+        assertEquals(TmdbKeySource.BuiltIn, tmdb.source())
+    }
+
+    @Test
+    fun noKeyOrABadOneOpensNothing() {
+        assertEquals(TmdbKeySource.None, access(MemorySecrets(), "").source())
+        assertNull(access(MemorySecrets(), " ").catalog())
+        assertNull(access(MemorySecrets(), "bad").catalog())
+        assertNull(access(MemorySecrets(available = false), "").catalog())
+    }
+}

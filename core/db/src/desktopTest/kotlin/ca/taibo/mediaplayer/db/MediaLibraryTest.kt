@@ -9,8 +9,10 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.model.VideoQuality
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -119,6 +121,65 @@ class MediaLibraryTest {
         assertEquals(listOf(found), library.tracks().first())
         assertEquals(listOf(found.id), library.recentlyPlayed().map { it.id })
         assertEquals(listOf(found.id), library.mostPlayed(MediaKind.Music).first().map { it.id })
+    }
+
+    @Test
+    fun videoQualityAndShowTitleRoundTrip() {
+        val movie = Movie(MediaId("local:movie:1"), "Dune", 2021, quality = VideoQuality(2160, hdr = true, codec = "hevc"))
+        val show = Show(MediaId("local:show:1"), "Severance")
+        val episode = Episode(MediaId("local:ep:1"), "Good News", show.id, 1, 1, showTitle = "Severance", quality = VideoQuality(1080))
+        listOf(movie, show, episode).forEach { library.upsert(it, 1) }
+        assertEquals(movie, library.item(movie.id))
+        assertEquals(episode, library.item(episode.id))
+    }
+
+    @Test
+    fun videoRowsListMoviesShowsSeasonsAndEpisodes() = runBlocking {
+        val matrix = Movie(MediaId("local:movie:matrix"), "The Matrix", 1999)
+        val arrival = Movie(MediaId("local:movie:arrival"), "Arrival", 2016)
+        val show = Show(MediaId("local:show:bb"), "Breaking Bad")
+        val s1 = Season(MediaId("local:season:bb:1"), show.id, 1)
+        val s2 = Season(MediaId("local:season:bb:2"), show.id, 2)
+        val e2 = Episode(MediaId("local:ep:bb:1:2"), "Cat's in the Bag", show.id, 1, 2)
+        val e1 = Episode(MediaId("local:ep:bb:1:1"), "Pilot", show.id, 1, 1)
+        val e21 = Episode(MediaId("local:ep:bb:2:1"), "Seven Thirty-Seven", show.id, 2, 1)
+        library.upsert(matrix, 1)
+        library.upsert(show, 2)
+        listOf(s2, s1, e2, e1).forEach { library.upsert(it, 2) }
+        library.upsert(arrival, 3)
+        library.upsert(e21, 4)
+
+        assertEquals(listOf(arrival, matrix), library.movies().first())
+        assertEquals(listOf(show), library.shows().first())
+        assertEquals(listOf(show.id, arrival.id, matrix.id), library.recentlyAddedVideos().first().map { it.id })
+        assertEquals(listOf(1, 2), library.seasonsOf(show.id).first().map { it.number })
+        assertEquals(listOf(e1, e2), library.episodesOf(show.id, 1).first())
+        assertEquals(listOf(e1, e2, e21), library.episodesOf(show.id).first())
+    }
+
+    @Test
+    fun continueWatchingAndUnwatchedFollowProgress() = runBlocking {
+        val movie = Movie(MediaId("local:movie:1"), "Sintel", durationMs = 888_000)
+        val show = Show(MediaId("local:show:1"), "Severance")
+        val e1 = Episode(MediaId("local:ep:1"), "One", show.id, 1, 1, durationMs = 3_000_000)
+        val song = track(1, "Come Together")
+        listOf(movie, show, e1, song).forEach { library.upsert(it, 1) }
+        library.saveProgress(song.id, PlaybackProgress(10_000, 200_000, played = false, updatedAtMs = 30))
+        library.saveProgress(movie.id, PlaybackProgress(60_000, 888_000, played = false, updatedAtMs = 10))
+        library.saveProgress(e1.id, PlaybackProgress(60_000, 3_000_000, played = false, updatedAtMs = 20))
+
+        assertEquals(listOf(e1.id, movie.id), library.continueWatching().first().map { it.id })
+        assertEquals(listOf(show.id, movie.id), library.unwatchedVideos().first().map { it.id })
+
+        library.setPlayed(e1.id, played = true, nowMs = 40)
+        assertEquals(listOf(movie.id), library.continueWatching().first().map { it.id })
+        assertEquals(listOf(movie.id), library.unwatchedVideos().first().map { it.id })
+        assertEquals(PlaybackProgress(0, 3_000_000, played = true, updatedAtMs = 40), library.progress(e1.id))
+        assertEquals(setOf(movie.id, e1.id), library.videoProgress().first().keys)
+
+        library.setPlayed(e1.id, played = false, nowMs = 50)
+        assertEquals(PlaybackProgress(0, 3_000_000, played = false, updatedAtMs = 50), library.progress(e1.id))
+        assertEquals(listOf(movie.id), library.continueWatching().first().map { it.id })
     }
 
     @Test

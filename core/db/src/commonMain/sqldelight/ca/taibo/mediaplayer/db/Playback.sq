@@ -79,3 +79,19 @@ LIMIT :limit;
 
 torrentSourceCount:
 SELECT count(*) FROM source WHERE kind = 'torrent' AND location = ?;
+
+-- Unfinished movies and episodes, newest first: the Watch tab's "Continue watching" row.
+continueWatching:
+SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
+WHERE progress.played = 0 AND progress.position_ms > 0 AND item.kind IN ('movie', 'episode')
+ORDER BY progress.updated_at DESC
+LIMIT :limit;
+
+videoProgress:
+SELECT progress.* FROM progress JOIN item ON item.id = progress.item_id
+WHERE item.kind IN ('movie', 'episode');
+
+-- Marking watched or unwatched starts the item over either way.
+setPlayed:
+INSERT OR REPLACE INTO progress(item_id, position_ms, duration_ms, played, updated_at)
+VALUES (:id, 0, (SELECT duration_ms FROM item WHERE id = :id), :played, :now);

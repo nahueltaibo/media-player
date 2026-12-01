@@ -10,11 +10,13 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Podcast
 import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.model.VideoQuality
 import app.cash.sqldelight.Query
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
@@ -214,6 +216,38 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Unfinished items with a saved position, newest first. */
     fun inProgress(limit: Long = 20): List<CatalogItem> =
         playback.inProgress(limit).executeAsList().map { it.toItem() }
+
+    /** Marks [id] watched or not. Either way it starts over next time. */
+    fun setPlayed(id: MediaId, played: Boolean, nowMs: Long) = playback.setPlayed(id.value, if (played) 1 else 0, nowMs)
+
+    // Video browsing. Flows re-emit when their tables change.
+
+    fun movies(): Flow<List<Movie>> = media.movies().listFlow()
+
+    fun shows(): Flow<List<Show>> = media.shows().listFlow()
+
+    /** Movies and shows, newest first; a show is as new as its newest episode. */
+    fun recentlyAddedVideos(limit: Long = 20): Flow<List<CatalogItem>> = media.recentlyAddedVideos(limit).listFlow()
+
+    fun seasonsOf(show: MediaId): Flow<List<Season>> = media.seasonsOf(show.value).listFlow()
+
+    fun episodesOf(show: MediaId, season: Int): Flow<List<Episode>> =
+        media.episodesOf(show.value, season.toLong()).listFlow()
+
+    /** Every episode of [show], by season and number. */
+    fun episodesOf(show: MediaId): Flow<List<Episode>> = media.showEpisodes(show.value).listFlow()
+
+    /** Movies not watched, and shows with an episode not watched. */
+    fun unwatchedVideos(): Flow<List<CatalogItem>> = media.unwatchedVideos().listFlow()
+
+    /** Unfinished movies and episodes, last watched first. */
+    fun continueWatching(limit: Long = 20): Flow<List<Playable>> = playback.continueWatching(limit).listFlow()
+
+    /** Saved positions of every movie and episode. */
+    fun videoProgress(): Flow<Map<MediaId, PlaybackProgress>> =
+        playback.videoProgress().asFlow().mapToList(Dispatchers.Default).map { rows ->
+            rows.associate { MediaId(it.item_id) to PlaybackProgress(it.position_ms, it.duration_ms, it.played != 0L, it.updated_at) }
+        }
 
     fun addSource(id: MediaId, stored: StoredSource) {
         val (kind, location, index) = stored.source.columns()
@@ -588,12 +622,12 @@ class MediaLibrary(private val db: MediaDatabase) {
                 id, title, subtitleId, subtitle, parent, parent_title, number?.toInt(), disc_number?.toInt(),
                 genre, duration, artwork_url,
             )
-            MOVIE -> Movie(id, title, year?.toInt(), overview, duration, artwork_url)
+            MOVIE -> Movie(id, title, year?.toInt(), overview, duration, artwork_url, VideoQuality.parse(genre))
             SHOW -> Show(id, title, year?.toInt(), overview, artwork_url)
             SEASON -> Season(id, requireNotNull(parent), number?.toInt() ?: 0, title, artwork_url)
             EPISODE -> Episode(
                 id, title, requireNotNull(parent), season_number?.toInt() ?: 0, number?.toInt() ?: 0, duration,
-                artwork_url,
+                artwork_url, parent_title, VideoQuality.parse(genre),
             )
             PODCAST -> Podcast(id, title, subtitle, feed_url, artwork_url)
             PODCAST_EPISODE -> PodcastEpisode(
@@ -670,11 +704,12 @@ class MediaLibrary(private val db: MediaDatabase) {
                     TRACK, subtitle = artistName, subtitleId = artistId, parent = albumId, parentTitle = albumTitle,
                     number = trackNumber, disc = discNumber, genre = genre, duration = durationMs,
                 )
-                is Movie -> row(MOVIE, year = year, duration = durationMs, overview = overview)
+                is Movie -> row(MOVIE, year = year, duration = durationMs, overview = overview, genre = quality?.token())
                 is Show -> row(SHOW, year = year, overview = overview)
                 is Season -> row(SEASON, parent = showId, number = number)
                 is Episode -> row(
-                    EPISODE, parent = showId, number = episodeNumber, season = seasonNumber, duration = durationMs,
+                    EPISODE, parent = showId, parentTitle = showTitle, number = episodeNumber, season = seasonNumber,
+                    duration = durationMs, genre = quality?.token(),
                 )
                 is Podcast -> row(PODCAST, subtitle = author, feed = feedUrl)
                 is PodcastEpisode -> row(

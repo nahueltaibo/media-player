@@ -35,7 +35,7 @@ The Java classes in `androidx.media3.decoder.ffmpeg` and the JNI wrapper `ffmpeg
 
 ## Replacing or relinking FFmpeg
 
-`libffmpegJNI.so` sits at `lib/<abi>/libffmpegJNI.so` in the APK, so you can swap in your own FFmpeg build and sign the APK again with `apksigner`. [`player/ffmpeg/build-ffmpeg.sh`](player/ffmpeg/build-ffmpeg.sh) builds it with this link command (arm64-v8a adds `-Wl,-Bsymbolic`):
+`libffmpegJNI.so` sits at `lib/<abi>/libffmpegJNI.so` in the APK, so you can swap in your own FFmpeg build, align the APK with `zipalign -P 16 -f 4 in.apk out.apk` and sign it again with `apksigner`. [`player/ffmpeg/build-ffmpeg.sh`](player/ffmpeg/build-ffmpeg.sh) builds it with this link command (arm64-v8a adds `-Wl,-Bsymbolic`):
 
 ```sh
 <NDK bin>/<target>26-clang++ -std=c++11 -O2 -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden \

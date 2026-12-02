@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.engine.SeasonDetail
 import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaSource
@@ -162,11 +164,20 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
     // Opens on the season of the episode Play would start.
     val season = picked ?: next?.episode?.seasonNumber ?: (numbers.firstOrNull { it > 0 } ?: numbers.firstOrNull())
     val inSeason = episodes.filter { it.seasonNumber == season }
-    val seasonDetail = if (detail != null && season != null && detail.seasons.any { it.number == season }) {
-        (load(detail.id to season) { browse.season(detail.id, season) } as? Load.Done)?.value
-    } else {
-        null
+    // Loaded seasons stay, so going back to one neither reloads it nor reshuffles its rows.
+    val seasonLoads = remember(tmdbId) { mutableStateMapOf<Int, Load<SeasonDetail>>() }
+    val listed = detail?.seasons?.firstOrNull { it.number == season }
+    LaunchedEffect(detail?.id, season) {
+        if (detail == null || listed == null || seasonLoads[listed.number] is Load.Done) return@LaunchedEffect
+        val n = listed.number
+        seasonLoads[n] = Load.Loading
+        seasonLoads[n] = withContext(Dispatchers.IO) {
+            runCatching<Load<SeasonDetail>> { Load.Done(browse.season(detail.id, n)) }
+                .getOrElse { Load.Failed(it.message ?: "TMDB can't be reached.") }
+        }
     }
+    val seasonLoad = listed?.let { seasonLoads[it.number] ?: Load.Loading }
+    val seasonDetail = (seasonLoad as? Load.Done)?.value
     val rows = WatchBrowse.seasonEntries(inSeason, seasonDetail)
     val title = show?.title ?: detail?.title.orEmpty()
     val year = show?.year ?: detail?.year
@@ -199,7 +210,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
         if (season != null) {
             item {
                 SeasonBar(
-                    numbers, season, rows.size,
+                    numbers, season, if (seasonDetail == null) maxOf(rows.size, listed?.episodeCount ?: 0) else rows.size,
                     gaps = if (seasonDetail == null) missingEpisodes(inSeason.map { it.episodeNumber }) else emptyList(),
                     allWatched = inSeason.isNotEmpty() && inSeason.all { progress[it.id]?.played == true },
                     onPick = { picked = it },
@@ -219,6 +230,13 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
             } else {
                 CatalogEpisodeRow(row, target, services)
             }
+        }
+        when (seasonLoad) {
+            Load.Loading -> item { Spinner() }
+            is Load.Failed -> item {
+                Message(if (inSeason.isEmpty()) seasonLoad.message else "Showing episodes on this device only. ${seasonLoad.message}")
+            }
+            else -> Unit
         }
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }

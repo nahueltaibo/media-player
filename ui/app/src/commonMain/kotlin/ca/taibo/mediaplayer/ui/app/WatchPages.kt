@@ -129,6 +129,7 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
                 }
             }
         }
+        item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }
 }
 
@@ -281,6 +282,8 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
                         if (resolver.streams) StreamPlayButtons(stream) { TmdbIds.movieItem(d) }
                     }
                 }
+                // Room below the last button, so it clears the tabs once scrolled to the end.
+                item { Spacer(Modifier.padding(bottom = Space.xl)) }
             }
         }
     }

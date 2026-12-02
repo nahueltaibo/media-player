@@ -39,6 +39,11 @@ sealed interface Route {
 
     data class Show(val id: MediaId) : Route
 
+    /** A TMDB movie, by its id there. */
+    data class CatalogMovie(val id: Long, val title: String) : Route
+
+    data class CatalogShow(val id: Long, val title: String) : Route
+
     /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
     data object Diagnostics : Route
 }

@@ -17,6 +17,7 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.streaming.TmdbAccess
+import ca.taibo.mediaplayer.streaming.VideoResolver
 
 /** What the screens need from the platform. Each app builds one at start-up. */
 class AppServices(
@@ -42,6 +43,8 @@ class AppServices(
     val licences: (suspend () -> String)? = null,
     /** The movie and TV catalog's key, for Settings; null where it isn't set up. */
     val tmdb: TmdbAccess? = null,
+    /** Says whether movies and episodes play; null knows only the library's files. */
+    val videoResolver: VideoResolver? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

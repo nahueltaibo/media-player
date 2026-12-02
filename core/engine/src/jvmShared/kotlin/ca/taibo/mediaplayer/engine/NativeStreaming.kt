@@ -130,6 +130,8 @@ private class NativeVideoCatalog(private val tmdb: TmdbCatalog) : VideoCatalog {
 
     override fun searchShows(query: String, year: Int?) = catalogCall { tmdb.searchShows(query, year).map { it.toHit() } }
 
+    override fun searchVideos(query: String) = catalogCall { tmdb.searchVideos(query).map { it.toHit() } }
+
     override fun cancelSearch() = tmdb.cancelSearch()
 
     override fun lookupMovies(query: String, year: Int?) = catalogCall { tmdb.lookupMovies(query, year).map { it.toHit() } }

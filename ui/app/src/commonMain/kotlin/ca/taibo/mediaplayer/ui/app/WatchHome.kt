@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,19 +22,27 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,9 +52,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
+import ca.taibo.mediaplayer.engine.CatalogSupersededException
+import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.Episode
@@ -56,13 +68,21 @@ import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.timeLeft
+import ca.taibo.mediaplayer.streaming.WatchBrowse
+import ca.taibo.mediaplayer.streaming.WatchEntry
+import ca.taibo.mediaplayer.streaming.WatchResults
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.EmptyState
+import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -92,9 +112,43 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     val scan by services.scanner.state.collectAsState()
     var filter by rememberSaveable { mutableStateOf(WatchFilter.All) }
     val scope = rememberCoroutineScope()
+    val browse = rememberWatchBrowse(services)
+    var query by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf("") }
+    // Searches a moment after typing stops, so each key press doesn't ask TMDB.
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) delay(400)
+        submitted = query.trim()
+    }
+    val results by produceState<Load<WatchResults>?>(null, submitted) {
+        value = if (submitted.isEmpty()) null else Load.Loading
+        if (submitted.isEmpty()) return@produceState
+        try {
+            browse.search(submitted).flowOn(Dispatchers.IO).collect { value = Load.Done(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val shown = (value as? Load.Done)?.value?.copy(pending = false)
+            value = when {
+                // A newer search is already on its way; until it answers, the library's results stand.
+                e is CatalogSupersededException -> shown?.let { Load.Done(it) } ?: value
+                shown != null -> Load.Done(shown.copy(catalogError = e.message ?: "TMDB can't be reached."))
+                else -> Load.Failed(e.message ?: "Something went wrong.")
+            }
+        }
+    }
+    var trending by remember { mutableStateOf<List<WatchEntry>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        trending = withContext(Dispatchers.IO) { runCatching { browse.trending() }.getOrDefault(emptyList()) }
+    }
 
     LazyColumn(contentPadding = padding) {
         item { ScreenHeader("Watch", onSettings) }
+        item { SearchBox(query, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
+        results?.let {
+            searchResults(it, navigator)
+            return@LazyColumn
+        }
         if (scan is ScanState.Scanning) item { ScanProgress(scan as ScanState.Scanning) }
         val loadedMovies = movies ?: return@LazyColumn
         val loadedShows = shows ?: return@LazyColumn
@@ -116,6 +170,7 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
                     },
                 )
             }
+            trendingShelf(trending, WatchFilter.All, navigator)
             return@LazyColumn
         }
         val hero = continuing.firstOrNull() ?: recent.firstOrNull()
@@ -142,6 +197,7 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
             videoShelf("Recently added", recent.filter(::keep), progress, services, navigator)
             if (filter != WatchFilter.Shows) videoShelf("Movies", loadedMovies, progress, services, navigator)
             if (filter != WatchFilter.Movies) videoShelf("Shows", loadedShows, progress, services, navigator)
+            trendingShelf(trending, filter, navigator)
         }
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }
@@ -286,6 +342,101 @@ private fun cardLine(item: CatalogItem, saved: PlaybackProgress?): String? {
 
 internal suspend fun toggleWatched(item: Playable, saved: PlaybackProgress?, services: AppServices) =
     withContext(Dispatchers.Default) { services.library.setPlayed(item.id, saved?.played != true, services.now()) }
+
+@Composable
+internal fun rememberWatchBrowse(services: AppServices): WatchBrowse =
+    remember(services) { WatchBrowse(services.library, { services.tmdb?.catalog() }, onKey = { services.tmdb?.reportKey(it) }) }
+
+@Composable
+private fun SearchBox(query: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = { Text("Search movies and shows") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+    )
+}
+
+private fun LazyListScope.searchResults(results: Load<WatchResults>, navigator: Navigator) {
+    when (results) {
+        Load.Loading -> item { Spinner() }
+        is Load.Failed -> item { Message(results.message) }
+        is Load.Done -> {
+            val found = results.value
+            if (found.entries.isEmpty() && !found.pending) item { Message("No movie or show by that name.") }
+            items(found.entries, key = { entryKey(it) }) { ResultRow(it, navigator) }
+            if (found.pending) item { Spinner() }
+            found.catalogError?.let { item { Message("Showing your library only. $it") } }
+        }
+    }
+}
+
+private fun entryKey(entry: WatchEntry) = when (entry) {
+    is WatchEntry.Local -> entry.item.id.value
+    is WatchEntry.Catalog -> "tmdb:${entry.hit.kind}:${entry.hit.id}"
+}
+
+@Composable
+private fun ResultRow(entry: WatchEntry, navigator: Navigator) {
+    val c = AppTheme.colors
+    Row(
+        Modifier.fillMaxWidth().clickable { openEntry(entry, navigator) }.padding(horizontal = Space.screen, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        val fallback = (entry as? WatchEntry.Local)?.item?.let(::wideArtwork)
+        Artwork(entry.posterUrl, Modifier.width(56.dp).aspectRatio(2f / 3f), RoundedCornerShape(6.dp), fallback = fallback)
+        Column(Modifier.weight(1f)) {
+            Text(entry.title, style = AppTheme.type.title, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val kind = if (entryKind(entry) == VideoKind.Movie) "Movie" else "Show"
+            val where = if (entry is WatchEntry.Local) "In your library" else null
+            Text(listOfNotNull(kind, entry.year?.toString(), where).joinToString(" · "), style = AppTheme.type.caption, color = c.muted)
+        }
+    }
+}
+
+private fun entryKind(entry: WatchEntry) = when (entry) {
+    is WatchEntry.Local -> if (entry.item is Movie) VideoKind.Movie else VideoKind.Show
+    is WatchEntry.Catalog -> entry.hit.kind
+}
+
+private fun LazyListScope.trendingShelf(entries: List<WatchEntry>, filter: WatchFilter, navigator: Navigator) {
+    val shown = when (filter) {
+        WatchFilter.All -> entries
+        WatchFilter.Movies -> entries.filter { entryKind(it) == VideoKind.Movie }
+        WatchFilter.Shows -> entries.filter { entryKind(it) == VideoKind.Show }
+        WatchFilter.Unwatched -> emptyList()
+    }
+    if (shown.isEmpty()) return
+    item(key = "trending") {
+        Shelf("Trending this week") {
+            items(shown, key = { entryKey(it) }) { entry ->
+                MediaCard(
+                    entry.title, entry.year?.toString(), CardStyle.Poster,
+                    onClick = { openEntry(entry, navigator) },
+                    artwork = artworkOrNull(entry.posterUrl),
+                )
+            }
+        }
+    }
+}
+
+/** A library entry opens the library's page; a TMDB one its catalog page. */
+internal fun openEntry(entry: WatchEntry, navigator: Navigator) {
+    when (entry) {
+        is WatchEntry.Local -> open(entry.item, navigator)
+        is WatchEntry.Catalog -> navigator.open(
+            if (entry.hit.kind == VideoKind.Movie) Route.CatalogMovie(entry.hit.id, entry.hit.title) else Route.CatalogShow(entry.hit.id, entry.hit.title),
+        )
+    }
+}
 
 internal fun open(item: CatalogItem, navigator: Navigator) {
     when (item) {

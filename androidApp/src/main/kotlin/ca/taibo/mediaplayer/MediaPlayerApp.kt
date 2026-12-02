@@ -170,8 +170,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) {
-            scanner.scan()
-            pruneSubtitleFiles(library, subtitleDir, System.currentTimeMillis())
+            // A folder that couldn't be read drops its videos for now; their downloads wait for the next launch.
+            if (scanner.scan().unreachable == 0) pruneSubtitleFiles(library, subtitleDir, System.currentTimeMillis())
         }
     }
 

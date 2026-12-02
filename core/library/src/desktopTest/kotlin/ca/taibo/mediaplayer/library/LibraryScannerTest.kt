@@ -18,8 +18,11 @@ class LibraryScannerTest {
     private val tagged = mutableMapOf<String, AudioTags>()
     private var reads = 0
 
+    private val unmounted = mutableSetOf<String>()
+
     private val folders = object : FolderReader {
-        override fun audioFiles(folder: String) = files.filter { it.uri.startsWith(folder) }
+        override fun audioFiles(folder: String) =
+            if (folder in unmounted) error("not mounted") else files.filter { it.uri.startsWith(folder) }
         override fun readBytes(uri: String) = if (uri.endsWith("cover.jpg")) byteArrayOf(1, 2, 3) else null
         override fun label(folder: String) = folder
     }
@@ -41,6 +44,15 @@ class LibraryScannerTest {
         files.removeAll { it.uri == uri }
         files += AudioFile(uri, uri.substringAfterLast('/'), size, 1, cover)
         tagged[uri] = tags
+    }
+
+    @Test
+    fun aFolderThatCantBeListedIsCounted() = runTest {
+        library.addFolder("/music", 1)
+        library.addFolder("/sdcard", 1)
+        assertEquals(0, scanner.scan().unreachable)
+        unmounted += "/sdcard"
+        assertEquals(1, scanner.scan().unreachable)
     }
 
     @Test

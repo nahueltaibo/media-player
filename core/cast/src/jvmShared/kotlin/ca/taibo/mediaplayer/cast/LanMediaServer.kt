@@ -35,7 +35,8 @@ fun interface ServedMedia {
 /**
  * Serves media to cast devices over plain HTTP, only while started. It binds to one LAN
  * address, answers only paths carrying the session's random token, only from private
- * addresses, and supports `Range` requests, which devices use to seek.
+ * addresses, and supports `Range` requests, which devices use to seek. Replies allow any origin,
+ * since a Cast receiver is a web page that fetches subtitles with scripts.
  */
 class LanMediaServer(private val random: SecureRandom = SecureRandom()) {
     private val items = ConcurrentHashMap<String, ServedMedia>()
@@ -107,6 +108,7 @@ class LanMediaServer(private val random: SecureRandom = SecureRandom()) {
         if (!isPrivate(client.inetAddress)) return reply(out, 403, head = false)
         val request = readRequest(client.getInputStream()) ?: return reply(out, 400, head = false)
         val head = request.method == "HEAD"
+        if (request.method == "OPTIONS") return reply(out, 204, head = false)
         if (request.method != "GET" && !head) return reply(out, 405, head = false)
         val media = find(request.path) ?: return reply(out, 404, head)
         val response = try {
@@ -123,6 +125,7 @@ class LanMediaServer(private val random: SecureRandom = SecureRandom()) {
                 // DLNA renderers want these before they'll stream or seek.
                 put("transferMode.dlna.org", "Streaming")
                 put("contentFeatures.dlna.org", "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000")
+                putAll(CORS)
             })
             if (!head && body != null) body.copyTo(out, BUFFER)
             out.flush()
@@ -139,7 +142,7 @@ class LanMediaServer(private val random: SecureRandom = SecureRandom()) {
     }
 
     private fun reply(out: OutputStream, status: Int, head: Boolean) {
-        out.writeHead(status, mapOf("Content-Length" to "0"))
+        out.writeHead(status, mapOf("Content-Length" to "0") + CORS)
         out.flush()
     }
 
@@ -187,10 +190,19 @@ class LanMediaServer(private val random: SecureRandom = SecureRandom()) {
         private const val MAX_HEAD = 16 * 1024
         private const val BUFFER = 64 * 1024
 
+        // Lets a receiver's page read text tracks and ranges; the token still guards every item.
+        private val CORS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
+            "Access-Control-Allow-Headers" to "Range, Content-Type",
+            "Access-Control-Expose-Headers" to "Content-Length, Content-Range, Accept-Ranges",
+        )
+
         private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
         private fun reason(status: Int) = when (status) {
             200 -> "OK"
+            204 -> "No Content"
             206 -> "Partial Content"
             400 -> "Bad Request"
             403 -> "Forbidden"

@@ -116,4 +116,32 @@ class LanMediaServerTest {
         assertFalse(LanMediaServer.isPrivate(InetAddress.getByName("2001:4860::1")))
         assertFailsWith<IllegalArgumentException> { LanMediaServer.localAddressFor("8.8.8.8") }
     }
+
+    @Test
+    fun allowsReceiverPagesToReadIt() {
+        val url = start()
+        assertEquals("*", get(url).getHeaderField("Access-Control-Allow-Origin"))
+        val preflight = get(url, method = "OPTIONS")
+        assertEquals(204, preflight.responseCode)
+        assertEquals("*", preflight.getHeaderField("Access-Control-Allow-Origin"))
+        assertTrue("Range" in preflight.getHeaderField("Access-Control-Allow-Headers"))
+    }
+
+    @Test
+    fun aRelayedRangeGetsTheFilesRealTotal() {
+        server.start(InetAddress.getLoopbackAddress())
+        // Stands in for the engine's loopback server, leaving the total out.
+        val engine = LanMediaServer()
+        try {
+            engine.start(InetAddress.getLoopbackAddress())
+            val partial = ServedMedia { MediaResponse(206, "application/octet-stream", 10, "bytes 0-9/*", ByteArray(10).inputStream()) }
+            val relayed = server.publish(LoopbackMedia(engine.publish(partial, "mkv"), "video/x-matroska", size = 5_000), "mkv")
+            val c = get(relayed, "bytes=0-9")
+            assertEquals(206, c.responseCode)
+            assertEquals("bytes 0-9/5000", c.getHeaderField("Content-Range"))
+            assertEquals("video/x-matroska", c.contentType)
+        } finally {
+            engine.stop()
+        }
+    }
 }

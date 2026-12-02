@@ -133,6 +133,9 @@ class VideoSession(
     private var notice: String? = null
     private var noticeJob: Job? = null
 
+    // Stopped from the notification, likely with the phone in a pocket: the video waits here, paused.
+    private var returnPaused = false
+
     override fun play(item: Playable, startMs: Long) {
         playJob?.cancel()
         subtitleJob?.cancel()
@@ -280,6 +283,16 @@ class VideoSession(
         if (lastRemote == null) lastRemote = RemoteVideoState(_state.value.positionMs, _state.value.durationMs, _state.value.playing, false, false)
         remap()
         publishCast()
+        returnPaused = false
+        VideoCastService.onStop = {
+            scope.launch {
+                if (onDevice) {
+                    returnPaused = true
+                    casting?.endVideo()
+                }
+            }
+        }
+        VideoCastService.start(context, item?.title ?: "Video", controller.device.name)
     }
 
     private fun castReturned(positionMs: Long, playing: Boolean, message: String?) {
@@ -294,8 +307,9 @@ class VideoSession(
             exo.seekTo(positionMs)
             audio?.let { a -> find(a, C.TRACK_TYPE_AUDIO)?.let { (group, i) -> overrideTrack(exo, group, i) } }
             restoreText(text)
-            exo.playWhenReady = playing
+            exo.playWhenReady = playing && !returnPaused
         }
+        returnPaused = false
         refresh()
     }
 
@@ -308,6 +322,7 @@ class VideoSession(
     }
 
     private fun resetCast() {
+        VideoCastService.stop(context)
         castDevice = null
         onDevice = false
         remote = null

@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
             tmdb = app.tmdb,
             subtitleLanguages = app.subtitleLanguages,
             subtitles = app.subtitles.takeIf { it.available },
+            videoResolver = app.videoResolver,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

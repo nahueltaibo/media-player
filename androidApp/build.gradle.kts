@@ -35,7 +35,13 @@ android {
     }
 
     buildTypes {
+        // Debug builds install beside the release app, so QA never replaces or wipes the owner's copy.
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Media Player Debug"
+        }
         release {
+            manifestPlaceholders["appLabel"] = "Media Player"
             // Without a release key, sign with the debug key so the APK still installs.
             signingConfig = if (System.getenv("SIGNING_KEYSTORE") != null) {
                 signingConfigs.getByName("release")

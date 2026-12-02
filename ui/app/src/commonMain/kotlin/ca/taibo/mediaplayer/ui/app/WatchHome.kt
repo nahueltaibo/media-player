@@ -340,7 +340,7 @@ internal suspend fun toggleWatched(item: Playable, saved: PlaybackProgress?, ser
 
 @Composable
 internal fun rememberWatchBrowse(services: AppServices): WatchBrowse =
-    remember(services) { WatchBrowse(services.library) { services.tmdb?.catalog() } }
+    remember(services) { WatchBrowse(services.library, { services.tmdb?.catalog() }, onKey = { services.tmdb?.reportKey(it) }) }
 
 @Composable
 private fun SearchBox(query: String, onChange: (String) -> Unit, onSearch: () -> Unit) {

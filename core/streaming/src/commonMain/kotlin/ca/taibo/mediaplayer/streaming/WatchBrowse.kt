@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.streaming
 
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogKeyException
 import ca.taibo.mediaplayer.engine.CatalogRefusedException
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.engine.EpisodeDetail
@@ -76,6 +77,8 @@ class WatchBrowse(
     private val library: MediaLibrary,
     /** Null while there is no key. */
     private val catalog: () -> VideoCatalog?,
+    /** Told whether TMDB took the key, as [TmdbAccess.reportKey] wants. */
+    private val onKey: (accepted: Boolean) -> Unit = {},
 ) {
     /**
      * Library movies and shows matching [query] at once, then with TMDB's added once it answers.
@@ -96,9 +99,11 @@ class WatchBrowse(
         } catch (_: CatalogRefusedException) {
             emptyList()
         } catch (e: CatalogException) {
+            if (e is CatalogKeyException) onKey(false)
             emit(WatchResults(local, e.message ?: "TMDB can't be reached."))
             return@flow
         }
+        onKey(true)
         emit(WatchResults(merge(local, hits, libraryByTmdb())))
     }
 
@@ -109,7 +114,9 @@ class WatchBrowse(
     suspend fun trending(): List<WatchEntry> {
         val tmdb = catalog() ?: return emptyList()
         val lists = VideoKind.entries.map { kind -> runCatching { tmdb.trending(kind) } }
+        if (lists.any { it.exceptionOrNull() is CatalogKeyException }) onKey(false)
         if (lists.all { it.isFailure }) throw lists.first().exceptionOrNull()!!
+        onKey(true)
         val owned = libraryByTmdb()
         return interleave(lists.map { it.getOrDefault(emptyList()) }).map { hit -> entryOf(hit, owned) }
     }

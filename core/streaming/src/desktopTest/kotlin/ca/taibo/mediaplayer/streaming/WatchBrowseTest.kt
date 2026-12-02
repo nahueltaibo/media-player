@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.VideoMatch
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogKeyException
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.engine.EpisodeDetail
 import ca.taibo.mediaplayer.engine.ExternalIds
@@ -39,6 +40,7 @@ private fun hit(id: Long, kind: VideoKind, title: String, year: Int? = null) =
 
 private class Tmdb : VideoCatalog {
     var down = false
+    var badKey = false
     var superseded = false
     var hang: CountDownLatch? = null
     var trendingDown = mutableSetOf<VideoKind>()
@@ -48,6 +50,7 @@ private class Tmdb : VideoCatalog {
     private fun call() {
         if (superseded) throw CatalogSupersededException()
         if (down) throw CatalogException("The video catalog didn't answer. Check the connection.")
+        if (badKey) throw CatalogKeyException("TMDB refused the key. Check it in Settings.")
     }
 
     override fun searchVideos(query: String): List<VideoHit> {
@@ -98,7 +101,8 @@ class WatchBrowseTest {
     private val library = openMediaLibrary(null)
     private val tmdb = Tmdb()
     private var hasKey = true
-    private val browse = WatchBrowse(library) { tmdb.takeIf { hasKey } }
+    private val keyReports = mutableListOf<Boolean>()
+    private val browse = WatchBrowse(library, { tmdb.takeIf { hasKey } }, onKey = { keyReports += it })
 
     private fun localShow(id: String, title: String, tmdbId: Long?): Show {
         val show = Show(MediaId(id), title)
@@ -181,6 +185,20 @@ class WatchBrowseTest {
         assertEquals(false, last.pending)
         assertIs<WatchEntry.Catalog>(last.entries.last())
         search.join()
+    }
+
+    @Test
+    fun aRefusedKeyIsReportedAndTheLibraryStillAnswers() = runBlocking<Unit> {
+        localShow("local:show:bb", "Breaking Bad", null)
+        tmdb.badKey = true
+        val refused = browse.searched("breaking")
+        assertEquals(listOf("Breaking Bad"), refused.entries.map { it.title })
+        assertTrue(refused.catalogError!!.contains("key"))
+        assertEquals(listOf(false), keyReports)
+
+        tmdb.badKey = false
+        browse.searched("breaking")
+        assertEquals(listOf(false, true), keyReports)
     }
 
     @Test

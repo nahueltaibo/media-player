@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -238,7 +239,7 @@ private fun NextEpisodeCard(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
-                Artwork(episode.backdropUrl ?: episode.artworkUrl, Modifier.fillMaxSize())
+                Artwork(episode.backdropUrl ?: episode.artworkUrl, Modifier.fillMaxSize(), placeholder = Icons.Filled.Tv)
             }
             Column(Modifier.weight(1f)) {
                 Text(

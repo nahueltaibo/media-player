@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.VideoItem
@@ -22,18 +23,24 @@ import ca.taibo.mediaplayer.ui.design.AppTheme
 import coil3.compose.AsyncImage
 
 /**
- * A cover from the artwork store, filling its box, over a quiet placeholder. [fallback] shows
+ * A cover from the artwork store, filling its box, over a quiet [placeholder]. [fallback] shows
  * when [url] is missing or doesn't load, as a video's own frame does for a TMDB poster offline.
  */
 @Composable
-fun Artwork(url: String?, modifier: Modifier = Modifier, shape: Shape? = null, fallback: String? = null) {
+fun Artwork(
+    url: String?,
+    modifier: Modifier = Modifier,
+    shape: Shape? = null,
+    fallback: String? = null,
+    placeholder: ImageVector = Icons.Filled.MusicNote,
+) {
     val c = AppTheme.colors
     val clipped = if (shape != null) modifier.clip(shape) else modifier
     var failed by remember(url) { mutableStateOf(false) }
     val shown = if (failed) fallback else url ?: fallback
     Box(clipped.background(c.surface2), contentAlignment = Alignment.Center) {
         if (shown == null) {
-            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = c.muted)
+            Icon(placeholder, contentDescription = null, tint = c.muted)
         } else {
             AsyncImage(
                 shown, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),

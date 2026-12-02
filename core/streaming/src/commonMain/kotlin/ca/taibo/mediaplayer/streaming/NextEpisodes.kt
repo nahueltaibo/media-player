@@ -77,12 +77,14 @@ class NextEpisodes(
         val day = today()
         // TMDB lists episodes before they air, with nothing to stream yet; one without a date counts as aired.
         fun aired(d: EpisodeDetail) = d.airDate?.let(::epochDay)?.let { it <= day } ?: true
+        val detail by lazy { tmdb.show(show) }
+        // Many episodes have no still on TMDB; the show's backdrop stands in.
         fun item(d: EpisodeDetail) = TmdbIds.episodeItem(
-            show, showTitle ?: tmdb.show(show).title, d.season, d.number, d.title, d.runtimeMin, d.overview, d.stillUrl,
+            show, showTitle ?: detail.title, d.season, d.number, d.title, d.runtimeMin, d.overview, d.stillUrl ?: detail.backdropUrl,
         )
         tmdb.season(show, season).episodes.filter { it.number > number && aired(it) }.minByOrNull { it.number }?.let { return item(it) }
         if (season == 0) return null
-        val later = tmdb.show(show).seasons.filter { it.number > season && it.episodeCount > 0 }.minByOrNull { it.number } ?: return null
+        val later = detail.seasons.filter { it.number > season && it.episodeCount > 0 }.minByOrNull { it.number } ?: return null
         return tmdb.season(show, later.number).episodes.filter(::aired).minByOrNull { it.number }?.let(::item)
     }
 }

@@ -26,17 +26,17 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Show 20: season 1 has three episodes, season 2 two (E2 with no air date), season 3 one that hasn't aired. */
+/** Show 20: season 1 has three episodes, season 2 two (E1 with no still, E2 with no air date), season 3 one that hasn't aired. */
 private class Seasons : VideoCatalog {
     var down = false
 
-    private fun ep(season: Int, n: Int, aired: String? = "2010-01-0$n") =
-        EpisodeDetail(season * 100L + n, season, n, "S$season E$n", null, "still/$season/$n", aired, 45, emptyList())
+    private fun ep(season: Int, n: Int, aired: String? = "2010-01-0$n", still: String? = "still/$season/$n") =
+        EpisodeDetail(season * 100L + n, season, n, "S$season E$n", null, still, aired, 45, emptyList())
 
     private val seasons = mapOf(
         0 to listOf(ep(0, 1)),
         1 to listOf(ep(1, 1), ep(1, 2), ep(1, 3)),
-        2 to listOf(ep(2, 1), ep(2, 2, aired = null)),
+        2 to listOf(ep(2, 1, still = null), ep(2, 2, aired = null)),
         3 to listOf(ep(3, 1, aired = "2099-01-01")),
     )
 
@@ -53,7 +53,7 @@ private class Seasons : VideoCatalog {
     override fun show(id: Long): ShowDetail {
         if (down) throw IllegalStateException("down")
         val summaries = seasons.map { (n, list) -> SeasonSummary(n, "Season $n", list.size, 2010, null, null) }
-        return ShowDetail(id, "Sherlock Holmes", null, 2010, null, null, null, emptyList(), emptyList(), null, summaries)
+        return ShowDetail(id, "Sherlock Holmes", null, 2010, null, null, "backdrop/$id", emptyList(), emptyList(), null, summaries)
     }
 
     override fun season(showId: Long, number: Int): SeasonDetail {
@@ -100,6 +100,11 @@ class NextEpisodesTest {
     @Test
     fun aSeasonsLastEpisodeLeadsToTheNextSeason() = runTest {
         assertEquals(TmdbIds.episode(20, 2, 1), next.after(streamed(1, 3))?.id)
+    }
+
+    @Test
+    fun anEpisodeWithNoStillShowsTheShowsBackdrop() = runTest {
+        assertEquals("backdrop/20", next.after(streamed(1, 3))?.backdropUrl)
     }
 
     @Test

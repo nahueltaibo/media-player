@@ -127,7 +127,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             library, BuildConfig.OPENSUBTITLES_API_KEY, ::openSubtitleSearch, subtitleLanguages, tmdb::catalog,
             sample = ::sampleVideo, hash = { subtitleHash(it.size, it.head, it.tail) },
             dir = subtitleDir.absolutePath, now = System::currentTimeMillis,
-            // QA runs `adb shell run-as ca.taibo.mediaplayer touch files/subtitles-quota-out` on a debug build.
+            // QA runs `adb shell run-as ca.taibo.mediaplayer.debug touch files/subtitles-quota-out` on a debug build.
             forceQuotaOut = { BuildConfig.DEBUG && File(filesDir, "subtitles-quota-out").exists() },
         )
         VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)

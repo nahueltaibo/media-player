@@ -56,7 +56,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
-import ca.taibo.mediaplayer.engine.CatalogException
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.library.ScanState
@@ -78,6 +77,7 @@ import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -125,11 +125,16 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         if (submitted.isEmpty()) return@produceState
         try {
             browse.search(submitted).flowOn(Dispatchers.IO).collect { value = Load.Done(it) }
-        } catch (_: CatalogSupersededException) {
-            // A newer search is already on its way; until it answers, the library's results stand.
-            (value as? Load.Done)?.let { value = Load.Done(it.value.copy(pending = false)) }
-        } catch (e: CatalogException) {
-            value = Load.Failed(e.message ?: "Something went wrong.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val shown = (value as? Load.Done)?.value?.copy(pending = false)
+            value = when {
+                // A newer search is already on its way; until it answers, the library's results stand.
+                e is CatalogSupersededException -> shown?.let { Load.Done(it) } ?: value
+                shown != null -> Load.Done(shown.copy(catalogError = e.message ?: "TMDB can't be reached."))
+                else -> Load.Failed(e.message ?: "Something went wrong.")
+            }
         }
     }
     var trending by remember { mutableStateOf<List<WatchEntry>>(emptyList()) }

@@ -293,7 +293,7 @@ class StreamingVideoResolver(
         for (title in titles) {
             val more = query(title + year) ?: continue
             hits = (hits.orEmpty() + more).distinctBy { it.link }
-            ranked = VideoReleases.movies(hits, d.title, d.originalTitle, d.year)
+            ranked = VideoReleases.movies(hits, d.title, d.originalTitle, d.year, d.runtimeMin)
             if (ranked.isNotEmpty()) break
         }
         val candidates = saveRanked(id, ranked)
@@ -364,7 +364,7 @@ class StreamingVideoResolver(
         if (season == null || episode == null) {
             // Cached by the catalog after the search; without it, an anthology can't be told apart.
             val d = runCatching { catalog()?.movie(show) }.getOrNull()
-            return VideoReleases.movieFile(info, d?.title, d?.year)?.let { mapOf(TmdbIds.movie(show) to it) }.orEmpty()
+            return VideoReleases.movieFile(info, d?.title, d?.year, d?.runtimeMin)?.let { mapOf(TmdbIds.movie(show) to it) }.orEmpty()
         }
         val pack = VideoReleases.episodeFiles(info, season)
         if (pack.size > 1) return pack.mapKeys { TmdbIds.episode(show, season, it.key) }

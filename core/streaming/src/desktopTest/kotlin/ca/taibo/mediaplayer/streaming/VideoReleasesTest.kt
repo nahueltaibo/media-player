@@ -56,6 +56,25 @@ class VideoReleasesTest {
     }
 
     @Test
+    fun aShortWebSeededClipIsntTheMovie() {
+        fun found(title: String, gb: Double, seeders: Int?, webSeed: Boolean = false) =
+            TorrentHit(title, "magnet:$title", null, (gb * 1e9).toLong(), seeders, webSeed, 0)
+        val hits = listOf(
+            found("Night of the Living Dead |1968| WebRip US (HD 1080p)", 0.008, null, webSeed = true),
+            found("Night of the Living Dead (1968) [1080p] [BluRay] [YTS.MX]", 1.5, 120),
+            found("Night.of.the.Living.Dead.1968.1080p.BluRay.H264.AAC-RARBG", 1.8, 60),
+            found("Night of the Living Dead 1968 720p BluRay x264", 0.79, 30),
+        )
+        val ranked = VideoReleases.movies(hits, "Night of the Living Dead", null, 1968, runtimeMin = 96).map { it.hit.title }
+        assertEquals("Night of the Living Dead (1968) [1080p] [BluRay] [YTS.MX]", ranked.first())
+        assertEquals(3, ranked.size)
+        // Without a runtime a 300 MB floor still turns the clip away.
+        assertEquals(3, VideoReleases.movies(hits, "Night of the Living Dead", null, 1968).size)
+        // A clip inside a torrent of the right name doesn't play as the movie either.
+        assertNull(VideoReleases.movieFile(info("Night of the Living Dead 1968", "clip.mp4" to 8), "Night of the Living Dead", 1968, 96))
+    }
+
+    @Test
     fun aReasonablySized1080pBeatsAHugeOne() {
         val ranked = VideoReleases.movies(
             listOf(hit("Arrival 2016 1080p BluRay x264", 60, 9.5), hit("Arrival 2016 1080p WEBRip x264", 50, 2.1)), "Arrival", null, 2016,

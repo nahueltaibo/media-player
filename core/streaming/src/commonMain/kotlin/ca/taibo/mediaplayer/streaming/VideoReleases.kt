@@ -20,24 +20,25 @@ object VideoReleases {
     data class Ranked(val hit: TorrentHit, val kind: ReleaseKind?, val score: Double)
 
     /** The results that are [title] from [year], best first. */
-    fun movies(hits: List<TorrentHit>, title: String, originalTitle: String?, year: Int?): List<Ranked> = hits.mapNotNull { hit ->
-        val text = clean(hit.title)
-        if (rejected(text)) return@mapNotNull null
-        val name = parseVideoName(text)
-        if (name.isEpisode) return@mapNotNull null
-        val fit = listOfNotNull(title, originalTitle).maxOf { fit(it, name.title) }
-        val found = name.year
-        val yearScore = when {
-            year == null || found == null -> -1.0
-            found == year -> 2.0
-            abs(found - year) == 1 -> 0.0
-            else -> return@mapNotNull null
-        }
-        // A title only holding the other, as "Alien" in "Aliens", needs the exact year.
-        if (fit == 0 || (fit == 1 && name.year != year)) return@mapNotNull null
-        val quality = quality(name.resolution) ?: return@mapNotNull null
-        Ranked(hit, null, quality + yearScore + seeds(hit) + size(hit.sizeBytes))
-    }.let(::order)
+    fun movies(hits: List<TorrentHit>, title: String, originalTitle: String?, year: Int?, runtimeMin: Int? = null): List<Ranked> =
+        hits.filter { plausible(it.sizeBytes, minBytes(runtimeMin, MOVIE_FLOOR)) }.mapNotNull { hit ->
+            val text = clean(hit.title)
+            if (rejected(text)) return@mapNotNull null
+            val name = parseVideoName(text)
+            if (name.isEpisode) return@mapNotNull null
+            val fit = listOfNotNull(title, originalTitle).maxOf { fit(it, name.title) }
+            val found = name.year
+            val yearScore = when {
+                year == null || found == null -> -1.0
+                found == year -> 2.0
+                abs(found - year) == 1 -> 0.0
+                else -> return@mapNotNull null
+            }
+            // A title only holding the other, as "Alien" in "Aliens", needs the exact year.
+            if (fit == 0 || (fit == 1 && name.year != year)) return@mapNotNull null
+            val quality = quality(name.resolution) ?: return@mapNotNull null
+            Ranked(hit, null, quality + yearScore + seeds(hit) + size(hit.sizeBytes))
+        }.let(::order)
 
     /** Results holding the episode: season packs, then multi-season packs, then the episode alone. */
     fun episodes(hits: List<TorrentHit>, show: String, showYear: Int?, season: Int, episode: Int): List<Ranked> =
@@ -45,6 +46,7 @@ object VideoReleases {
             val text = clean(hit.title)
             if (rejected(text)) return@mapNotNull null
             val kind = kindOf(text, show, showYear, season, episode) ?: return@mapNotNull null
+            if (kind == ReleaseKind.Episode && !plausible(hit.sizeBytes, EPISODE_FLOOR)) return@mapNotNull null
             val quality = quality(parseVideoName(text).resolution) ?: return@mapNotNull null
             Ranked(hit, kind, quality + seeds(hit) + size(hit.sizeBytes, kind))
         }.sortedWith(compareByDescending<Ranked> { alive(it.hit) }.thenBy { it.kind }.thenByDescending { it.score })
@@ -97,8 +99,9 @@ object VideoReleases {
     }
 
     /** The largest file named as [title], else the largest if the rest are extras; null for an anthology. */
-    fun movieFile(info: TorrentInfo, title: String? = null, year: Int? = null): Int? {
-        val files = videoFiles(info).sortedByDescending { it.sizeBytes }
+    fun movieFile(info: TorrentInfo, title: String? = null, year: Int? = null, runtimeMin: Int? = null): Int? {
+        val floor = minBytes(runtimeMin, MOVIE_FLOOR)
+        val files = videoFiles(info).filter { it.sizeBytes >= floor }.sortedByDescending { it.sizeBytes }
         if (files.size <= 1 || title == null) return files.firstOrNull()?.index
         val named = files.map { f ->
             val name = parseVideoName(clean(f.path.substringAfterLast('/').substringBeforeLast('.')))
@@ -118,7 +121,18 @@ object VideoReleases {
         return lone.index.takeIf { name.season == null && name.episode == null }
     }
 
-    private fun videoFiles(info: TorrentInfo) = info.files.filter { f -> f.video && SAMPLE.find(f.path) == null }
+    private fun videoFiles(info: TorrentInfo) = info.files.filter { f -> f.video && f.sizeBytes >= FILE_FLOOR && SAMPLE.find(f.path) == null }
+
+    // A clip or trailer passes every name check; only its size gives it away.
+    private fun plausible(bytes: Long?, floor: Long) = bytes == null || bytes >= floor
+
+    // About 3 MB a minute is the least a 720p or 1080p encode takes.
+    private fun minBytes(runtimeMin: Int?, fallback: Long) = runtimeMin?.takeIf { it > 0 }?.let { it * 3L * MB } ?: fallback
+
+    private const val MB = 1_000_000L
+    private const val MOVIE_FLOOR = 300 * MB
+    private const val EPISODE_FLOOR = 100 * MB
+    private const val FILE_FLOOR = 50 * MB
 
     private fun order(ranked: List<Ranked>): List<Ranked> =
         ranked.sortedWith(compareByDescending<Ranked> { alive(it.hit) }.thenByDescending { it.score })

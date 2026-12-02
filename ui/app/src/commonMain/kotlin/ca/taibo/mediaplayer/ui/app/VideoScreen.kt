@@ -72,6 +72,7 @@ import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -91,7 +92,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
-    val episodes = services.nextEpisodes ?: remember(services) { NextEpisodes(services.library) }
+    val episodes = services.nextEpisodes ?: remember(services) { NextEpisodes(services.library, today = { services.now() / DAY_MS }) }
     var next by remember(item) { mutableStateOf<Episode?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(item) {
@@ -102,12 +103,15 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     LaunchedEffect(item, next) {
         val upcoming = next ?: return@LaunchedEffect
         video.state.first { it.item?.id == item.id && prefetch.passed(item, it.positionMs, it.durationMs ?: item.durationMs) }
-        if (!withContext(Dispatchers.IO) { episodes.prefetch(upcoming) }) next = null
+        // A failure here may pass; Play now or the countdown's end tries again.
+        withContext(Dispatchers.IO) { episodes.prefetch(upcoming) }
     }
     var starting by remember(item) { mutableStateOf(false) }
     var nextMissing by remember(item) { mutableStateOf(false) }
-    fun playNext(episode: Episode) {
-        if (starting) return
+    val countdown = remember(item) { UpNextCountdown() }
+    // [auto] is the countdown running out: a Cancel while the source is found still holds.
+    fun playNext(episode: Episode, auto: Boolean) {
+        if (starting || (auto && countdown.cancelled)) return
         starting = true
         scope.launch {
             val plays = try {
@@ -115,6 +119,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             } finally {
                 starting = false
             }
+            if (auto && countdown.cancelled) return@launch
             if (plays) navigator.playVideo(episode, 0) else nextMissing = true
         }
     }
@@ -122,7 +127,6 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     val autoplay = remember(services) { AutoplayNext(services.library) }
     var autoplayOn by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(autoplay) { autoplayOn = withContext(Dispatchers.IO) { autoplay.get() } }
-    val countdown = remember(item) { UpNextCountdown() }
     var upNext by remember(item) { mutableStateOf<UpNext>(UpNext.Hidden) }
     LaunchedEffect(countdown, next, autoplayOn, nextMissing) {
         val on = autoplayOn ?: return@LaunchedEffect
@@ -132,11 +136,17 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         }
     }
     LaunchedEffect(upNext) {
-        if (upNext == UpNext.Due) next?.let(::playNext)
+        if (upNext == UpNext.Due) next?.let { playNext(it, auto = true) }
     }
 
     LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
-    DisposableEffect(Unit) { onDispose { video.close() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            video.close()
+            // The screen's own scope is gone by now.
+            CoroutineScope(Dispatchers.IO).launch { episodes.release() }
+        }
+    }
     // Controls fade a few seconds after the last touch, once the video plays.
     LaunchedEffect(controls, menu, lastTouch) {
         if (controls && !menu) {
@@ -175,13 +185,17 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             is UpNext.Counting, UpNext.Due -> if (upcoming != null) {
                 NextEpisodeCard(
                     upcoming, secondsLeft = (shown as? UpNext.Counting)?.secondsLeft ?: 0, starting = starting,
-                    onPlay = { playNext(upcoming) }, onCancel = countdown::cancel,
+                    onPlay = { playNext(upcoming, auto = false) },
+                    onCancel = {
+                        countdown.cancel()
+                        upNext = UpNext.Button
+                    },
                     modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
                 )
             }
             UpNext.Button -> if (upcoming != null) {
                 Button(
-                    onClick = { playNext(upcoming) },
+                    onClick = { playNext(upcoming, auto = false) },
                     modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null)
@@ -247,7 +261,7 @@ private fun NextEpisodeCard(
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                 Text("Play now")
             }
-            TextButton(onClick = onCancel, enabled = !starting) { Text("Cancel", color = Color.White) }
+            TextButton(onClick = onCancel) { Text("Cancel", color = Color.White) }
         }
     }
 }
@@ -464,3 +478,5 @@ private fun videoTitle(item: Playable) = when (item) {
 private const val HIDE_AFTER_MS = 3_500L
 
 private const val COUNTDOWN_TICK_MS = 250L
+
+private const val DAY_MS = 86_400_000L

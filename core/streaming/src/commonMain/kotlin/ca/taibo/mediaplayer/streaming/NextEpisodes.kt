@@ -10,52 +10,73 @@ import kotlinx.coroutines.flow.first
 
 /**
  * The episode after the one playing: from the library for a show on the device, from TMDB's
- * seasons for a streamed one. A season's last episode leads to the next season's first.
+ * seasons for a streamed one. A season's last episode leads to the next season's first. No call
+ * throws: a failure reads as no next episode, or one that can't play.
  */
 class NextEpisodes(
     private val library: MediaLibrary,
+    /** Today as days since 1970-01-01 in the device's time zone, to skip episodes not aired yet. */
+    private val today: () -> Long,
     /** Null while there is no TMDB key. */
     private val catalog: () -> VideoCatalog? = { null },
     /** Null where nothing streams: only the library's episodes follow then. */
     private val resolver: VideoResolver? = null,
-    private val now: () -> Long = { 0 },
     /** Fetches the start of a streamed next episode; null where nothing streams. */
     private val follower: StreamFollower? = null,
+    private val log: (String) -> Unit = {},
 ) {
     /** Null after a show's last episode. Blocks on the database and TMDB, so call it off the main thread. */
-    suspend fun after(current: Episode): Episode? {
-        episodeAfter(library.episodesOf(current.showId).first(), current)?.let { return it }
-        val t = TmdbIds.targetOf(current.id) ?: return null
-        if (resolver?.streams != true) return null
-        val show = t.tmdbId ?: return null
-        val tmdb = catalog() ?: return null
-        return try {
-            fromCatalog(tmdb, show, t.season ?: return null, t.episode ?: return null, current.showTitle)
+    suspend fun after(current: Episode): Episode? = guard("find the episode after ${current.id}", null) {
+        val local = episodeAfter(library.episodesOf(current.showId).first(), current)
+        val t = TmdbIds.targetOf(current.id)
+        // A streamed episode follows TMDB's order, unless the library holds the very next one.
+        val adjacent = local != null && local.seasonNumber == current.seasonNumber && local.episodeNumber == current.episodeNumber + 1
+        if (t == null || adjacent) return@guard local
+        val show = t.tmdbId
+        val tmdb = catalog()
+        if (resolver?.streams != true || show == null || tmdb == null) return@guard local
+        try {
+            fromCatalog(tmdb, show, t.season ?: return@guard local, t.episode ?: return@guard local, current.showTitle)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            log("TMDB didn't say what follows ${current.id}: ${e.message}")
+            local
         }
     }
 
     /** Finds [next] a source when it streams and has none yet, searching if needed. True when it can play. */
-    suspend fun prepare(next: Episode): Boolean {
-        val target = TmdbIds.targetOf(next.id) ?: return true
+    suspend fun prepare(next: Episode): Boolean = guard("find a source for ${next.id}", false) {
+        val target = TmdbIds.targetOf(next.id) ?: return@guard true
         val found = resolver?.resolve(target)
-        return found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
+        found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
     }
 
     /** Readies [next] while the current episode ends: finds its source, then fetches its start. False when it can't play. */
     suspend fun prefetch(next: Episode): Boolean {
         if (!prepare(next)) return false
-        follower?.prefetch(next.id)
+        guard("prefetch ${next.id}", false) { follower?.prefetch(next.id) }
         return true
     }
 
+    /** Ends a [prefetch] whose episode won't play, as when the player closes. */
+    suspend fun release() {
+        guard("end the prefetch", Unit) { follower?.releasePrefetch() }
+    }
+
+    private suspend fun <T> guard(what: String, failed: T, block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("Couldn't $what: ${e.message}")
+        failed
+    }
+
     private fun fromCatalog(tmdb: VideoCatalog, show: Long, season: Int, number: Int, showTitle: String?): Episode? {
-        val today = now() / DAY_MS
-        // TMDB lists episodes before they air; those have nothing to stream yet.
-        fun aired(d: EpisodeDetail) = d.airDate?.let(::epochDay)?.let { it <= today } == true
+        val day = today()
+        // TMDB lists episodes before they air, with nothing to stream yet; one without a date counts as aired.
+        fun aired(d: EpisodeDetail) = d.airDate?.let(::epochDay)?.let { it <= day } ?: true
         fun item(d: EpisodeDetail) = TmdbIds.episodeItem(
             show, showTitle ?: tmdb.show(show).title, d.season, d.number, d.title, d.runtimeMin, d.overview, d.stillUrl,
         )
@@ -63,10 +84,6 @@ class NextEpisodes(
         if (season == 0) return null
         val later = tmdb.show(show).seasons.filter { it.number > season && it.episodeCount > 0 }.minByOrNull { it.number } ?: return null
         return tmdb.season(show, later.number).episodes.filter(::aired).minByOrNull { it.number }?.let(::item)
-    }
-
-    private companion object {
-        const val DAY_MS = 86_400_000L
     }
 }
 

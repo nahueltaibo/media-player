@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Show
+import ca.taibo.mediaplayer.playback.VideoState
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,7 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Show 20: season 1 has three episodes, season 2 two, season 3 one that hasn't aired. */
+/** Show 20: season 1 has three episodes, season 2 two (E2 with no air date), season 3 one that hasn't aired. */
 private class Seasons : VideoCatalog {
     var down = false
 
@@ -35,7 +36,7 @@ private class Seasons : VideoCatalog {
     private val seasons = mapOf(
         0 to listOf(ep(0, 1)),
         1 to listOf(ep(1, 1), ep(1, 2), ep(1, 3)),
-        2 to listOf(ep(2, 1), ep(2, 2)),
+        2 to listOf(ep(2, 1), ep(2, 2, aired = null)),
         3 to listOf(ep(3, 1, aired = "2099-01-01")),
     )
 
@@ -82,7 +83,8 @@ class NextEpisodesTest {
     private val resolver = Streams()
 
     // 2025-12-02.
-    private val next = NextEpisodes(library, { catalog }, resolver, now = { 20_424L * 86_400_000 })
+    private val today = { 20_424L }
+    private val next = NextEpisodes(library, today, { catalog }, resolver)
 
     private fun streamed(season: Int, n: Int) = TmdbIds.episodeItem(20, "Sherlock Holmes", season, n, "S$season E$n", 45, null, null)
 
@@ -101,6 +103,11 @@ class NextEpisodesTest {
     }
 
     @Test
+    fun anEpisodeWithNoAirDateCountsAsAired() = runTest {
+        assertEquals(TmdbIds.episode(20, 2, 2), next.after(streamed(2, 1))?.id)
+    }
+
+    @Test
     fun theShowsLastAiredEpisodeLeadsNowhere() = runTest {
         assertNull(next.after(streamed(2, 2)))
         assertNull(next.after(streamed(0, 1)))
@@ -108,8 +115,8 @@ class NextEpisodesTest {
 
     @Test
     fun withoutStreamingOrTmdbAStreamedEpisodeLeadsNowhere() = runTest {
-        assertNull(NextEpisodes(library, { catalog }, Streams(streams = false)).after(streamed(1, 1)))
-        assertNull(NextEpisodes(library, { null }, resolver).after(streamed(1, 1)))
+        assertNull(NextEpisodes(library, today, { catalog }, Streams(streams = false)).after(streamed(1, 1)))
+        assertNull(NextEpisodes(library, today, { null }, resolver).after(streamed(1, 1)))
         catalog.down = true
         assertNull(next.after(streamed(1, 1)))
     }
@@ -129,6 +136,29 @@ class NextEpisodesTest {
     }
 
     @Test
+    fun aStreamedEpisodeFollowsTmdbUnlessTheLibraryHoldsTheVeryNextOne() = runTest {
+        // The library holds E1 and E3 under the TMDB show, as files matched to it.
+        library.upsert(Show(TmdbIds.show(20), "Sherlock Holmes"), 1)
+        val e3 = Episode(MediaId("local:ep:e3"), "Three", TmdbIds.show(20), 1, 3)
+        library.upsert(Episode(MediaId("local:ep:e1"), "One", TmdbIds.show(20), 1, 1), 1)
+        library.upsert(e3, 1)
+        assertEquals(TmdbIds.episode(20, 1, 2), next.after(streamed(1, 1))?.id)
+        assertEquals(e3.id, next.after(streamed(1, 2))?.id)
+    }
+
+    @Test
+    fun aFailingResolverReadsAsCantPlay() = runTest {
+        val throwing = object : VideoResolver {
+            override val streams = true
+            override fun known(target: VideoTarget): VideoAvailability? = null
+            override suspend fun resolve(target: VideoTarget): VideoAvailability? = throw IllegalStateException("engine gone")
+        }
+        val failing = NextEpisodes(library, today, { catalog }, throwing)
+        assertFalse(failing.prepare(streamed(1, 2)))
+        assertFalse(failing.prefetch(streamed(1, 2)))
+    }
+
+    @Test
     fun preparingFindsAStreamedEpisodeASourceAndLeavesLocalOnesAlone() = runTest {
         assertTrue(next.prepare(streamed(1, 2)))
         assertEquals(listOf(VideoTarget(20, null, 1, 2)), resolver.resolved)
@@ -137,21 +167,29 @@ class NextEpisodesTest {
         assertTrue(next.prepare(Episode(MediaId("local:ep:9"), "Nine", MediaId("local:show:1"), 1, 9)))
     }
 
-    @Test
-    fun prefetchingAStreamedEpisodeFetchesItsStartAndKeepsItsTorrent() = runTest {
-        val engine = FakeStreaming()
-        val files = FakeFiles()
-        val sources = SourceResolver(library, engine, files) { 1L }
+    private val engine = FakeStreaming()
+    private val files = FakeFiles()
+    private val sources = SourceResolver(library, engine, files) { 1L }
+    private val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { 1L }), { 1L })
+    private val withFollower = NextEpisodes(library, today, { catalog }, resolver, follower)
+
+    // Episodes 1 and 2 of season 1 stream from one pack.
+    private fun pack() {
         val pack = TorrentInfo(
             "pack", "Sherlock.Holmes.S01",
             listOf(TorrentFileInfo(0, "S01E01.mkv", 500_000_000, false, true), TorrentFileInfo(1, "S01E02.mkv", 500_000_000, false, true)),
         )
         engine.torrentsByLink["magnet:pack"] = pack
         library.saveTorrent(StoredTorrent("pack", "magnet:pack", pack.name), 1)
+        library.addSource(TmdbIds.episode(20, 1, 1), StoredSource(MediaSource.TorrentFile("pack", 0), null, false, 1))
         library.addSource(TmdbIds.episode(20, 1, 2), StoredSource(MediaSource.TorrentFile("pack", 1), null, false, 1))
-        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { 1L }), { 1L })
-        val withFollower = NextEpisodes(library, { catalog }, resolver, { 0L }, follower)
+    }
 
+    private fun watching(episode: Episode?) = VideoState(item = episode, playing = true, positionMs = 1_000, durationMs = 2_700_000)
+
+    @Test
+    fun prefetchingAStreamedEpisodeFetchesItsStartAndKeepsItsTorrent() = runTest {
+        pack()
         assertTrue(withFollower.prefetch(streamed(1, 2)))
         assertEquals(listOf("pack" to 1), engine.prefetches)
         assertEquals(setOf("pack"), follower.busyHashes())
@@ -159,6 +197,35 @@ class NextEpisodesTest {
         resolver.answer = VideoAvailability.NotFound
         assertFalse(withFollower.prefetch(streamed(1, 3)))
         assertEquals(1, engine.prefetches.size)
+    }
+
+    @Test
+    fun aPrefetchEndsWhenItsEpisodePlays() = runTest {
+        pack()
+        follower.step(watching(streamed(1, 1)))
+        withFollower.prefetch(streamed(1, 2))
+        follower.step(watching(streamed(1, 1)))
+        assertEquals(emptyList(), engine.stoppedPrefetches)
+
+        follower.step(watching(streamed(1, 2)))
+        // Its full download goes on, so nothing is stopped.
+        assertEquals(emptyList(), engine.stoppedPrefetches)
+        withFollower.release()
+        assertEquals(emptyList(), engine.stoppedPrefetches)
+    }
+
+    @Test
+    fun aPrefetchEndsWhenSomethingElseOpensOrThePlayerCloses() = runTest {
+        pack()
+        follower.step(watching(streamed(1, 1)))
+        withFollower.prefetch(streamed(1, 2))
+        follower.step(watching(TmdbIds.episodeItem(30, "Other", 1, 1, "Other", null, null, null)))
+        assertEquals(listOf("pack" to 1), engine.stoppedPrefetches)
+
+        follower.step(watching(streamed(1, 1)))
+        withFollower.prefetch(streamed(1, 2))
+        withFollower.release()
+        assertEquals(listOf("pack" to 1, "pack" to 1), engine.stoppedPrefetches)
     }
 
     @Test

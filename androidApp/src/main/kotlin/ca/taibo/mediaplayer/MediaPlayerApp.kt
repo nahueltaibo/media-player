@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileInputStream
+import java.time.LocalDate
 import java.util.Locale
 
 /** Holds what outlives an activity: the library, the scanner and the player. */
@@ -186,7 +187,10 @@ class MediaPlayerApp : Application(), LibraryHost {
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)
         }
-        nextEpisodes = NextEpisodes(library, tmdb::catalog, videoResolver, System::currentTimeMillis, streaming?.follower)
+        nextEpisodes = NextEpisodes(
+            library, today = { LocalDate.now().toEpochDay() }, tmdb::catalog, videoResolver, streaming?.follower,
+            log = { Log.i("NextEpisodes", it) },
+        )
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)

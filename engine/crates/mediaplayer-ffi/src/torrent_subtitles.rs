@@ -1,11 +1,13 @@
 //! Subtitle files inside a torrent: which belong to a video, and their text as the player
 //! reads it (SRT or VTT, UTF-8).
 
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::io::{self, Cursor};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use tokio_util::sync::CancellationToken;
 use torrentplayer_stream::{MediaReader, MediaSource};
 
 use crate::stream::TorrentFile;
@@ -15,6 +17,57 @@ pub(crate) const MAX_SUBTITLE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Subtitle files read at once; more would slow the video they belong to.
 pub(crate) const SUBTITLE_DOWNLOADS: usize = 3;
+
+/// Cancelled requests remembered, so a call that starts after its request's cancel fails at once.
+const CANCELLED_KEPT: usize = 256;
+
+/// Subtitle downloads in progress, by the app's request id, and requests cancelled lately.
+#[derive(Default)]
+pub(crate) struct SubtitleRequests {
+    active: HashMap<u64, (CancellationToken, usize)>,
+    cancelled: VecDeque<u64>,
+}
+
+impl SubtitleRequests {
+    /// A call of `request` begins; `None` once the request is cancelled.
+    pub(crate) fn start(&mut self, request: u64) -> Option<CancellationToken> {
+        if self.cancelled.contains(&request) {
+            return None;
+        }
+        let (token, calls) = self.active.entry(request).or_default();
+        *calls += 1;
+        Some(token.clone())
+    }
+
+    /// A call of `request` ended; the request is forgotten with its last call.
+    pub(crate) fn finish(&mut self, request: u64) {
+        if let Some((_, calls)) = self.active.get_mut(&request) {
+            *calls -= 1;
+            if *calls == 0 {
+                self.active.remove(&request);
+            }
+        }
+    }
+
+    /// Stops the request's calls now and refuses its later ones.
+    pub(crate) fn cancel(&mut self, request: u64) {
+        if let Some((token, _)) = self.active.remove(&request) {
+            token.cancel();
+        }
+        if !self.cancelled.contains(&request) {
+            if self.cancelled.len() == CANCELLED_KEPT {
+                self.cancelled.pop_front();
+            }
+            self.cancelled.push_back(request);
+        }
+    }
+
+    /// Whether no call is in progress.
+    #[cfg(test)]
+    pub(crate) fn is_idle(&self) -> bool {
+        self.active.is_empty()
+    }
+}
 
 /// Whether the file has an extension of a subtitle format the player can show.
 pub(crate) fn is_subtitle_path(path: &str) -> bool {
@@ -370,6 +423,30 @@ mod tests {
         assert_eq!(player_text("a.srt", b"\xFF\xFEh\0i\0").unwrap().0, "hi");
         assert_eq!(player_text("a.srt", b"h\0i\0!\0\n\0").unwrap().0, "hi!\n");
         assert_eq!(player_text("a.srt", b"\0h\0i\0!\0\n").unwrap().0, "hi!\n");
+    }
+
+    #[test]
+    fn a_cancelled_request_refuses_later_calls_and_is_forgotten_when_done() {
+        let mut requests = SubtitleRequests::default();
+        let token = requests.start(1).unwrap();
+        requests.start(1).unwrap();
+        requests.finish(1);
+        assert!(!requests.is_idle());
+        requests.finish(1);
+        assert!(requests.is_idle(), "the last call forgets the request");
+        assert!(!token.is_cancelled());
+
+        let running = requests.start(2).unwrap();
+        requests.cancel(2);
+        assert!(running.is_cancelled());
+        assert!(requests.start(2).is_none(), "a late call fails at once");
+        requests.finish(2);
+        assert!(requests.is_idle());
+
+        for id in 100..100 + CANCELLED_KEPT as u64 {
+            requests.cancel(id);
+        }
+        assert!(requests.start(2).is_some(), "old cancels are forgotten");
     }
 
     #[test]

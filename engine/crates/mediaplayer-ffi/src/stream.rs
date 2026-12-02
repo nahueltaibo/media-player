@@ -14,11 +14,10 @@ use std::time::Duration;
 
 use crate::network::{NetworkHealth, NetworkSetup};
 use crate::torrent_subtitles::{
-    MAX_SUBTITLE_BYTES, SUBTITLE_DOWNLOADS, SubtitleStream, SubtitleText, TorrentSubtitle,
-    is_subtitle_path, player_text, video_subtitles,
+    MAX_SUBTITLE_BYTES, SUBTITLE_DOWNLOADS, SubtitleRequests, SubtitleStream, SubtitleText,
+    TorrentSubtitle, is_subtitle_path, player_text, video_subtitles,
 };
 
-use tokio_util::sync::CancellationToken;
 use torrentplayer_search::{
     CombinedProvider, EmberglowProvider, InternetArchiveProvider, Query, SearchProvider,
     SearchResponse,
@@ -207,7 +206,7 @@ pub struct Streamer {
     swarm_dir: PathBuf,
     published: Mutex<HashMap<(String, usize), String>>,
     subtitles: Mutex<HashMap<(String, usize), (StreamId, SubtitleStream)>>,
-    subtitle_requests: Mutex<HashMap<u64, CancellationToken>>,
+    subtitle_requests: Mutex<SubtitleRequests>,
     subtitle_slots: tokio::sync::Semaphore,
     current: Mutex<Option<Current>>,
     rules: Mutex<NetworkRules>,
@@ -334,7 +333,7 @@ impl Streamer {
             swarm_dir: root.join("torrentplayer-swarm"),
             published: Mutex::new(HashMap::new()),
             subtitles: Mutex::new(HashMap::new()),
-            subtitle_requests: Mutex::new(HashMap::new()),
+            subtitle_requests: Mutex::new(SubtitleRequests::default()),
             subtitle_slots: tokio::sync::Semaphore::new(SUBTITLE_DOWNLOADS),
             current: Mutex::new(None),
             rules: Mutex::new(NetworkRules::default()),
@@ -454,7 +453,11 @@ impl Streamer {
         if let Some((_, stream)) = self.served_subtitles().get(&key) {
             return Ok(stream.clone());
         }
-        let cancel = self.subtitle_requests().entry(request).or_default().clone();
+        let cancelled = || failed("The subtitle download was cancelled.");
+        let cancel = self
+            .subtitle_requests()
+            .start(request)
+            .ok_or_else(cancelled)?;
         let read = self.runtime.block_on(async {
             let download = tokio::time::timeout(Duration::from_secs(timeout_secs.into()), async {
                 let _slot = self.subtitle_slots.acquire().await;
@@ -467,8 +470,9 @@ impl Streamer {
                 read = download => Some(read),
             }
         });
+        self.subtitle_requests().finish(request);
         let bytes = read
-            .ok_or_else(|| failed("The subtitle download was cancelled."))?
+            .ok_or_else(cancelled)?
             .map_err(|_| StreamError::TimedOut {
                 reason: "The subtitle file didn't download in time.".to_owned(),
             })?
@@ -496,12 +500,9 @@ impl Streamer {
         Ok(stream)
     }
 
-    /// Stops the subtitle downloads of `request` and forgets it. Call it once its calls are
-    /// done too, or the request's entry stays.
+    /// Stops the subtitle downloads of `request`; its later calls fail at once.
     pub fn cancel_subtitles(&self, request: u64) {
-        if let Some(cancel) = self.subtitle_requests().remove(&request) {
-            cancel.cancel();
-        }
+        self.subtitle_requests().cancel(request);
     }
 
     /// Makes `file` the one being played: its pieces at the playhead come first. Replaces the
@@ -881,7 +882,7 @@ impl Streamer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn subtitle_requests(&self) -> std::sync::MutexGuard<'_, HashMap<u64, CancellationToken>> {
+    fn subtitle_requests(&self) -> std::sync::MutexGuard<'_, SubtitleRequests> {
         self.subtitle_requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1062,8 +1063,15 @@ mod tests {
             streamer.subtitle_url(hash.clone(), 99, 60, 1),
             Err(StreamError::NotFound { .. })
         ));
+        assert!(
+            streamer.subtitle_requests().is_idle(),
+            "finished calls leave nothing"
+        );
         streamer.cancel_subtitles(1);
-        assert!(streamer.subtitle_requests().is_empty());
+        assert!(matches!(
+            streamer.subtitle_url(hash.clone(), huge, 60, 1),
+            Err(StreamError::Failed { .. })
+        ));
 
         streamer.remove(hash.clone()).unwrap();
         assert!(streamer.served_subtitles().is_empty());
@@ -1101,7 +1109,7 @@ mod tests {
             let streamer = Arc::clone(&streamer);
             std::thread::spawn(move || streamer.subtitle_url(hash, english, 600, 7))
         };
-        while streamer.subtitle_requests().is_empty() {
+        while streamer.subtitle_requests().is_idle() {
             std::thread::sleep(Duration::from_millis(10));
         }
         streamer.cancel_subtitles(7);

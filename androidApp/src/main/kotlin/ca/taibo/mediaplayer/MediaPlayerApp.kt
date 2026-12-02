@@ -34,6 +34,7 @@ import ca.taibo.mediaplayer.streaming.DiscoveryLog
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.FileSample
 import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
 import ca.taibo.mediaplayer.streaming.PreResolver
@@ -98,6 +99,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         private set
     /** Finds torrents for TMDB movies and episodes; null without the engine. */
     var videoResolver: VideoResolver? = null
+        private set
+    lateinit var nextEpisodes: NextEpisodes
         private set
 
     override fun onCreate() {
@@ -183,6 +186,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)
         }
+        nextEpisodes = NextEpisodes(library, tmdb::catalog, videoResolver, System::currentTimeMillis)
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)

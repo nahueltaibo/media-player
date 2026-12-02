@@ -53,6 +53,16 @@ class WatchNextTest {
     }
 
     @Test
+    fun specialsAndRegularSeasonsDontLeadIntoEachOther() {
+        val sp1 = ep(0, 1)
+        val sp2 = ep(0, 2)
+        val withSpecials = all + listOf(sp1, sp2)
+        assertEquals(sp2, episodeAfter(withSpecials, sp1))
+        assertNull(episodeAfter(withSpecials, sp2))
+        assertNull(episodeAfter(withSpecials, s2e1))
+    }
+
+    @Test
     fun gapsAreNamed() {
         assertEquals(listOf("E3"), missingEpisodes(listOf(1, 2, 4)))
         assertEquals(listOf("E1", "E5–E7"), missingEpisodes(listOf(2, 3, 4, 8)))

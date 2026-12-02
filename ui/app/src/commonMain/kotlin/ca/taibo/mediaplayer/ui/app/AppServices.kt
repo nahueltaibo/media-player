@@ -10,6 +10,7 @@ import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.MediaCache
+import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
 import ca.taibo.mediaplayer.streaming.PreResolver
@@ -51,6 +52,8 @@ class AppServices(
     val subtitleLanguages: SubtitleLanguages? = null,
     /** Finds and downloads subtitles in the player; null without an OpenSubtitles key. */
     val subtitles: OnlineSubtitles? = null,
+    /** Finds the episode after the one playing; null knows only the library's episodes. */
+    val nextEpisodes: NextEpisodes? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

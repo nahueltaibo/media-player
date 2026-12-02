@@ -5,6 +5,10 @@ import ca.taibo.mediaplayer.engine.ffi.CatalogAlbum as FfiCatalogAlbum
 import ca.taibo.mediaplayer.engine.ffi.CatalogAlbumDetail as FfiCatalogAlbumDetail
 import ca.taibo.mediaplayer.engine.ffi.CatalogArtist as FfiCatalogArtist
 import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
+import ca.taibo.mediaplayer.engine.ffi.CastMember as FfiCastMember
+import ca.taibo.mediaplayer.engine.ffi.TmdbCatalog
+import ca.taibo.mediaplayer.engine.ffi.VideoHit as FfiVideoHit
+import ca.taibo.mediaplayer.engine.ffi.VideoKind as FfiVideoKind
 import ca.taibo.mediaplayer.engine.ffi.ListenBrainz
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
@@ -121,6 +125,69 @@ private class NativeWebCatalog(private val catalog: WebCatalog) : MusicCatalog {
     override fun artistPhoto(artistId: String) = catalogCall { catalog.artistPhoto(artistId) }
 }
 
+private class NativeVideoCatalog(private val tmdb: TmdbCatalog) : VideoCatalog {
+    override fun searchMovies(query: String, year: Int?) = catalogCall { tmdb.searchMovies(query, year).map { it.toHit() } }
+
+    override fun searchShows(query: String, year: Int?) = catalogCall { tmdb.searchShows(query, year).map { it.toHit() } }
+
+    override fun cancelSearch() = tmdb.cancelSearch()
+
+    override fun lookupMovies(query: String, year: Int?) = catalogCall { tmdb.lookupMovies(query, year).map { it.toHit() } }
+
+    override fun lookupShows(query: String, year: Int?) = catalogCall { tmdb.lookupShows(query, year).map { it.toHit() } }
+
+    override fun movie(id: Long) = catalogCall {
+        val m = tmdb.movie(id.toULong())
+        MovieDetail(
+            m.id.toLong(), m.title, m.originalTitle, m.year, m.overview, m.posterUrl, m.backdropUrl,
+            m.runtimeMin?.toInt(), m.genres, m.cast.map { it.toCast() }, m.imdbId,
+        )
+    }
+
+    override fun show(id: Long) = catalogCall {
+        val s = tmdb.show(id.toULong())
+        ShowDetail(
+            s.id.toLong(), s.title, s.originalTitle, s.year, s.overview, s.posterUrl, s.backdropUrl,
+            s.genres, s.cast.map { it.toCast() }, s.imdbId,
+            s.seasons.map { SeasonSummary(it.number.toInt(), it.title, it.episodeCount.toInt(), it.year, it.overview, it.posterUrl) },
+        )
+    }
+
+    override fun season(showId: Long, number: Int) = catalogCall {
+        val s = tmdb.season(showId.toULong(), number.toUInt())
+        SeasonDetail(
+            s.id.toLong(), s.number.toInt(), s.title, s.overview, s.posterUrl,
+            s.episodes.map {
+                EpisodeDetail(
+                    it.id.toLong(), it.season.toInt(), it.number.toInt(), it.title, it.overview, it.stillUrl, it.airDate,
+                    it.runtimeMin?.toInt(), it.guestStars.map { g -> g.toCast() },
+                )
+            },
+        )
+    }
+
+    override fun trending(kind: VideoKind) = catalogCall { tmdb.trending(kind.toFfi()).map { it.toHit() } }
+
+    override fun checkKey() = catalogCall { tmdb.checkKey() }
+
+    override fun externalIds(kind: VideoKind, id: Long) = catalogCall {
+        val ids = tmdb.externalIds(kind.toFfi(), id.toULong())
+        ExternalIds(ids.imdbId, ids.tvdbId?.toLong())
+    }
+}
+
+private fun VideoKind.toFfi() = when (this) {
+    VideoKind.Movie -> FfiVideoKind.MOVIE
+    VideoKind.Show -> FfiVideoKind.SHOW
+}
+
+private fun FfiVideoHit.toHit() = VideoHit(
+    id.toLong(), if (kind == FfiVideoKind.SHOW) VideoKind.Show else VideoKind.Movie,
+    title, originalTitle, year, overview, posterUrl, backdropUrl,
+)
+
+private fun FfiCastMember.toCast() = CastMember(name, character, photoUrl)
+
 private fun FfiCatalogArtist.toArtist() = CatalogArtist(id, name, disambiguation, country)
 
 private fun FfiCatalogAlbum.toAlbum() = CatalogAlbum(id, title, year, kind, coverUrl)
@@ -134,7 +201,9 @@ private fun <T> catalogCall(block: () -> T): T = try {
     block()
 } catch (e: FfiCatalogException) {
     throw when (e) {
-        is FfiCatalogException.Refused -> CatalogException(e.reason)
+        is FfiCatalogException.Refused -> CatalogRefusedException(e.reason)
+        is FfiCatalogException.NotFound -> CatalogRefusedException(e.reason)
+        is FfiCatalogException.KeyRefused -> CatalogKeyException(e.reason)
         is FfiCatalogException.Failed -> CatalogException(e.reason)
         is FfiCatalogException.Superseded -> CatalogSupersededException()
     }
@@ -176,6 +245,14 @@ actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
         musicBrainzPhotos = NativeWebCatalog(WebCatalog(WebSource.THE_AUDIO_DB, cacheDir)),
         similar = similarArtists(cacheDir),
     )
+} catch (e: Throwable) {
+    throw EngineUnavailableException(e)
+}
+
+actual fun openVideoCatalog(apiKey: String, cacheDir: String?): VideoCatalog = try {
+    NativeVideoCatalog(catalogCall { TmdbCatalog(apiKey, cacheDir) })
+} catch (e: CatalogException) {
+    throw e
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)
 }

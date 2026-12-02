@@ -158,6 +158,85 @@ class MediaLibraryTest {
     }
 
     @Test
+    fun aMatchSurvivesRescansAndTheFrameStays() {
+        val file = Movie(MediaId("local:movie:matrix"), "The Matrix", 1999, artworkUrl = "file:///frames/matrix.jpg")
+        library.upsert(file, 1)
+        assertEquals(listOf(file.id), library.videosToMatch(0).map { it.id })
+
+        library.saveVideoMatch(
+            file.id,
+            VideoMatch(603, "The Matrix", 1999, "A hacker learns the truth.", "https://p/m.jpg", "https://b/m.jpg", listOf("Keanu Reeves", "Carrie-Anne Moss")),
+            atMs = 5,
+        )
+        library.upsert(file.copy(title = "the matrix 1080p", year = null), 6)
+        val matched = library.item(file.id) as Movie
+        assertEquals("The Matrix", matched.title)
+        assertEquals(1999, matched.year)
+        assertEquals("A hacker learns the truth.", matched.overview)
+        assertEquals("https://p/m.jpg", matched.posterUrl)
+        assertEquals("file:///frames/matrix.jpg", matched.artworkUrl)
+        assertEquals(listOf("Keanu Reeves", "Carrie-Anne Moss"), matched.cast)
+        assertEquals(603L, matched.tmdbId)
+        assertTrue(library.videosToMatch(100).isEmpty())
+    }
+
+    @Test
+    fun missesAreTriedAgainOnlyOnceOld() {
+        val movie = Movie(MediaId("local:movie:x"), "Home Video")
+        library.upsert(movie, 1)
+        library.saveNoVideoMatch(movie.id, atMs = 50)
+        assertTrue(library.videosToMatch(retryBeforeMs = 50).isEmpty())
+        assertEquals(listOf(movie.id), library.videosToMatch(retryBeforeMs = 51).map { it.id })
+    }
+
+    @Test
+    fun showsMatchedToOneTmdbShowListOnce() = runBlocking {
+        val dated = Show(MediaId("local:show:a"), "Doctor Who", 2005)
+        val bare = Show(MediaId("local:show:b"), "Doctor Who")
+        val classic = Show(MediaId("local:show:c"), "Doctor Who", 1963)
+        val a1 = Episode(MediaId("local:ep:a1"), "Rose", dated.id, 1, 1)
+        val b2 = Episode(MediaId("local:ep:b2"), "The End of the World", bare.id, 1, 2)
+        val b21 = Episode(MediaId("local:ep:b21"), "New Earth", bare.id, 2, 1)
+        val c1 = Episode(MediaId("local:ep:c1"), "An Unearthly Child", classic.id, 1, 1)
+        listOf(dated, bare, classic, a1, b2, b21, c1).forEach { library.upsert(it, 1) }
+        listOf(Season(MediaId("local:season:a1"), dated.id, 1), Season(MediaId("local:season:b1"), bare.id, 1), Season(MediaId("local:season:b2"), bare.id, 2))
+            .forEach { library.upsert(it, 1) }
+        assertEquals(3, library.shows().first().size)
+
+        library.saveVideoMatch(dated.id, VideoMatch(57243, "Doctor Who", 2005), 2)
+        library.saveVideoMatch(bare.id, VideoMatch(57243, "Doctor Who", 2005), 2)
+        library.saveVideoMatch(classic.id, VideoMatch(121, "Doctor Who", 1963), 2)
+
+        assertEquals(listOf(dated.id, classic.id), library.shows().first().map { it.id }.sortedBy { it.value })
+        for (id in listOf(dated.id, bare.id)) {
+            assertEquals(listOf(1, 2), library.seasonsOf(id).first().map { it.number })
+            assertEquals(listOf(a1.id, b2.id), library.episodesOf(id, 1).first().map { it.id })
+            assertEquals(listOf(a1.id, b2.id, b21.id), library.episodesOf(id).first().map { it.id })
+        }
+        assertEquals(listOf(c1.id), library.episodesOf(classic.id).first().map { it.id })
+        assertEquals(2, library.recentlyAddedVideos().first().size)
+        assertEquals(2, library.unwatchedVideos().first().size)
+        assertEquals(2, library.search("doctor", setOf(MediaKind.Video)).count { it is Show })
+        assertEquals(setOf(a1.id, b2.id, b21.id, c1.id), library.episodesToMatch(0).map { it.id }.toSet())
+    }
+
+    @Test
+    fun aShowNamedWithoutAYearJoinsTheOneDatedShowOfThatTitle() = runBlocking {
+        val dated = Show(MediaId("local:show:dated"), "Severance", 2022)
+        val bare = Show(MediaId("local:show:bare"), "severance")
+        val e1 = Episode(MediaId("local:ep:1"), "Good News About Hell", dated.id, 1, 1)
+        val e2 = Episode(MediaId("local:ep:2"), "Half Loop", bare.id, 1, 2)
+        listOf(dated, bare, e1, e2).forEach { library.upsert(it, 1) }
+
+        assertEquals(listOf(dated.id), library.shows().first().map { it.id })
+        assertEquals(listOf(e1.id, e2.id), library.episodesOf(bare.id).first().map { it.id })
+
+        // With two dated shows of that title, the bare one can't tell which, so all three list.
+        library.upsert(Show(MediaId("local:show:other"), "Severance", 1999), 2)
+        assertEquals(3, library.shows().first().size)
+    }
+
+    @Test
     fun continueWatchingAndUnwatchedFollowProgress() = runBlocking {
         val movie = Movie(MediaId("local:movie:1"), "Sintel", durationMs = 888_000)
         val show = Show(MediaId("local:show:1"), "Severance")

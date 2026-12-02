@@ -1,7 +1,8 @@
 -- Every catalog entry, whatever its kind, so search, history and home rows read one table.
 -- kind is the CatalogItem class: artist, album, track, movie, show, season, episode, podcast,
 -- podcast_episode or book. parent_id points up: track to album, album to artist, season and
--- episode to show, podcast_episode to podcast.
+-- episode to show, podcast_episode to podcast. tmdb_id and what follows it come from TMDB for
+-- videos; matched_at is when TMDB was last asked, and a null tmdb_id then means no match.
 CREATE TABLE item (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -22,11 +23,32 @@ CREATE TABLE item (
     feed_url TEXT,
     enclosure_url TEXT,
     published_at INTEGER,
-    added_at INTEGER NOT NULL
+    added_at INTEGER NOT NULL,
+    tmdb_id INTEGER,
+    poster_url TEXT,
+    backdrop_url TEXT,
+    cast_names TEXT,
+    matched_at INTEGER
 );
 
 CREATE INDEX item_parent ON item(parent_id, disc_number, season_number, number);
 CREATE INDEX item_kind ON item(kind, sort_title);
+CREATE INDEX item_tmdb ON item(kind, tmdb_id);
+
+-- Shows TMDB matched to the same show are one show, listed under the lowest id: group_id. Until
+-- matched, a show named without a year joins the one dated show of that title, if just one.
+CREATE VIEW show_group AS
+SELECT s.id AS show_id, CASE
+    WHEN s.tmdb_id IS NOT NULL THEN (SELECT min(o.id) FROM item o WHERE o.kind = 'show' AND o.tmdb_id = s.tmdb_id)
+    WHEN s.year IS NULL AND (
+        SELECT count(*) FROM item o WHERE o.kind = 'show' AND o.year IS NOT NULL AND lower(o.title) = lower(s.title)
+    ) = 1 THEN (
+        SELECT CASE WHEN o.tmdb_id IS NULL THEN o.id
+            ELSE (SELECT min(p.id) FROM item p WHERE p.kind = 'show' AND p.tmdb_id = o.tmdb_id) END
+        FROM item o WHERE o.kind = 'show' AND o.year IS NOT NULL AND lower(o.title) = lower(s.title)
+    )
+    ELSE s.id END AS group_id
+FROM item s WHERE s.kind = 'show';
 
 CREATE TABLE chapter (
     book_id TEXT NOT NULL,
@@ -88,19 +110,22 @@ FROM item t JOIN source s ON s.item_id = t.id
 WHERE t.kind = 'track' AND coalesce(t.parent_id, '') NOT IN (SELECT album_id FROM suggestion);
 
 -- Updates in place rather than INSERT OR REPLACE, which would give the row a new rowid and
--- leave its search entry behind.
+-- leave its search entry behind. A video rescan keeps what TMDB matched: its title, year and overview.
 updateItem:
-UPDATE item SET kind = :kind, title = :title, subtitle = :subtitle, subtitle_id = :subtitle_id,
-    parent_id = :parent_id, parent_title = :parent_title, sort_title = :sort_title,
-    number = :number, disc_number = :disc_number, season_number = :season_number, year = :year,
-    genre = :genre, duration_ms = :duration_ms, artwork_url = :artwork_url, overview = :overview,
+UPDATE item SET kind = :kind, title = CASE WHEN tmdb_id IS NULL THEN :title ELSE title END,
+    subtitle = :subtitle, subtitle_id = :subtitle_id, parent_id = :parent_id, parent_title = :parent_title,
+    sort_title = CASE WHEN tmdb_id IS NULL THEN :sort_title ELSE sort_title END,
+    number = :number, disc_number = :disc_number, season_number = :season_number,
+    year = CASE WHEN tmdb_id IS NULL THEN :year ELSE year END,
+    genre = :genre, duration_ms = :duration_ms, artwork_url = :artwork_url,
+    overview = CASE WHEN :kind IN ('movie', 'show', 'season', 'episode') THEN coalesce(:overview, overview) ELSE :overview END,
     feed_url = :feed_url, enclosure_url = :enclosure_url, published_at = :published_at
 WHERE id = :id;
 
 insertItem:
 INSERT INTO item(id, kind, title, subtitle, subtitle_id, parent_id, parent_title, sort_title,
     number, disc_number, season_number, year, genre, duration_ms, artwork_url, overview,
-    feed_url, enclosure_url, published_at, added_at)
+    feed_url, enclosure_url, published_at, added_at, tmdb_id, poster_url, backdrop_url, cast_names, matched_at)
 VALUES ?;
 
 item:
@@ -172,13 +197,15 @@ ORDER BY subtitle, parent_title, number;
 search:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds
+    AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group))
 ORDER BY item.sort_title
 LIMIT :limit;
 
 -- Like search, but artists, albums and tracks only when they play, as browsing lists them.
 searchPlayable:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
-WHERE item_search MATCH :query AND item.kind IN :kinds AND (
+WHERE item_search MATCH :query AND item.kind IN :kinds
+    AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group)) AND (
     item.kind NOT IN ('artist', 'album', 'track')
     OR item.id IN (
         SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
@@ -292,31 +319,80 @@ SELECT changes();
 movies:
 SELECT * FROM item WHERE kind = 'movie' ORDER BY sort_title;
 
+-- A merged show lists once, and its seasons and episodes are those of every show in its group.
 shows:
-SELECT * FROM item WHERE kind = 'show' ORDER BY sort_title;
+SELECT * FROM item WHERE kind = 'show' AND id IN (SELECT group_id FROM show_group) ORDER BY sort_title;
 
 -- Movies and shows, newest first. A show counts as new when its newest episode is.
 recentlyAddedVideos:
 SELECT item.* FROM item
-LEFT JOIN (SELECT parent_id, max(added_at) AS newest FROM item WHERE kind = 'episode' GROUP BY parent_id) e
-    ON e.parent_id = item.id
-WHERE item.kind IN ('movie', 'show')
+LEFT JOIN (
+    SELECT g.group_id, max(e.added_at) AS newest FROM item e JOIN show_group g ON g.show_id = e.parent_id
+    WHERE e.kind = 'episode' GROUP BY g.group_id
+) e ON e.group_id = item.id
+WHERE item.kind = 'movie' OR (item.kind = 'show' AND item.id IN (SELECT group_id FROM show_group))
 ORDER BY coalesce(e.newest, item.added_at) DESC, item.sort_title
 LIMIT :limit;
 
+-- One season per number, though two shows of a group both have it.
 seasonsOf:
-SELECT * FROM item WHERE kind = 'season' AND parent_id = ? ORDER BY number;
+SELECT * FROM item WHERE id IN (
+    SELECT min(id) FROM item WHERE kind = 'season' AND parent_id IN (SELECT show_id FROM show_group WHERE group_id = (SELECT group_id FROM show_group WHERE show_id = :show))
+    GROUP BY number
+)
+ORDER BY number;
 
 episodesOf:
-SELECT * FROM item WHERE kind = 'episode' AND parent_id = :show AND season_number = :season ORDER BY number, sort_title;
+SELECT * FROM item WHERE kind = 'episode' AND season_number = :season AND parent_id IN (SELECT show_id FROM show_group WHERE group_id = (SELECT group_id FROM show_group WHERE show_id = :show))
+ORDER BY number, sort_title;
 
 showEpisodes:
-SELECT * FROM item WHERE kind = 'episode' AND parent_id = ? ORDER BY season_number, number, sort_title;
+SELECT * FROM item WHERE kind = 'episode' AND parent_id IN (SELECT show_id FROM show_group WHERE group_id = (SELECT group_id FROM show_group WHERE show_id = :show))
+ORDER BY season_number, number, sort_title;
 
 -- Movies not watched, and shows with an episode not watched.
 unwatchedVideos:
 SELECT * FROM item WHERE (kind = 'movie' AND id NOT IN (SELECT item_id FROM progress WHERE played = 1))
     OR (kind = 'show' AND id IN (
-        SELECT parent_id FROM item WHERE kind = 'episode' AND id NOT IN (SELECT item_id FROM progress WHERE played = 1)
+        SELECT g.group_id FROM item e JOIN show_group g ON g.show_id = e.parent_id
+        WHERE e.kind = 'episode' AND e.id NOT IN (SELECT item_id FROM progress WHERE played = 1)
     ))
 ORDER BY sort_title;
+
+-- TMDB matching.
+
+-- Movies and shows TMDB hasn't been asked about, then misses last asked before :retry_before.
+videosToMatch:
+SELECT * FROM item WHERE kind IN ('movie', 'show')
+    AND (matched_at IS NULL OR (tmdb_id IS NULL AND matched_at < :retry_before))
+ORDER BY matched_at IS NOT NULL, kind, sort_title;
+
+-- Episodes of matched shows not filled in yet, then those TMDB lacked when last asked before
+-- :retry_before, as a new episode does. With their show's TMDB id.
+episodesToMatch:
+SELECT e.id, e.parent_id, e.season_number, e.number, s.tmdb_id AS show_tmdb_id
+FROM item e JOIN item s ON s.id = e.parent_id
+WHERE e.kind = 'episode' AND s.tmdb_id IS NOT NULL
+    AND (e.matched_at IS NULL OR (e.tmdb_id IS NULL AND e.matched_at < :retry_before))
+ORDER BY e.parent_id, e.season_number, e.number;
+
+-- Changes as matching work comes and goes, to wake the matcher.
+unmatchedVideos:
+SELECT count(*) FROM item WHERE kind IN ('movie', 'show', 'episode') AND matched_at IS NULL;
+
+setVideoMatch:
+UPDATE item SET tmdb_id = :tmdb_id, title = :title, sort_title = :sort_title, year = coalesce(:year, year),
+    overview = :overview, poster_url = :poster_url, backdrop_url = :backdrop_url, cast_names = :cast_names,
+    matched_at = :matched_at
+WHERE id = :id;
+
+setNoVideoMatch:
+UPDATE item SET matched_at = :matched_at WHERE id = :id;
+
+setSeasonMatch:
+UPDATE item SET tmdb_id = :tmdb_id, title = :title, sort_title = :sort_title, overview = :overview,
+    poster_url = :poster_url, matched_at = :matched_at
+WHERE kind = 'season' AND parent_id = :show AND number = :number;
+
+setShowTitleOfEpisodes:
+UPDATE item SET parent_title = :title WHERE kind = 'episode' AND parent_id = :show;

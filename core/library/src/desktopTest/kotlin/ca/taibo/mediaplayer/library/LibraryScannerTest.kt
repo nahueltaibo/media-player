@@ -168,6 +168,30 @@ class LibraryScannerTest {
     }
 
     @Test
+    fun sameNamedShowsOfDifferentYearsStayApart() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/Doctor Who (1963)/Season 1/Doctor.Who.S01E01.mkv")
+        addVideo("/videos/Doctor Who (2005)/Season 1/Doctor.Who.S01E01.mkv")
+        videoScanner.scan()
+
+        val shows = library.shows().first().sortedBy { it.year }
+        assertEquals(listOf(1963, 2005), shows.map { it.year })
+        assertTrue(shows.all { library.episodesOf(it.id).first().size == 1 })
+    }
+
+    @Test
+    fun anEpisodeNamedWithoutTheYearStaysWithItsShow() = runTest {
+        library.addFolder("/videos", 1)
+        addVideo("/videos/Show.2019.S01E01.mkv")
+        addVideo("/videos/Show.S01E02.mkv")
+        videoScanner.scan()
+
+        val show = library.shows().first().single()
+        assertEquals(2019, show.year)
+        assertEquals(listOf(1, 2), library.episodesOf(show.id).first().map { it.episodeNumber })
+    }
+
+    @Test
     fun renamingAndRemovingVideosFollowsTheFiles() = runTest {
         library.addFolder("/videos", 1)
         addVideo("/videos/Arrival.2016.mkv")

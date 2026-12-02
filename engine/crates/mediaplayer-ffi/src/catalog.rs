@@ -48,6 +48,18 @@ pub enum CatalogError {
     /// A newer search replaced this one before it was answered; nothing to show.
     #[error("A newer search replaced this one.")]
     Superseded,
+    /// The catalog doesn't know the item; asking again won't help.
+    #[error("{reason}")]
+    NotFound {
+        /// A sentence the app can show.
+        reason: String,
+    },
+    /// The service refused the key, or there is none.
+    #[error("{reason}")]
+    KeyRefused {
+        /// A sentence the app can show.
+        reason: String,
+    },
 }
 
 fn failed(reason: &str) -> CatalogError {

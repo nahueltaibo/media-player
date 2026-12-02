@@ -161,7 +161,7 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
         Modifier.padding(horizontal = Space.screen, vertical = Space.s).fillMaxWidth().aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(12.dp)),
     ) {
-        Artwork(item.artworkUrl, Modifier.fillMaxSize())
+        Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
         Column(Modifier.align(Alignment.BottomStart).padding(Space.l)) {
             Text(heroTitle(item), style = AppTheme.type.section, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -239,7 +239,7 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
         ),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(style.aspect).clip(RoundedCornerShape(8.dp))) {
-            Artwork(item.artworkUrl, Modifier.fillMaxSize())
+            Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
             if (saved?.played == true) {
                 Icon(
                     Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent,

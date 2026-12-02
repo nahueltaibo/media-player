@@ -47,6 +47,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -69,6 +70,10 @@ val cargoBuildAndroid = tasks.register<CargoAndroidBuild>("cargoBuildAndroid") {
 androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuildAndroid, CargoAndroidBuild::outputDir)
+        variant.buildConfigFields?.put(
+            "TMDB_API_KEY",
+            tmdbApiKey().map { com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "TMDB key, or empty") },
+        )
     }
 }
 

@@ -33,9 +33,15 @@ fun parseVideoName(path: String): VideoName {
         val before = name.substring(0, m.start)
         val (showTitle, year) = titleAndYear(before)
         val after = name.substring(m.end)
-        val show = showTitle?.let { TitleYear(it, null) } ?: showFromFolders(folders)
+        val folder = showFromFolders(folders)
+        // Sonarr names the folder "Show (Year)"; a file naming the same show without a year takes the folder's.
+        val show = when {
+            showTitle == null -> folder
+            year == null && folder?.year != null && sameTitle(folder.title, showTitle) -> TitleYear(showTitle, folder.year)
+            else -> TitleYear(showTitle, year)
+        }
         return VideoName(
-            show?.title ?: UNKNOWN_SHOW, year ?: show?.year, m.season, m.episode, episodeTitle(after),
+            show?.title ?: UNKNOWN_SHOW, show?.year, m.season, m.episode, episodeTitle(after),
             quality.resolution, quality.hdr, quality.codec,
         )
     }
@@ -102,6 +108,8 @@ private fun seasonOf(folder: String): Int? {
 }
 
 private data class TitleYear(val title: String, val year: Int?)
+
+private fun sameTitle(a: String, b: String) = a.lowercase().filter(Char::isLetterOrDigit) == b.lowercase().filter(Char::isLetterOrDigit)
 
 // The nearest folder that isn't a bare season folder names the show; a season pack's folder
 // such as "Show.S01.1080p" names it before its season tag.

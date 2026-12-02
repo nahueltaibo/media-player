@@ -140,6 +140,12 @@ open class CatalogException(message: String) : Exception(message)
 /** A newer search replaced this one before it was answered. Not an error to show. */
 class CatalogSupersededException : CatalogException("A newer search replaced this one.")
 
+/** The query or id isn't one the catalog takes, or it doesn't know the item: asking again won't help. */
+class CatalogRefusedException(message: String) : CatalogException(message)
+
+/** The service refused the key, or there is none. */
+class CatalogKeyException(message: String) : CatalogException(message)
+
 /** The online music catalog. Calls block, so call them from a background dispatcher. */
 interface MusicCatalog {
     /** Throws [CatalogSupersededException] when a later search or [cancelSearch] replaced it first. */
@@ -168,6 +174,115 @@ interface MusicCatalog {
 /** An artist similar to another; [score] only orders one answer. */
 data class SimilarArtist(val mbid: String, val name: String, val score: Double)
 
+enum class VideoKind { Movie, Show }
+
+/** A movie or show from a search or a trending list. Ids are TMDB's, unique within [kind]. */
+data class VideoHit(
+    val id: Long,
+    val kind: VideoKind,
+    val title: String,
+    val originalTitle: String?,
+    val year: Int?,
+    val overview: String?,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+)
+
+data class CastMember(val name: String, val character: String?, val photoUrl: String?)
+
+data class MovieDetail(
+    val id: Long,
+    val title: String,
+    val originalTitle: String?,
+    val year: Int?,
+    val overview: String?,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val runtimeMin: Int?,
+    val genres: List<String>,
+    val cast: List<CastMember>,
+    val imdbId: String?,
+)
+
+/** A season as its show's page lists it; season 0 holds specials. */
+data class SeasonSummary(
+    val number: Int,
+    val title: String,
+    val episodeCount: Int,
+    val year: Int?,
+    val overview: String?,
+    val posterUrl: String?,
+)
+
+data class ShowDetail(
+    val id: Long,
+    val title: String,
+    val originalTitle: String?,
+    val year: Int?,
+    val overview: String?,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val genres: List<String>,
+    val cast: List<CastMember>,
+    val imdbId: String?,
+    val seasons: List<SeasonSummary>,
+)
+
+data class EpisodeDetail(
+    val id: Long,
+    val season: Int,
+    val number: Int,
+    val title: String,
+    val overview: String?,
+    val stillUrl: String?,
+    val airDate: String?,
+    val runtimeMin: Int?,
+    val guestStars: List<CastMember>,
+)
+
+data class SeasonDetail(
+    val id: Long,
+    val number: Int,
+    val title: String,
+    val overview: String?,
+    val posterUrl: String?,
+    val episodes: List<EpisodeDetail>,
+)
+
+/** Other catalogs' ids for a movie or show, as subtitle services take them. */
+data class ExternalIds(val imdbId: String?, val tvdbId: Long?)
+
+/** The online video catalog, TMDB. Calls block, so call them from a background dispatcher. */
+interface VideoCatalog {
+    /** Throws [CatalogSupersededException] when a later search or [cancelSearch] replaced it first. */
+    fun searchMovies(query: String, year: Int? = null): List<VideoHit>
+
+    /** As [searchMovies]; [year] is the year of first broadcast. */
+    fun searchShows(query: String, year: Int? = null): List<VideoHit>
+
+    /** Drops any search still queued or waiting for an answer. */
+    fun cancelSearch() {}
+
+    /** Like [searchMovies] for background lookups: it neither cancels nor is cancelled by the user's search. */
+    fun lookupMovies(query: String, year: Int? = null): List<VideoHit>
+
+    fun lookupShows(query: String, year: Int? = null): List<VideoHit>
+
+    fun movie(id: Long): MovieDetail
+
+    fun show(id: Long): ShowDetail
+
+    fun season(showId: Long, number: Int): SeasonDetail
+
+    /** This week's most watched. */
+    fun trending(kind: VideoKind): List<VideoHit>
+
+    fun externalIds(kind: VideoKind, id: Long): ExternalIds
+
+    /** Asks TMDB, past the cache, whether it takes the key. Throws [CatalogKeyException] when it doesn't. */
+    fun checkKey() {}
+}
+
 /** Starts streaming with its files under [dataDir], its traffic going through [privacy]. Fails like [loadStreamingEngine]. */
 expect fun startStreaming(dataDir: String, privacy: PrivacyMode = PrivacyMode.Direct): Streaming
 
@@ -176,3 +291,9 @@ expect fun checkWireGuard(config: String): String?
 
 /** Opens the catalog, keeping its answers under [cacheDir] so pages already seen load offline. */
 expect fun openMusicCatalog(cacheDir: String? = null): MusicCatalog
+
+/**
+ * Opens TMDB with [apiKey], a v3 key or a v4 read token, keeping answers under [cacheDir].
+ * Throws [CatalogException] for a blank or malformed key, and fails like [loadStreamingEngine].
+ */
+expect fun openVideoCatalog(apiKey: String, cacheDir: String? = null): VideoCatalog

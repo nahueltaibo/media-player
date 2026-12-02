@@ -1,0 +1,97 @@
+{
+ "page": 1,
+ "results": [
+  {
+   "adult": false,
+   "backdrop_path": "/vcFW09U4834DyFOeRZpsx9x1D3S.jpg",
+   "genre_ids": [
+    10759,
+    18,
+    10765
+   ],
+   "id": 57243,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Doctor Who",
+   "overview": "The Doctor is a Time Lord: a 900 year old alien with 2 hearts, part of a gifted civilization who mastered time travel. The Doctor saves planets for a living—more of a hobby actually, and the Doctor's very, very good at it.",
+   "popularity": 732.5142,
+   "poster_path": "/lHfmc6d8pOVFrD0eOKPiDbjeucG.jpg",
+   "first_air_date": "2005-03-26",
+   "softcore": false,
+   "name": "Doctor Who",
+   "vote_average": 7.635,
+   "vote_count": 3530
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/8VWgyQjExeMgeg6Qzv6agduMU1A.jpg",
+   "genre_ids": [
+    18,
+    10759,
+    10765
+   ],
+   "id": 121,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Doctor Who",
+   "overview": "The adventures of The Doctor, a time-traveling humanoid alien known as a Time Lord. He explores the universe in his TARDIS, a sentient time-traveling spaceship. Its exterior appears as a blue British police box, which was a common sight in Britain in 1963 when the series first aired. Along with a succession of companions, The Doctor faces a variety of foes while working to save civilizations, help ordinary people, and right many wrongs.",
+   "popularity": 165.4796,
+   "poster_path": "/xinqAmYrZ1TEwowcQhgTkZVtVE0.jpg",
+   "first_air_date": "1963-11-23",
+   "softcore": false,
+   "name": "Doctor Who",
+   "vote_average": 7.898,
+   "vote_count": 732
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/gDtZQmfzvErZpeXOVeCBQE9WkSF.jpg",
+   "genre_ids": [
+    10759,
+    18,
+    10765
+   ],
+   "id": 239770,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Doctor Who",
+   "overview": "The Doctor and his companion travel across time and space encountering incredible friends and foes.",
+   "popularity": 27.4195,
+   "poster_path": "/2JP6NSmBwxg75uTcIHiv5R8PpPi.jpg",
+   "first_air_date": "2024-05-11",
+   "softcore": false,
+   "name": "Doctor Who",
+   "vote_average": 6.4,
+   "vote_count": 358
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/sYmwgUz4MpvH3h28hoLlSI3oeYH.jpg",
+   "genre_ids": [
+    99
+   ],
+   "id": 1056,
+   "origin_country": [
+    "GB"
+   ],
+   "original_language": "en",
+   "original_name": "Doctor Who Confidential",
+   "overview": "Doctor Who Confidential is a documentary to complement the revival of the long-running British science fiction television series Doctor Who. Each episode was broadcast on BBC Three on Saturdays, immediately after the broadcast of the weekly television episode on BBC One. The running time of the first two series was 30 minutes, being extended to 45 minutes in the third. BBC Three also broadcast a cut-down edition of the programme, lasting 15 minutes, shown after the repeats on Sundays and Fridays and after the weekday evening repeats of earlier seasons.",
+   "popularity": 17.2882,
+   "poster_path": "/3TAO5VgSyICVTL5Hvv6L4V12nig.jpg",
+   "first_air_date": "2005-03-26",
+   "softcore": false,
+   "name": "Doctor Who Confidential",
+   "vote_average": 8.0,
+   "vote_count": 40
+  }
+ ],
+ "total_pages": 2,
+ "total_results": 36
+}

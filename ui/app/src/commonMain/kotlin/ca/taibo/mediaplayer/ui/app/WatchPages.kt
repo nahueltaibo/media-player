@@ -50,6 +50,7 @@ import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Show
+import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.model.VideoQuality
 import ca.taibo.mediaplayer.playback.missingEpisodes
 import ca.taibo.mediaplayer.playback.nextToWatch
@@ -81,17 +82,13 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
         item { PageBar(movie?.title.orEmpty(), navigator) }
         if (movie == null) return@LazyColumn
         val saved = progress[movie.id]
-        item {
-            Artwork(
-                movie.artworkUrl,
-                Modifier.padding(horizontal = Space.screen).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
-            )
-        }
+        item { Picture(movie) }
         item {
             Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(movie.year?.let { "${movie.title} ($it)" } ?: movie.title, style = AppTheme.type.display, color = c.text)
                 val facts = listOfNotNull(movie.durationMs?.let(::runtime), fileSize(sources)).joinToString(" · ")
                 if (facts.isNotEmpty()) Text(facts, style = AppTheme.type.body, color = c.muted)
+                About(movie)
                 Badges(movie.quality)
                 subtitleLine(sources)?.let { Text(it, style = AppTheme.type.caption, color = c.muted) }
                 PlayButtons(
@@ -124,12 +121,7 @@ private fun ShowPage(route: Route.Show, services: AppServices, navigator: Naviga
     LazyColumn(contentPadding = padding) {
         item { PageBar(show?.title.orEmpty(), navigator) }
         if (show == null) return@LazyColumn
-        item {
-            Artwork(
-                show.artworkUrl,
-                Modifier.padding(horizontal = Space.screen).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)),
-            )
-        }
+        item { Picture(show) }
         item {
             Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(show.year?.let { "${show.title} ($it)" } ?: show.title, style = AppTheme.type.display, color = c.text)
@@ -137,6 +129,7 @@ private fun ShowPage(route: Route.Show, services: AppServices, navigator: Naviga
                     "${plural(seasons.size, "season")} · ${plural(episodes.size, "episode")}",
                     style = AppTheme.type.body, color = c.muted,
                 )
+                About(show)
                 if (next != null) {
                     Button(onClick = { navigator.playVideo(next.episode, next.startMs) }) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -159,6 +152,26 @@ private fun ShowPage(route: Route.Show, services: AppServices, navigator: Naviga
         }
         items(inSeason, key = { it.id.value }) { EpisodeRow(it, progress[it.id], services, navigator) }
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
+    }
+}
+
+// TMDB's poster beside its backdrop when matched; the grabbed frame alone otherwise.
+@Composable
+private fun Picture(item: VideoItem) {
+    Row(Modifier.padding(horizontal = Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        item.posterUrl?.let { Artwork(it, Modifier.width(96.dp).aspectRatio(2f / 3f), RoundedCornerShape(8.dp), fallback = item.artworkUrl) }
+        Artwork(
+            wideArtwork(item), Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)), fallback = item.artworkUrl,
+        )
+    }
+}
+
+@Composable
+private fun About(item: VideoItem) {
+    val c = AppTheme.colors
+    item.overview?.let { Text(it, style = AppTheme.type.body, color = c.text) }
+    if (item.cast.isNotEmpty()) {
+        Text("With ${item.cast.take(5).joinToString(", ")}", style = AppTheme.type.caption, color = c.muted)
     }
 }
 
@@ -223,7 +236,7 @@ private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, services: App
         horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
-            Artwork(episode.artworkUrl, Modifier.fillMaxSize())
+            Artwork(wideArtwork(episode), Modifier.fillMaxSize(), fallback = episode.artworkUrl)
             fractionOf(saved, episode.durationMs)?.let { fraction ->
                 LinearProgressIndicator(
                     progress = { fraction },

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.CatalogItem
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -49,6 +50,7 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     val most by remember { library.mostPlayed(MediaKind.Music) }.collectAsState(emptyList())
     val scan by services.scanner.state.collectAsState()
     val scope = rememberCoroutineScope()
+    var folderMessage by remember { mutableStateOf<String?>(null) }
     // Read once each time the page opens, so an album that stops playing leaves the row at
     // the next visit, never under the user's finger.
     var forYou by remember { mutableStateOf(emptyList<SuggestedAlbum>()) }
@@ -75,16 +77,12 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
                     Modifier.padding(top = Space.xl),
                     action = "Add a music folder",
                     onAction = {
-                        scope.launch {
-                            val folder = services.pickFolder() ?: return@launch
-                            withContext(Dispatchers.Default) {
-                                library.addFolder(folder, services.now())
-                                services.scanner.scan()
-                            }
-                        }
+                        folderMessage = null
+                        scope.launch { folderMessage = services.pickAndAddFolder(FolderKind.Music) }
                     },
                 )
             }
+            folderMessage?.let { item { FolderMessage(it) } }
             return@LazyColumn
         }
         item { BrowseChips(navigator) }

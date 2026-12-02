@@ -136,14 +136,22 @@ class NextEpisodesTest {
     }
 
     @Test
-    fun aStreamedEpisodeFollowsTmdbUnlessTheLibraryHoldsTheVeryNextOne() = runTest {
-        // The library holds E1 and E3 under the TMDB show, as files matched to it.
+    fun aStreamedEpisodeFollowsTmdbAndPlaysTheLibrarysFileOfIt() = runTest {
+        // The library holds E1 and E3 under the TMDB show, as files matched to it: E1 doesn't skip to E3.
         library.upsert(Show(TmdbIds.show(20), "Sherlock Holmes"), 1)
         val e3 = Episode(MediaId("local:ep:e3"), "Three", TmdbIds.show(20), 1, 3)
         library.upsert(Episode(MediaId("local:ep:e1"), "One", TmdbIds.show(20), 1, 1), 1)
         library.upsert(e3, 1)
         assertEquals(TmdbIds.episode(20, 1, 2), next.after(streamed(1, 1))?.id)
         assertEquals(e3.id, next.after(streamed(1, 2))?.id)
+    }
+
+    @Test
+    fun aSeasonsLastStreamedEpisodeLeadsToTheNextSeasonsFileOnTheDevice() = runTest {
+        library.upsert(Show(TmdbIds.show(20), "Sherlock Holmes"), 1)
+        val s2e1 = Episode(MediaId("local:ep:s2e1"), "S2 One", TmdbIds.show(20), 2, 1)
+        library.upsert(s2e1, 1)
+        assertEquals(s2e1.id, next.after(streamed(1, 3))?.id)
     }
 
     @Test

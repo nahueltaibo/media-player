@@ -27,22 +27,22 @@ class NextEpisodes(
 ) {
     /** Null after a show's last episode. Blocks on the database and TMDB, so call it off the main thread. */
     suspend fun after(current: Episode): Episode? = guard("find the episode after ${current.id}", null) {
-        val local = episodeAfter(library.episodesOf(current.showId).first(), current)
-        val t = TmdbIds.targetOf(current.id)
-        // A streamed episode follows TMDB's order, unless the library holds the very next one.
-        val adjacent = local != null && local.seasonNumber == current.seasonNumber && local.episodeNumber == current.episodeNumber + 1
-        if (t == null || adjacent) return@guard local
+        val onDevice = library.episodesOf(current.showId).first()
+        val local = episodeAfter(onDevice, current)
+        val t = TmdbIds.targetOf(current.id) ?: return@guard local
         val show = t.tmdbId
         val tmdb = catalog()
         if (resolver?.streams != true || show == null || tmdb == null) return@guard local
-        try {
+        // TMDB says which episode follows a streamed one; the library's file of it plays over a stream.
+        val picked = try {
             fromCatalog(tmdb, show, t.season ?: return@guard local, t.episode ?: return@guard local, current.showTitle)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             log("TMDB didn't say what follows ${current.id}: ${e.message}")
-            local
-        }
+            return@guard local
+        } ?: return@guard null
+        onDevice.firstOrNull { it.seasonNumber == picked.seasonNumber && it.episodeNumber == picked.episodeNumber } ?: picked
     }
 
     /** Finds [next] a source when it streams and has none yet, searching if needed. True when it can play. */

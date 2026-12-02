@@ -138,12 +138,14 @@ class VideoSession(
 
                 override fun onTracksChanged(tracks: Tracks) {
                     this@VideoSession.tracks = tracks
-                    pendingSubtitle?.let(::selectText)
+                    val pending = pendingSubtitle
+                    pending?.let(::selectText)
                     // Kept only until the reloaded item lists its text tracks, so it can't override a later pick.
                     if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) pendingSubtitle = null
                     if (preferredUndecided && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
                         preferredUndecided = false
-                        showPreferred()
+                        // These tracks don't show the pick just applied yet, so it would look free.
+                        if (pending == null) showPreferred()
                     }
                 }
 
@@ -208,6 +210,7 @@ class VideoSession(
     private fun reload(exo: ExoPlayer, item: Playable, select: String?, shown: String?) {
         val file = file ?: return
         pendingSubtitle = select
+        deferredReload = false
         error = null
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
         exo.setMediaItem(mediaItem(item, file, shown), exo.currentPosition)

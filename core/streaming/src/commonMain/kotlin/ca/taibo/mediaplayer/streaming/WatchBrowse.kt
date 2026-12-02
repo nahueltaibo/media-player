@@ -1,0 +1,197 @@
+package ca.taibo.mediaplayer.streaming
+
+import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogRefusedException
+import ca.taibo.mediaplayer.engine.CatalogSupersededException
+import ca.taibo.mediaplayer.engine.EpisodeDetail
+import ca.taibo.mediaplayer.engine.MovieDetail
+import ca.taibo.mediaplayer.engine.SeasonDetail
+import ca.taibo.mediaplayer.engine.ShowDetail
+import ca.taibo.mediaplayer.engine.VideoCatalog
+import ca.taibo.mediaplayer.engine.VideoHit
+import ca.taibo.mediaplayer.engine.VideoKind
+import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.MediaKind
+import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Season
+import ca.taibo.mediaplayer.model.Show
+import ca.taibo.mediaplayer.model.VideoItem
+import kotlinx.coroutines.flow.first
+
+/** A movie or show in Watch search or Trending. */
+sealed interface WatchEntry {
+    val title: String
+    val year: Int?
+    val posterUrl: String?
+
+    /** In the library: it opens the library's page. [item] is a [Movie] or a [Show]. */
+    data class Local(val item: VideoItem) : WatchEntry {
+        override val title get() = item.title
+        override val year get() = (item as? Movie)?.year ?: (item as? Show)?.year
+        override val posterUrl get() = item.posterUrl
+    }
+
+    /** Only in TMDB. */
+    data class Catalog(val hit: VideoHit) : WatchEntry {
+        override val title get() = hit.title
+        override val year get() = hit.year
+        override val posterUrl get() = hit.posterUrl
+    }
+}
+
+/** Search results; [catalogError] says why TMDB's are missing, null when it answered or wasn't asked. */
+data class WatchResults(val entries: List<WatchEntry>, val catalogError: String? = null)
+
+/** A catalog movie's page, with the library's copy when it has one. */
+data class CatalogMoviePage(val detail: MovieDetail, val local: Movie?)
+
+/** A catalog show's page, with the library's copy when it has one. */
+data class CatalogShowPage(val detail: ShowDetail, val local: Show?)
+
+/**
+ * One row of a show page's season: TMDB's episode, the library's, or both. Only rows with
+ * [local] play until streaming can resolve the rest.
+ */
+data class EpisodeEntry(
+    val number: Int,
+    val title: String,
+    val overview: String?,
+    val stillUrl: String?,
+    val runtimeMin: Int?,
+    val local: Episode?,
+)
+
+/**
+ * Search and Trending for the Watch tab: the library first, then TMDB. The library answers
+ * without a network, so search still finds what is on the device when TMDB can't be reached.
+ * Calls block on the network, so call them from a background dispatcher.
+ */
+class WatchBrowse(
+    private val library: MediaLibrary,
+    /** Null while there is no key. */
+    private val catalog: () -> VideoCatalog?,
+) {
+    /**
+     * Library movies and shows matching [query], then TMDB's that aren't in the library.
+     * Throws [CatalogSupersededException] when a newer search replaced this one.
+     */
+    suspend fun search(query: String): WatchResults {
+        val local = localMatches(query)
+        val tmdb = catalog() ?: return WatchResults(local)
+        val hits = try {
+            tmdb.searchVideos(query)
+        } catch (e: CatalogSupersededException) {
+            throw e
+        } catch (_: CatalogRefusedException) {
+            emptyList()
+        } catch (e: CatalogException) {
+            return WatchResults(local, e.message ?: "TMDB can't be reached.")
+        }
+        return WatchResults(merge(local, hits, libraryByTmdb()))
+    }
+
+    /**
+     * This week's most watched, movies and shows taking turns, as library entries where the
+     * library has them. Empty without a key; throws [CatalogException] when TMDB gave neither list.
+     */
+    suspend fun trending(): List<WatchEntry> {
+        val tmdb = catalog() ?: return emptyList()
+        val lists = VideoKind.entries.map { kind -> runCatching { tmdb.trending(kind) } }
+        if (lists.all { it.isFailure }) throw lists.first().exceptionOrNull()!!
+        val owned = libraryByTmdb()
+        return interleave(lists.map { it.getOrDefault(emptyList()) }).map { hit -> entryOf(hit, owned) }
+    }
+
+    /** The library's movie or show for TMDB's [id], if it has one. */
+    suspend fun localFor(kind: VideoKind, id: Long): VideoItem? = libraryByTmdb()[kind to id]
+
+    suspend fun movie(id: Long): CatalogMoviePage {
+        val detail = needCatalog().movie(id)
+        return CatalogMoviePage(detail, localFor(VideoKind.Movie, id) as? Movie)
+    }
+
+    suspend fun show(id: Long): CatalogShowPage {
+        val detail = needCatalog().show(id)
+        return CatalogShowPage(detail, localFor(VideoKind.Show, id) as? Show)
+    }
+
+    fun season(showId: Long, number: Int): SeasonDetail = needCatalog().season(showId, number)
+
+    private fun needCatalog() = catalog() ?: throw CatalogException("Add a TMDB key in Settings to browse movies and shows.")
+
+    private suspend fun localMatches(query: String): List<WatchEntry> {
+        val found = library.search(query, setOf(MediaKind.Video), limit = LOCAL_LIMIT)
+        // An episode or season match stands for its show.
+        val items = found.mapNotNull { item ->
+            when (item) {
+                is Movie, is Show -> item as VideoItem
+                is Episode -> library.item(item.showId) as? Show
+                is Season -> library.item(item.showId) as? Show
+                else -> null
+            }
+        }
+        return items.distinctBy { it.id }.map { WatchEntry.Local(it) }
+    }
+
+    private suspend fun libraryByTmdb(): Map<Pair<VideoKind, Long>, VideoItem> {
+        val movies = library.movies().first().mapNotNull { m -> m.tmdbId?.let { (VideoKind.Movie to it) to m } }
+        val shows = library.shows().first().mapNotNull { s -> s.tmdbId?.let { (VideoKind.Show to it) to s } }
+        return (movies + shows).toMap()
+    }
+
+    companion object {
+        private const val LOCAL_LIMIT = 50L
+
+        /**
+         * [local] first, then the other hits not already listed, by TMDB id within their kind.
+         * A hit the library owns under a title the search missed still comes before TMDB's own.
+         */
+        fun merge(local: List<WatchEntry>, hits: List<VideoHit>, owned: Map<Pair<VideoKind, Long>, VideoItem>): List<WatchEntry> {
+            val seen = local.mapNotNull { (it as? WatchEntry.Local)?.item?.let(::keyOf) }.toMutableSet()
+            val more = hits.filter { seen.add(it.kind to it.id) }.map { entryOf(it, owned) }
+            return local + more.sortedBy { it is WatchEntry.Catalog }
+        }
+
+        fun entryOf(hit: VideoHit, owned: Map<Pair<VideoKind, Long>, VideoItem>): WatchEntry =
+            owned[hit.kind to hit.id]?.let { WatchEntry.Local(it) } ?: WatchEntry.Catalog(hit)
+
+        /** Takes one from each list in turn until all run out. */
+        fun <T> interleave(lists: List<List<T>>): List<T> {
+            val longest = lists.maxOfOrNull { it.size } ?: 0
+            return (0 until longest).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+        }
+
+        private fun keyOf(item: VideoItem): Pair<VideoKind, Long>? {
+            val id = item.tmdbId ?: return null
+            return when (item) {
+                is Movie -> VideoKind.Movie to id
+                is Show -> VideoKind.Show to id
+                else -> null
+            }
+        }
+
+        /**
+         * A season's rows: TMDB's episodes in order, each with the library's file when it has
+         * that number, then any library episodes TMDB doesn't list.
+         */
+        fun seasonEntries(local: List<Episode>, tmdb: SeasonDetail?): List<EpisodeEntry> {
+            val byNumber = local.associateBy { it.episodeNumber }
+            val listed = tmdb?.episodes.orEmpty().map { d -> entryOf(d, byNumber[d.number]) }
+            val numbers = listed.map { it.number }.toSet()
+            val extra = local.filter { it.episodeNumber !in numbers }.sortedBy { it.episodeNumber }.map { e ->
+                EpisodeEntry(e.episodeNumber, e.title, e.overview, e.backdropUrl ?: e.artworkUrl, e.durationMs?.let { (it / 60_000).toInt() }, e)
+            }
+            return listed + extra
+        }
+
+        private fun entryOf(d: EpisodeDetail, local: Episode?) = EpisodeEntry(
+            d.number, d.title, d.overview, d.stillUrl ?: local?.backdropUrl ?: local?.artworkUrl, d.runtimeMin, local,
+        )
+
+        /** Season numbers from the library and TMDB together, specials last. */
+        fun seasonNumbers(local: Collection<Int>, tmdb: ShowDetail?): List<Int> =
+            (local + tmdb?.seasons.orEmpty().filter { it.episodeCount > 0 || it.number in local }.map { it.number })
+                .distinct().sortedWith(compareBy<Int> { it == 0 }.thenBy { it })
+    }
+}

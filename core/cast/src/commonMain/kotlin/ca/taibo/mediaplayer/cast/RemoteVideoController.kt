@@ -69,7 +69,8 @@ class VideoCast(
  * Drives one video on a [Renderer]: forwards the phone's controls, polls the device and tells
  * [VideoCast.listener] what it plays. A device that reports an error or stops, after it started
  * buffering or playing, or that hasn't played within [LOAD_TIMEOUT_MS] of the load, can't play
- * the video: [onGone] runs with a message to show. Every call runs on one lane in [scope].
+ * the video: [onGone] runs with a message to show. An error counts at once, and a device
+ * still buffering isn't timed out. Every call runs on one lane in [scope].
  */
 class RemoteVideoController internal constructor(
     private val renderer: Renderer,
@@ -185,7 +186,8 @@ class RemoteVideoController internal constructor(
                 }
             }
             gone = true
-            if (endSession) runCatching { renderer.stop() }
+            // A device kept for the next video only lets go of this cast's listeners.
+            if (endSession) runCatching { renderer.stop() } else runCatching { renderer.detach() }
         }
         return positionMs to playing
     }
@@ -233,14 +235,15 @@ class RemoteVideoController internal constructor(
                 started = true
                 loaded = true
             }
-            RemoteState.Error -> if (started) return fail(status.error ?: "${device.name} couldn't play this video", endSession = true)
+            RemoteState.Error -> return fail(status.error ?: "${device.name} couldn't play this video", endSession = true)
             // Idle before the load lands is normal; after it started, the device dropped the video.
             RemoteState.Idle -> if (started) {
                 return fail(if (loaded) "${device.name} stopped playing the video" else "${device.name} can't play this video", endSession = true)
             }
             RemoteState.Ended -> loaded = true
         }
-        if (!loaded && sinceLoadMs >= LOAD_TIMEOUT_MS) {
+        // A device still buffering, as on a torrent waiting for peers, is given more time.
+        if (!loaded && status.state != RemoteState.Buffering && sinceLoadMs >= LOAD_TIMEOUT_MS) {
             return fail(status.error ?: "${device.name} can't play this video", endSession = true)
         }
         if (status.state == RemoteState.Playing || status.state == RemoteState.Paused) positionMs = status.positionMs

@@ -93,6 +93,10 @@ private class FakeRenderer(override val device: CastDevice) : Renderer {
     override suspend fun stop() {
         log += "stop"
     }
+
+    override suspend fun detach() {
+        log += "detach"
+    }
 }
 
 private class FakeFinder(private val renderer: FakeRenderer?, device: CastDevice) : DeviceFinder {
@@ -450,5 +454,48 @@ class CastingTest {
         assertIs<VideoCastState.Lost>(casting.videoCast.value)
         assertEquals(Triple(5_000L, false, "this video has no source to cast"), listener.returned.single())
         assertNull(publisher.openedFor)
+    }
+
+    @Test
+    fun aDeviceStillBufferingIsntTimedOut() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        // A cold torrent: the device waits on this phone, which waits on peers.
+        renderer.status = RendererStatus(RemoteState.Buffering, 120_000, null)
+        advanceTimeBy(40_100)
+        assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
+        assertTrue(listener.returned.isEmpty())
+        renderer.status = RendererStatus(RemoteState.Playing, 121_000, 888_000)
+        advanceTimeBy(1_000)
+        assertTrue(listener.states.last().playing)
+    }
+
+    @Test
+    fun anErrorCountsEvenBeforeTheDeviceStarted() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        renderer.status = RendererStatus(RemoteState.Error, 0, null, error = "TV can't play this video")
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(VideoCastState.Lost(tv, "TV can't play this video"), casting.videoCast.value)
+        assertEquals("TV can't play this video", listener.returned.single().third)
+    }
+
+    @Test
+    fun theNextVideoOnTheSameDeviceKeepsItsSession() = runTest {
+        val casting = casting()
+        val first = Listener()
+        casting.castVideo(tv, videoCast(first))
+        runCurrent()
+        val next = Listener()
+        casting.castVideo(tv, videoCast(next, startMs = 0))
+        runCurrent()
+        assertEquals(listOf("load Sintel at 120000 play=true", "detach", "load Sintel at 0 play=true"), renderer.log)
+        assertTrue(first.returned.isEmpty())
+        assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
     }
 }

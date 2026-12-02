@@ -262,6 +262,8 @@ class GoogleCastRenderer(
         return true
     }
 
+    override suspend fun detach() = main { session.remoteMediaClient?.unregisterCallback(errors); Unit }
+
     override suspend fun stop() = main {
         session.remoteMediaClient?.unregisterCallback(errors)
         cast.sessionManager.endCurrentSession(true)

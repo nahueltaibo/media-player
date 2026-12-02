@@ -133,6 +133,10 @@ class VideoSession(
     private var notice: String? = null
     private var noticeJob: Job? = null
 
+    // What the cast was started with: the subtitles served, and where the phone was then.
+    private var castSent: List<SubtitleSource> = emptyList()
+    private var castStartMs = 0L
+
     // Stopped from the notification, likely with the phone in a pocket: the video waits here, paused.
     private var returnPaused = false
 
@@ -205,6 +209,8 @@ class VideoSession(
             exo.prepare()
             _player.value = exo
             if (device != null) {
+                // The old video's controller is gone: late subtitles wait for the new one.
+                remote = null
                 castText = null
                 castAudio = null
                 lastRemote = RemoteVideoState(startMs, item.durationMs, playing = true, buffering = true, ended = false)
@@ -241,6 +247,8 @@ class VideoSession(
         val gen = ++castGen
         castDevice = device
         val subtitles = castSubtitles()
+        castSent = subtitles
+        castStartMs = startMs
         val shown = castText?.takeIf { key -> subtitles.any { it.id == key } }
         cast.castVideo(device, VideoCast(item.id, videoMeta(item), subtitles, startMs, play, shown, listener(gen)))
     }
@@ -276,6 +284,18 @@ class VideoSession(
         remote = controller
         castMedia = media
         receiverTracks = emptyList()
+        // The phone played on while the device connected: the device catches up to it.
+        val exo = _player.value
+        if (!onDevice && exo != null && exo.isPlaying && kotlin.math.abs(exo.currentPosition - castStartMs) > CATCH_UP_MS) {
+            controller.seekTo(exo.currentPosition)
+            lastRemote = lastRemote?.copy(positionMs = exo.currentPosition)
+        }
+        // Subtitles that arrived while it connected.
+        val subtitles = castSubtitles()
+        if (subtitles != castSent) {
+            castSent = subtitles
+            controller.updateSubtitles(subtitles)
+        }
         // Set first: pausing reports to refresh(), which must leave the mirrored state alone.
         onDevice = true
         ticker?.cancel()
@@ -323,6 +343,8 @@ class VideoSession(
 
     private fun resetCast() {
         VideoCastService.stop(context)
+        VideoCastService.onStop = null
+        castSent = emptyList()
         castDevice = null
         onDevice = false
         remote = null
@@ -741,6 +763,7 @@ class VideoSession(
         const val TICK_MS = 500L
         const val HANDOFF_WAIT_MS = 3_000L
         const val NOTICE_MS = 8_000L
+        const val CATCH_UP_MS = 1_500L
         val movieAudio: AudioAttributes =
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     }

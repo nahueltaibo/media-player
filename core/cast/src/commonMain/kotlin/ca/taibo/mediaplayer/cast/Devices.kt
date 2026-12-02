@@ -119,6 +119,9 @@ interface Renderer {
 
     /** Stops playback and ends the session. */
     suspend fun stop()
+
+    /** Lets go of the session without stopping it, as when the next video takes the device. */
+    suspend fun detach() = Unit
 }
 
 /** Finds devices of one kind and connects to them. */

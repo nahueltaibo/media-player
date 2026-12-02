@@ -119,6 +119,7 @@ class VideoCastService : Service() {
         }
 
         fun stop(context: Context) {
+            onStop = null
             if (!running) return
             running = false
             context.stopService(Intent(context, VideoCastService::class.java))

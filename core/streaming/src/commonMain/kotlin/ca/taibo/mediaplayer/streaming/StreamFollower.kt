@@ -18,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 
 /**
  * Keeps the engine in step with the player: the streamed track's pieces at the playhead come
@@ -40,7 +41,12 @@ class StreamFollower(
     private var playing: Pending? = null
 
     // What plays, streamed or from a file: eviction must never delete it mid-play.
+    @Volatile
     private var current: MediaId? = null
+
+    /** What plays now, streamed or from a file. */
+    fun playingItem(): MediaId? = current
+
     private val pending = linkedMapOf<MediaId, Pending>()
     private val failedAt = mutableMapOf<MediaId, Long>()
     private var waitingSince: Long? = null

@@ -438,6 +438,65 @@ class VideoStreamsTest {
         assertTrue(sources.playable(id) is Playable.Local)
     }
 
+    private var playingNow: MediaId? = null
+    private val cache = MediaCache(library, engine, files, { clock })
+    private val evicting = StreamingVideoResolver(
+        library, engine, sources, { catalog }, { clock }, allowed, opening = EmptyCoroutineContext,
+        evict = { cache.forget(it, playingNow) },
+    )
+
+    private fun cached(id: MediaId): String {
+        val path = "/cache/${id.value}"
+        files.files[path] = 100
+        library.addSource(id, StoredSource(MediaSource.CachedFile(path), 100, pinned = false, addedAtMs = clock))
+        return path
+    }
+
+    @Test
+    fun anotherVersionReplacesTheCachedFileOfTheOldOne() = runTest {
+        engine.byQuery["Night of the Living Dead 1968"] = listOf(
+            hit("Night of the Living Dead 1968 1080p", "magnet:a", seeders = 90),
+            hit("Night of the Living Dead 1968 720p", "magnet:b"),
+        )
+        engine.torrentsByLink["magnet:a"] = TorrentInfo("a", "x", listOf(video(0, "Night of the Living Dead.mkv")))
+        engine.torrentsByLink["magnet:b"] = TorrentInfo("b", "y", listOf(video(0, "Night of the Living Dead.mkv")))
+        evicting.resolve(movie)
+        val old = cached(TmdbIds.movie(10))
+        assertEquals(VideoAvailability.Downloaded, evicting.known(movie))
+        // Retry search landing on the same torrent keeps the cached copy.
+        evicting.retry(movie)
+        assertEquals(VideoAvailability.Downloaded, evicting.known(movie))
+
+        assertNull(evicting.choose(movie, "magnet:b"))
+
+        assertEquals(VideoAvailability.ReadyToStream, evicting.known(movie))
+        assertEquals(Playable.Stream("b", 0), sources.playable(TmdbIds.movie(10)))
+        assertFalse(files.exists(old))
+    }
+
+    @Test
+    fun aPackChosenByHandDropsEachMovedEpisodesCacheButNotThePlayingFileYet() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack", seeders = 90),
+            hit("Sherlock Holmes Season 1 720p", "magnet:pack2"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:pack2"] = pack.copy(infoHash = "pack2")
+        evicting.resolve(episode(2))
+        val first = cached(TmdbIds.episode(20, 1, 1))
+        val third = cached(TmdbIds.episode(20, 1, 3))
+        playingNow = TmdbIds.episode(20, 1, 3)
+
+        assertNull(evicting.choose(episode(3), "magnet:pack2"))
+
+        for (n in 1..3) assertEquals(VideoAvailability.ReadyToStream, evicting.known(episode(n)))
+        assertFalse(files.exists(first))
+        // Still being read by the player; gone once something else plays.
+        assertTrue(files.exists(third))
+        cache.enforce(playing = TmdbIds.episode(20, 1, 1), playingHash = null)
+        assertFalse(files.exists(third))
+    }
+
     @Test
     fun tmdbIdsRoundTrip() {
         assertEquals(VideoTarget(20, null, 1, 2), TmdbIds.targetOf(TmdbIds.episode(20, 1, 2)))

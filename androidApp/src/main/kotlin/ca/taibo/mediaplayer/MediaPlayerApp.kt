@@ -172,6 +172,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             videos = StreamingVideoResolver(
                 library, engine, sources, tmdb::catalog, System::currentTimeMillis, allowed, follower::busyHashes,
                 log = { Log.i("VideoResolver", it) },
+                evict = { cache.forget(it, follower.playingItem()) },
             )
             videoResolver = videos
             streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)

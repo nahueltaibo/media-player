@@ -110,6 +110,8 @@ class StreamingVideoResolver(
     /** Torrents playing or downloading, which background clean-up leaves. */
     private val busy: suspend () -> Set<String> = { emptySet() },
     private val log: (String) -> Unit = {},
+    /** Drops an item's cached file once it moves to another torrent, so the new one plays. */
+    private val evict: (MediaId) -> Unit = {},
     private val opening: CoroutineContext = Dispatchers.IO,
 ) : VideoResolver, StreamFallback {
     private val files = LibraryVideoResolver(library)
@@ -491,6 +493,8 @@ class StreamingVideoResolver(
                 // A pack leaves other episodes on another torrent, as one picked by hand, unless it stalled.
                 if (!byHand && item != wanted && old.any { it.infoHash != hash && it.infoHash !in stalled }) continue
                 old.forEach { library.removeSource(item, it) }
+                // A cached copy of another torrent's file would keep winning over the new choice.
+                if (old.none { it.infoHash == hash }) evict(item)
                 val size = fit.info.files.firstOrNull { it.index == file }?.sizeBytes
                 library.addSource(item, StoredSource(MediaSource.TorrentFile(hash, file), size, false, at))
                 library.saveFinding(item, Finding(true, hash, at))

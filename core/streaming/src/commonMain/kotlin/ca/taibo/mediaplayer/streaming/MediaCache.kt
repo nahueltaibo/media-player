@@ -33,7 +33,25 @@ class MediaCache(
      * Deletes every cached file that isn't pinned or playing, and every torrent but the
      * playing one. Tracks stream again from their torrents when next played.
      */
+    /**
+     * Forgets [id]'s cached file, as when the user moved it to another torrent: it streams the new
+     * one next. A file playing now is deleted at the next [enforce] once it isn't.
+     */
+    fun forget(id: MediaId, playing: MediaId?) {
+        for (cached in library.sources(id).map { it.source }.filterIsInstance<MediaSource.CachedFile>()) {
+            library.removeSource(id, cached)
+            if (id == playing) orphans[cached.path] = id else files.delete(cached.path)
+            log("Dropped $id's cached file for another version")
+        }
+    }
+
+    private val orphans = mutableMapOf<String, MediaId>()
+
     fun clear(playing: MediaId?, playingHash: String?) {
+        orphans.filterValues { it != playing }.keys.forEach {
+            files.delete(it)
+            orphans.remove(it)
+        }
         for (hash in streaming.torrents()) {
             if (hash != playingHash) runCatching { streaming.remove(hash) }
         }
@@ -72,6 +90,10 @@ class MediaCache(
         val inUse = library.torrentsInUse()
         for (hash in streaming.torrents()) {
             if (hash != playingHash && hash !in inUse && hash !in keep) runCatching { streaming.remove(hash) }
+        }
+        orphans.filterValues { it != playing }.keys.forEach {
+            files.delete(it)
+            orphans.remove(it)
         }
         var used = usedBytes()
         if (used <= limitBytes) return

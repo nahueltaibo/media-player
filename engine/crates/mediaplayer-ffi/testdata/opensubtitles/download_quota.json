@@ -1,0 +1,10 @@
+{
+  "requests": 101,
+  "remaining": -1,
+  "message": "You have downloaded your allowed 100 subtitles for 24h.Your quota will be renewed in 07 hours and 23 minutes (2026-12-03 00:00:00 UTC) ts=1796176122 ",
+  "reset_time": "07 hours and 23 minutes",
+  "reset_time_utc": "2026-12-03T00:00:00.000Z",
+  "uk": "app_ud_0",
+  "uid": 2,
+  "ts": 1796176122
+}

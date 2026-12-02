@@ -25,7 +25,8 @@ sealed interface ScanState {
 
     data class Scanning(val read: Int, val toRead: Int) : ScanState
 
-    data class Done(val added: Int, val removed: Int, val failed: Int, val elapsedMs: Long) : ScanState
+    /** [unreachable] counts folders that couldn't be listed, such as on a removed SD card. */
+    data class Done(val added: Int, val removed: Int, val failed: Int, val elapsedMs: Long, val unreachable: Int = 0) : ScanState
 }
 
 /**
@@ -59,9 +60,10 @@ class LibraryScanner(
         var added = 0
         var removed = 0
         var failed = 0
+        var unreachable = 0
         val work = library.folderList().map { folder ->
             val known = library.scannedFiles(folder).associateBy { it.uri }
-            val found = runCatching { folders.audioFiles(folder) }.getOrElse { emptyList() }
+            val found = runCatching { folders.audioFiles(folder) }.getOrElse { unreachable++; emptyList() }
                 .filter { !it.isVideo || video != null }
             val changed = found.filter { file ->
                 val seen = known[file.uri]
@@ -104,13 +106,14 @@ class LibraryScanner(
             if (videos.isNotEmpty()) {
                 val ids = library.scannedFiles(w.folder).associate { it.uri to it.trackId }
                 val stale = videos.mapNotNull { v -> ids[v.uri]?.let { it to v.subtitles } }.filter { (id, paths) ->
-                    library.sources(id).mapNotNull { (it.source as? MediaSource.Subtitle)?.path }.toSet() != paths.toSet()
+                    library.sources(id).mapNotNull { (it.source as? MediaSource.Subtitle)?.takeUnless { s -> s.online }?.path }
+                        .toSet() != paths.toSet()
                 }
                 if (stale.isNotEmpty()) library.batch { stale.forEach { (id, paths) -> library.setSubtitles(id, paths, now()) } }
             }
         }
         library.pruneOrphans()
-        return ScanState.Done(added, removed, failed, now() - started).also { _state.value = it }
+        return ScanState.Done(added, removed, failed, now() - started, unreachable).also { _state.value = it }
     }
 
     private fun readVideo(file: AudioFile, reader: VideoReader): Entry.Video {

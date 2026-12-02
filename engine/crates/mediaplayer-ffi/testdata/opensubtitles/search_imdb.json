@@ -1,0 +1,144 @@
+{
+  "total_pages": 3,
+  "total_count": 129,
+  "per_page": 50,
+  "page": 1,
+  "data": [
+    {
+      "id": "11763597",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "11763597",
+        "language": "es",
+        "download_count": 126,
+        "hearing_impaired": false,
+        "hd": true,
+        "fps": 0.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2026-07-19T06:39:55Z",
+        "release": "The Matrix (1999) Bluray-1080p Proper.es.srt",
+        "feature_details": {
+          "feature_id": 646193,
+          "feature_type": "Movie",
+          "year": 1999,
+          "title": "The Matrix",
+          "movie_name": "1999 - The Matrix",
+          "imdb_id": 133093,
+          "tmdb_id": 603
+        },
+        "url": "https://www.opensubtitles.com/es/subtitles/13915581-the-matrix-1999-bluray-1080p-proper-es-srt",
+        "files": [
+          {
+            "file_id": 12672925,
+            "cd_number": 1,
+            "file_name": "The Matrix (1999) Bluray-1080p Proper.es"
+          }
+        ]
+      }
+    },
+    {
+      "id": "11738851",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "11738851",
+        "language": "en",
+        "download_count": 331,
+        "hearing_impaired": false,
+        "hd": false,
+        "fps": 0.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2026-07-04T01:54:01Z",
+        "release": "The Matrix",
+        "feature_details": {
+          "feature_id": 646193,
+          "feature_type": "Movie",
+          "year": 1999,
+          "title": "The Matrix",
+          "movie_name": "1999 - The Matrix",
+          "imdb_id": 133093,
+          "tmdb_id": 603
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/13878916-the-matrix",
+        "files": [
+          {
+            "file_id": 12648616,
+            "cd_number": 1,
+            "file_name": "The Matrix (1999)-en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "11723047",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "11723047",
+        "language": "en",
+        "download_count": 201,
+        "hearing_impaired": false,
+        "hd": false,
+        "fps": 29.97,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2026-06-23T04:04:44Z",
+        "release": "Matrix (1999) DVD.US.Retail",
+        "feature_details": {
+          "feature_id": 646193,
+          "feature_type": "Movie",
+          "year": 1999,
+          "title": "The Matrix",
+          "movie_name": "1999 - The Matrix",
+          "imdb_id": 133093,
+          "tmdb_id": 603
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/matrix-1999-dvd-us-retail",
+        "files": [
+          {
+            "file_id": 12632589,
+            "cd_number": 1,
+            "file_name": "Matrix (1999) DVD.US"
+          }
+        ]
+      }
+    },
+    {
+      "id": "10691024",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "10691024",
+        "language": "en",
+        "download_count": 431,
+        "hearing_impaired": true,
+        "hd": false,
+        "fps": 0.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2025-10-25T18:44:15Z",
+        "release": "The.Matrix.1999.Tubi.CC",
+        "feature_details": {
+          "feature_id": 646193,
+          "feature_type": "Movie",
+          "year": 1999,
+          "title": "The Matrix",
+          "movie_name": "1999 - The Matrix",
+          "imdb_id": 133093,
+          "tmdb_id": 603
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/the-matrix-1999-tubi-cc",
+        "files": [
+          {
+            "file_id": 11595299,
+            "cd_number": 1,
+            "file_name": "The.Matrix.1999.Tubi.CC.en"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -11,11 +11,13 @@ import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.OnlineSubtitles
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamRules
+import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.streaming.TmdbAccess
 import ca.taibo.mediaplayer.streaming.VideoResolver
 
@@ -45,6 +47,10 @@ class AppServices(
     val tmdb: TmdbAccess? = null,
     /** Says whether movies and episodes play; null knows only the library's files. */
     val videoResolver: VideoResolver? = null,
+    /** The languages to search subtitles in, for Settings; null where videos don't play. */
+    val subtitleLanguages: SubtitleLanguages? = null,
+    /** Finds and downloads subtitles in the player; null without an OpenSubtitles key. */
+    val subtitles: OnlineSubtitles? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

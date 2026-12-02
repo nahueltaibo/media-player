@@ -13,6 +13,10 @@ import ca.taibo.mediaplayer.engine.ffi.ListenBrainz
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
 import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
+import ca.taibo.mediaplayer.engine.ffi.OpenSubtitles
+import ca.taibo.mediaplayer.engine.ffi.SubtitleException as FfiSubtitleException
+import ca.taibo.mediaplayer.engine.ffi.SubtitleQuery as FfiSubtitleQuery
+import ca.taibo.mediaplayer.engine.ffi.opensubtitlesHash
 import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.engine.ffi.checkWireguard as ffiCheckWireguard
 import ca.taibo.mediaplayer.engine.ffi.TorrentFile
@@ -258,6 +262,48 @@ actual fun openVideoCatalog(apiKey: String, cacheDir: String?): VideoCatalog = t
 } catch (e: Throwable) {
     throw EngineUnavailableException(e)
 }
+
+private class NativeSubtitleSearch(private val client: OpenSubtitles) : SubtitleSearch {
+    override fun search(query: SubtitleQuery) = subtitleCall {
+        val q = FfiSubtitleQuery(
+            query.fileHash, query.imdbId, query.season?.toUInt(), query.episode?.toUInt(), query.title, query.year,
+            query.languages,
+        )
+        client.search(q).map {
+            SubtitleHit(
+                it.fileId.toLong(), it.language, it.release, it.downloadCount.toLong(), it.hashMatch, it.hearingImpaired,
+                it.machineTranslated,
+            )
+        }
+    }
+
+    override fun download(fileId: Long, dest: String) = subtitleCall {
+        val done = client.download(fileId.toULong(), dest)
+        SubtitleDownload(done.remaining, done.resetTime)
+    }
+}
+
+private fun <T> subtitleCall(block: () -> T): T = try {
+    block()
+} catch (e: FfiSubtitleException) {
+    throw when (e) {
+        is FfiSubtitleException.Refused -> CatalogRefusedException(e.reason)
+        is FfiSubtitleException.KeyRefused -> CatalogKeyException(e.reason)
+        is FfiSubtitleException.Failed -> CatalogException(e.reason)
+        is FfiSubtitleException.QuotaExhausted -> SubtitleQuotaException(e.reason, e.resetTime)
+    }
+}
+
+actual fun openSubtitleSearch(apiKey: String): SubtitleSearch = try {
+    NativeSubtitleSearch(subtitleCall { OpenSubtitles(apiKey) })
+} catch (e: CatalogException) {
+    throw e
+} catch (e: Throwable) {
+    throw EngineUnavailableException(e)
+}
+
+actual fun subtitleHash(size: Long, head: ByteArray, tail: ByteArray): String? =
+    if (size < 0) null else opensubtitlesHash(size.toULong(), head, tail)
 
 // Without ListenBrainz only similar artists go missing, so its failure stays here.
 private fun similarArtists(cacheDir: String?): ((String) -> List<SimilarArtist>)? =

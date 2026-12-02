@@ -95,12 +95,13 @@ jobs:
             echo "::warning::SIGNING_KEYSTORE_BASE64 isn't set, so the release is signed with a throwaway debug key."
           fi
 
-      # Without the secret the APK builds with the video catalog off.
+      # Without the secrets the APK builds with the video catalog and online subtitles off.
       - name: Build APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
         run: ./gradlew :androidApp:assembleRelease
 
       - name: Name the APK

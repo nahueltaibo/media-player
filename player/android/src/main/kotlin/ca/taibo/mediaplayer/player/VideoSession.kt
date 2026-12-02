@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -10,8 +11,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.db.MediaLibrary
@@ -65,12 +71,14 @@ class VideoSession(
     // The open in progress: it suspends for the cast handoff and the database, and close() cancels it.
     private var playJob: Job? = null
 
+    // A subtitle file to select once the reloaded item lists its track.
+    private var pendingSubtitle: String? = null
+
     override fun play(item: Playable, startMs: Long) {
         playJob?.cancel()
         playJob = scope.launch {
             stopMusic()
-            val sources = withContext(Dispatchers.Default) { library.sources(item.id).map { it.source } }
-            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }
+            val (file, subtitles) = playableSources(item)
             release()
             this@VideoSession.item = item
             error = null
@@ -78,13 +86,8 @@ class VideoSession(
                 _state.value = VideoState(item, error = "This video's file is missing.")
                 return@launch
             }
-            val subtitles = sources.filterIsInstance<MediaSource.Subtitle>().map(::subtitleOf)
-            val media = MediaItem.Builder().setUri(uriOf(file.path)).setMediaId(item.id.value)
-                .setSubtitleConfigurations(subtitles).build()
-            // FFmpeg first, since phones rarely decode DTS or TrueHD and some lack AC-3.
-            val renderers = DefaultRenderersFactory(context)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            val exo = ExoPlayer.Builder(context, renderers)
+            val media = mediaItem(item, file, subtitles, shown = null)
+            val exo = playerBuilder()
                 .setAudioAttributes(movieAudio, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(item.profile.skipBackMs)
@@ -95,6 +98,7 @@ class VideoSession(
 
                 override fun onTracksChanged(tracks: Tracks) {
                     this@VideoSession.tracks = tracks
+                    pendingSubtitle?.let { path -> if (selectFile(path)) pendingSubtitle = null }
                 }
 
                 override fun onPlayerError(e: PlaybackException) {
@@ -151,6 +155,21 @@ class VideoSession(
         exo.trackSelectionParameters = builder.build()
     }
 
+    override suspend fun showSubtitle(path: String): Boolean = withContext(Dispatchers.Main) {
+        val current = item ?: return@withContext false
+        val (file, subtitles) = playableSources(current)
+        val exo = _player.value
+        // The video may have closed or changed while the sources loaded.
+        if (exo == null || item != current || file == null || subtitles.none { it.path == path }) return@withContext false
+        pendingSubtitle = path
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
+        // Media3 takes subtitle files only with the item, so it reloads where it is.
+        exo.setMediaItem(mediaItem(current, file, subtitles, shown = path), exo.currentPosition)
+        exo.prepare()
+        true
+    }
+
     override fun close() {
         playJob?.cancel()
         scope.launch {
@@ -162,6 +181,7 @@ class VideoSession(
     }
 
     private fun release() {
+        pendingSubtitle = null
         ticker?.cancel()
         _player.value?.release()
         _player.value = null
@@ -222,12 +242,62 @@ class VideoSession(
         return group to i
     }
 
-    private fun subtitleOf(s: MediaSource.Subtitle): MediaItem.SubtitleConfiguration =
+    /** The video's file and the subtitles it can show, read off the main thread. */
+    private suspend fun playableSources(item: Playable): Pair<MediaSource.UserFile?, List<MediaSource.Subtitle>> =
+        withContext(Dispatchers.IO) {
+            val sources = library.sources(item.id).map { it.source }
+            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }
+            // A downloaded file deleted since, as by clearing app data, is left out.
+            file to sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
+        }
+
+    private fun mediaItem(item: Playable, file: MediaSource.UserFile, subtitles: List<MediaSource.Subtitle>, shown: String?): MediaItem {
+        return MediaItem.Builder().setUri(uriOf(file.path)).setMediaId(item.id.value)
+            .setSubtitleConfigurations(subtitles.map { subtitleOf(it, it.path == shown) }).build()
+    }
+
+    private fun subtitleOf(s: MediaSource.Subtitle, shown: Boolean): MediaItem.SubtitleConfiguration =
         MediaItem.SubtitleConfiguration.Builder(uriOf(s.path))
+            .setId(s.path)
             .setMimeType(if (s.path.lowercase().endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
             .setLanguage(s.language)
-            .setLabel("File")
+            .setLabel(if (s.online) "Online" else "File")
+            .setSelectionFlags(if (shown) C.SELECTION_FLAG_DEFAULT else 0)
             .build()
+
+    /** Selects the text track read from the file at [path]; false until the player lists it. */
+    private fun selectFile(path: String): Boolean {
+        val exo = _player.value ?: return false
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            val index = (0 until group.length).firstOrNull { group.getTrackFormat(it).id?.endsWith(path) == true } ?: continue
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+            return true
+        }
+        return false
+    }
+
+    // FFmpeg first, since phones rarely decode DTS or TrueHD and some lack AC-3. Subtitles decode
+    // whole: parsed while extracting, a cue a seek lands inside never shows.
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun playerBuilder(): ExoPlayer.Builder {
+        val renderers = object : DefaultRenderersFactory(context) {
+            override fun buildTextRenderers(
+                context: Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) {
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+                out.filterIsInstance<TextRenderer>().forEach { it.experimentalSetLegacyDecodingEnabled(true) }
+            }
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val sources = DefaultMediaSourceFactory(context).experimentalParseSubtitlesDuringExtraction(false)
+        return ExoPlayer.Builder(context, renderers, sources)
+    }
 
     private fun uriOf(path: String): Uri = if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path)
 

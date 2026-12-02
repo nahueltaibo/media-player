@@ -43,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,17 +51,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.engine.SubtitleHit
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.episodeAfter
+import ca.taibo.mediaplayer.streaming.OnlineSubtitles
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -129,7 +135,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                 Text("Next episode")
             }
         }
-        if (menu) TrackMenu(item, video, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
+        if (menu) TrackMenu(item, video, services.subtitles, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
         state.error?.let {
             Text(
                 it, color = Color.White, style = AppTheme.type.body,
@@ -201,9 +207,9 @@ private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator,
     }
 }
 
-/** Audio tracks, subtitles (embedded and sidecar files) and speeds, in a panel over the picture. */
+/** Audio tracks, subtitles (embedded, sidecar files and downloaded) and speeds, in a panel over the picture. */
 @Composable
-private fun TrackMenu(item: Playable, video: VideoPlayback, onClose: () -> Unit, modifier: Modifier) {
+private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtitles?, onClose: () -> Unit, modifier: Modifier) {
     val state by video.state.collectAsState()
     Column(
         modifier.fillMaxHeight().width(300.dp).background(Color.Black.copy(alpha = 0.85f))
@@ -220,8 +226,102 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, onClose: () -> Unit,
         MenuSection("Subtitles")
         MenuOption("Off", state.subtitleTracks.none { it.selected }) { video.selectSubtitle(null) }
         state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected) { video.selectSubtitle(t.id) } }
+        online?.let { SearchOnline(item, it, video) }
         MenuSection("Speed")
         item.profile.speedChoices.forEach { s -> MenuOption(speedLabel(s), state.speed == s) { video.setSpeed(s) } }
+    }
+}
+
+private sealed interface Online {
+    data object Idle : Online
+
+    data object Searching : Online
+
+    data class Found(val hits: List<SubtitleHit>, val downloading: SubtitleHit? = null) : Online
+}
+
+/**
+ * "Search online…": subtitles from OpenSubtitles, by this file's hash first. The one picked is
+ * downloaded and shown. Problems, a spent quota among them, show as a line here, not a dialog.
+ */
+@Composable
+private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: VideoPlayback) {
+    var state by remember(item) { mutableStateOf<Online>(Online.Idle) }
+    var message by remember(item) { mutableStateOf(subtitles.quotaOut) }
+    val scope = rememberCoroutineScope()
+    fun search() = scope.launch {
+        state = Online.Searching
+        message = null
+        state = attempt { subtitles.search(item) }.fold(
+            onSuccess = {
+                if (it.isEmpty()) message = "OpenSubtitles has nothing for this video in your languages."
+                Online.Found(it)
+            },
+            onFailure = {
+                message = it.message ?: "The search didn't work."
+                Online.Idle
+            },
+        )
+    }
+    fun download(found: Online.Found, hit: SubtitleHit) = scope.launch {
+        state = found.copy(downloading = hit)
+        message = null
+        message = attempt { subtitles.download(item, hit) }.fold(
+            onSuccess = { done ->
+                val language = languageName(done.language)
+                val added = if (video.showSubtitle(done.path)) "$language added." else "$language saved; it shows next time the video plays."
+                val left = subtitles.quotaOut ?: if (done.remaining in 1..10) "${done.remaining} downloads left today." else null
+                listOfNotNull(added, left).joinToString(" ")
+            },
+            onFailure = { it.message ?: "The download didn't work." },
+        )
+        state = found.copy(downloading = null)
+    }
+
+    when (val s = state) {
+        Online.Idle -> MenuOption("Search online…", selected = false) { search() }
+        Online.Searching -> Row(Modifier.padding(vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+            Text("Searching OpenSubtitles…", color = Color.White, style = AppTheme.type.body, modifier = Modifier.padding(start = Space.s))
+        }
+        is Online.Found -> {
+            if (s.hits.isNotEmpty()) MenuSection("Online")
+            s.hits.forEach { hit -> OnlineHit(hit, downloading = s.downloading == hit, enabled = s.downloading == null) { download(s, hit) } }
+        }
+    }
+    message?.let { Text(it, color = Color.White.copy(alpha = 0.8f), style = AppTheme.type.caption, modifier = Modifier.padding(vertical = Space.xs)) }
+}
+
+/** Runs [block] off the main thread; a failure comes back as a result, but cancellation still cancels. */
+private suspend fun <T> attempt(block: () -> T): Result<T> = try {
+    Result.success(withContext(Dispatchers.IO) { block() })
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
+}
+
+@Composable
+private fun OnlineHit(hit: SubtitleHit, downloading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp)) {
+            if (downloading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+        }
+        Column {
+            val notes = listOfNotNull(
+                "in sync".takeIf { hit.hashMatch },
+                "for the hard of hearing".takeIf { hit.hearingImpaired },
+                "machine translated".takeIf { hit.machineTranslated },
+            )
+            Text((listOf(languageName(hit.language)) + notes).joinToString(" · "), color = Color.White, style = AppTheme.type.body)
+            Text(
+                "${hit.release} · ${hit.downloadCount} downloads", color = Color.White.copy(alpha = 0.7f),
+                style = AppTheme.type.caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -1,5 +1,5 @@
--- Where an item's bytes are. kind is user, cache, torrent or remote; location is a path, an info
--- hash or a URL. Cache rows carry what the size limit needs to evict least recently played first.
+-- Where an item's bytes are. kind is user, cache, torrent, remote, subtitle or subtitle_online;
+-- location is a path, an info hash or a URL. Cache rows carry what the size limit needs to evict least recently played first.
 CREATE TABLE source (
     item_id TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -99,3 +99,6 @@ VALUES (:id, 0, (SELECT duration_ms FROM item WHERE id = :id), :played, :now);
 
 removeSourcesOfKind:
 DELETE FROM source WHERE item_id = ? AND kind = ?;
+
+locationsOfKind:
+SELECT location FROM source WHERE kind = ?;

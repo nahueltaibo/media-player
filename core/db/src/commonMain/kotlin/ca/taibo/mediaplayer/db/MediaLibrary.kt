@@ -193,6 +193,7 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun remove(id: MediaId) = db.transaction {
         media.deleteItem(id.value)
         media.deleteChapters(id.value)
+        playback.removeSourcesOf(id.value)
     }
 
     /**
@@ -318,6 +319,7 @@ class MediaLibrary(private val db: MediaDatabase) {
             "cache" -> MediaSource.CachedFile(it.location)
             "torrent" -> MediaSource.TorrentFile(it.location, it.file_index?.toInt() ?: 0)
             SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location)
+            ONLINE_SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location, online = true)
             else -> MediaSource.Remote(it.location)
         }
         StoredSource(source, it.size_bytes, it.pinned != 0L, it.added_at)
@@ -328,7 +330,10 @@ class MediaLibrary(private val db: MediaDatabase) {
         playback.removeSource(id.value, kind, location)
     }
 
-    /** Replaces [id]'s subtitle sources with [paths]. */
+    /** Paths of every downloaded subtitle a video still lists. */
+    fun downloadedSubtitles(): Set<String> = playback.locationsOfKind(ONLINE_SUBTITLE_SOURCE).executeAsList().toSet()
+
+    /** Replaces [id]'s sidecar subtitle sources with [paths]; downloaded ones stay. */
     fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long) = db.transaction {
         playback.removeSourcesOfKind(id.value, SUBTITLE_SOURCE)
         paths.forEach { addSource(id, StoredSource(MediaSource.Subtitle(it), null, pinned = false, nowMs)) }
@@ -673,7 +678,7 @@ class MediaLibrary(private val db: MediaDatabase) {
         is MediaSource.CachedFile -> Triple("cache", path, null)
         is MediaSource.TorrentFile -> Triple("torrent", infoHash, fileIndex.toLong())
         is MediaSource.Remote -> Triple("remote", url, null)
-        is MediaSource.Subtitle -> Triple(SUBTITLE_SOURCE, path, null)
+        is MediaSource.Subtitle -> Triple(if (online) ONLINE_SUBTITLE_SOURCE else SUBTITLE_SOURCE, path, null)
     }
 
     private fun Item.toItem(): CatalogItem {
@@ -727,6 +732,7 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val PODCAST_EPISODE = "podcast_episode"
         const val BOOK = "book"
         const val SUBTITLE_SOURCE = "subtitle"
+        const val ONLINE_SUBTITLE_SOURCE = "subtitle_online"
 
         fun rowKindsOf(kind: MediaKind) = when (kind) {
             MediaKind.Music -> listOf(ARTIST, ALBUM, TRACK)

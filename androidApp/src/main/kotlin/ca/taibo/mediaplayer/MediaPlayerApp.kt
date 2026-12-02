@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.cast.DlnaFinder
@@ -8,8 +9,10 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.openSubtitleSearch
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
+import ca.taibo.mediaplayer.engine.subtitleHash
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.RetrieverTagReader
@@ -29,16 +32,22 @@ import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.Discovery
 import ca.taibo.mediaplayer.streaming.DiscoveryLog
 import ca.taibo.mediaplayer.streaming.FileCache
+import ca.taibo.mediaplayer.streaming.FileSample
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.OnlineSubtitles
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
+import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.streaming.TmdbAccess
 import ca.taibo.mediaplayer.streaming.VideoMatcher
+import ca.taibo.mediaplayer.streaming.pruneSubtitleFiles
+import ca.taibo.mediaplayer.streaming.sampleChannel
+import ca.taibo.mediaplayer.streaming.sampleFile
 import ca.taibo.mediaplayer.ui.app.StreamingServices
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +58,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileInputStream
+import java.util.Locale
 
 /** Holds what outlives an activity: the library, the scanner and the player. */
 class MediaPlayerApp : Application(), LibraryHost {
@@ -77,6 +88,11 @@ class MediaPlayerApp : Application(), LibraryHost {
     /** The video catalog's key and catalog; matching runs whenever it has a key. */
     lateinit var tmdb: TmdbAccess
         private set
+    lateinit var subtitleLanguages: SubtitleLanguages
+        private set
+    /** "Search online…" for subtitles; off when the build has no OpenSubtitles key. */
+    lateinit var subtitles: OnlineSubtitles
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +108,16 @@ class MediaPlayerApp : Application(), LibraryHost {
         val privacy = PrivacySettings(library, secrets)
         val catalogDir = File(noBackupFilesDir, "catalog").absolutePath
         tmdb = TmdbAccess(secrets, BuildConfig.TMDB_API_KEY) { openVideoCatalog(it, catalogDir) }
+        val locale = Locale.getDefault()
+        subtitleLanguages = SubtitleLanguages(library, SubtitleLanguages.defaultsFor(locale.language, locale.country))
+        val subtitleDir = File(noBackupFilesDir, "subtitles")
+        subtitles = OnlineSubtitles(
+            library, BuildConfig.OPENSUBTITLES_API_KEY, ::openSubtitleSearch, subtitleLanguages, tmdb::catalog,
+            sample = ::sampleVideo, hash = { subtitleHash(it.size, it.head, it.tail) },
+            dir = subtitleDir.absolutePath, now = System::currentTimeMillis,
+            // QA runs `adb shell run-as ca.taibo.mediaplayer touch files/subtitles-quota-out` on a debug build.
+            forceQuotaOut = { BuildConfig.DEBUG && File(filesDir, "subtitles-quota-out").exists() },
+        )
         VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
@@ -143,6 +169,19 @@ class MediaPlayerApp : Application(), LibraryHost {
         video = VideoSession(this, library, player, casting)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         // Catches files added or changed while the app was closed; only those get read.
-        scope.launch(Dispatchers.Default) { scanner.scan() }
+        scope.launch(Dispatchers.Default) {
+            // A folder that couldn't be read drops its videos for now; their downloads wait for the next launch.
+            if (scanner.scan().unreachable == 0) pruneSubtitleFiles(library, subtitleDir, System.currentTimeMillis())
+        }
     }
+
+    // Folders the user picks are document URIs; the file hash needs both ends of the file.
+    private fun sampleVideo(path: String): FileSample? =
+        if (path.startsWith("/")) {
+            sampleFile(path)
+        } else {
+            contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { fd ->
+                FileInputStream(fd.fileDescriptor).use { sampleChannel(it.channel) }
+            }
+        }
 }

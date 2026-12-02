@@ -1,0 +1,125 @@
+{
+  "total_pages": 1,
+  "total_count": 7,
+  "per_page": 50,
+  "page": 1,
+  "data": [
+    {
+      "id": "3097032",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "3097032",
+        "language": "en",
+        "download_count": 323033,
+        "hearing_impaired": true,
+        "hd": true,
+        "fps": 23.976,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2014-02-28T09:55:32Z",
+        "release": "Vikings.S02E01.HDTV.x264-EXCELLENCE",
+        "feature_details": {
+          "feature_id": 345772,
+          "feature_type": "Episode",
+          "year": 2014,
+          "title": "Brother's War",
+          "movie_name": "Vikings - S02E01  Brother's War",
+          "imdb_id": 3358048,
+          "tmdb_id": 970845,
+          "season_number": 2,
+          "episode_number": 1,
+          "parent_imdb_id": 2306299,
+          "parent_title": "Vikings",
+          "parent_tmdb_id": 44217,
+          "parent_feature_id": 12400
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/vikings-s02e01-hdtv-x264-excellence",
+        "files": [
+          {
+            "file_id": 3166793,
+            "cd_number": 1,
+            "file_name": "Vikings.S02E01.HDTV.x264-EXCELLENCE"
+          }
+        ],
+        "moviehash_match": true
+      }
+    },
+    {
+      "id": "7508772",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "7508772",
+        "language": "en",
+        "download_count": 18479,
+        "hearing_impaired": false,
+        "hd": false,
+        "fps": 23.976,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2009-07-24T13:31:10Z",
+        "release": "DVDRip",
+        "feature_details": {
+          "feature_id": 1769142,
+          "feature_type": "Episode",
+          "year": 2002,
+          "title": "Jurassic Bark",
+          "movie_name": "Futurama - S05E02  Jurassic Bark",
+          "imdb_id": 584444,
+          "tmdb_id": 1108227,
+          "season_number": 5,
+          "episode_number": 2,
+          "parent_imdb_id": 149460,
+          "parent_title": "Futurama",
+          "parent_tmdb_id": 615,
+          "parent_feature_id": 1768889
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/3538948-dvdrip",
+        "files": [
+          {
+            "file_id": 8439091,
+            "cd_number": 1,
+            "file_name": "Futurama - 5x02 - Jurassic Bark"
+          }
+        ],
+        "moviehash_match": true
+      }
+    },
+    {
+      "id": "1398411",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "1398411",
+        "language": "en",
+        "download_count": 1470,
+        "hearing_impaired": false,
+        "hd": false,
+        "fps": 0.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2008-07-17T10:15:15Z",
+        "release": "breakdance2",
+        "feature_details": {
+          "feature_id": 527780,
+          "feature_type": "Movie",
+          "year": 1984,
+          "title": "Breakin' 2: Electric Boogaloo",
+          "movie_name": "1984 - Breakin' 2: Electric Boogaloo",
+          "imdb_id": 86999,
+          "tmdb_id": 17464
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/3305060-breakdance2",
+        "files": [
+          {
+            "file_id": 1492559,
+            "cd_number": 1,
+            "file_name": "breakdance2"
+          }
+        ],
+        "moviehash_match": true
+      }
+    }
+  ]
+}

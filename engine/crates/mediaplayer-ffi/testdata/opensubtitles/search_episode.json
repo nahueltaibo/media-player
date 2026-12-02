@@ -1,0 +1,128 @@
+{
+  "total_pages": 1,
+  "total_count": 22,
+  "per_page": 50,
+  "page": 1,
+  "data": [
+    {
+      "id": "7980263",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "7980263",
+        "language": "en",
+        "download_count": 590,
+        "hearing_impaired": true,
+        "hd": false,
+        "fps": 25.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2024-06-23T04:23:16Z",
+        "release": "Doctor.Who.Best.Of.Specials.S01E01.HDTV.x264-TARDIS.HI",
+        "feature_details": {
+          "feature_id": 120867,
+          "feature_type": "Episode",
+          "year": 2005,
+          "title": "Rose",
+          "movie_name": "Doctor Who - S01E01  Rose",
+          "imdb_id": 562992,
+          "tmdb_id": 941474,
+          "season_number": 1,
+          "episode_number": 1,
+          "parent_imdb_id": 436992,
+          "parent_title": "Doctor Who",
+          "parent_tmdb_id": 57243,
+          "parent_feature_id": 8094
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/doctor-who-best-of-specials-s01e01-hdtv-x264-tardis-hi",
+        "files": [
+          {
+            "file_id": 8907119,
+            "cd_number": 1,
+            "file_name": "Doctor.Who.Best.Of.Specials.S01E01.HDTV.x264-TARDIS.HI"
+          }
+        ]
+      }
+    },
+    {
+      "id": "6592911",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "6592911",
+        "language": "en",
+        "download_count": 2121,
+        "hearing_impaired": true,
+        "hd": true,
+        "fps": 25.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2022-05-17T05:08:04Z",
+        "release": "doctor.who.2005.s01e01.internal.bdrip.x264-archivist",
+        "feature_details": {
+          "feature_id": 120867,
+          "feature_type": "Episode",
+          "year": 2005,
+          "title": "Rose",
+          "movie_name": "Doctor Who - S01E01  Rose",
+          "imdb_id": 562992,
+          "tmdb_id": 941474,
+          "season_number": 1,
+          "episode_number": 1,
+          "parent_imdb_id": 436992,
+          "parent_title": "Doctor Who",
+          "parent_tmdb_id": 57243,
+          "parent_feature_id": 8094
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/doctor-who-2005-s01e01-internal-bdrip-x264-archivist",
+        "files": [
+          {
+            "file_id": 7562577,
+            "cd_number": 1,
+            "file_name": "doctor.who.2005.s01e01.internal.bdrip.x264-archivist"
+          }
+        ]
+      }
+    },
+    {
+      "id": "6481014",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "6481014",
+        "language": "en",
+        "download_count": 11801,
+        "hearing_impaired": false,
+        "hd": true,
+        "fps": 23.976,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2022-04-30T20:29:03Z",
+        "release": "Doctor Who (2005) - S01E01 - Rose (1080p BluRay x265 Panda)",
+        "feature_details": {
+          "feature_id": 120867,
+          "feature_type": "Episode",
+          "year": 2005,
+          "title": "Rose",
+          "movie_name": "Doctor Who - S01E01  Rose",
+          "imdb_id": 562992,
+          "tmdb_id": 941474,
+          "season_number": 1,
+          "episode_number": 1,
+          "parent_imdb_id": 436992,
+          "parent_title": "Doctor Who",
+          "parent_tmdb_id": 57243,
+          "parent_feature_id": 8094
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/9075665-doctor-who-2005-s01e01-rose-1080p-bluray-x265-panda",
+        "files": [
+          {
+            "file_id": 7455607,
+            "cd_number": 1,
+            "file_name": "Doctor Who (2005) - S01E01 - Rose (1080p BluRay x265 Panda).NHI.eng"
+          }
+        ]
+      }
+    }
+  ]
+}

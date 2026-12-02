@@ -1,0 +1,76 @@
+{
+  "total_pages": 1,
+  "total_count": 4,
+  "per_page": 50,
+  "page": 1,
+  "data": [
+    {
+      "id": "64459",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "64459",
+        "language": "en",
+        "download_count": 1225,
+        "hearing_impaired": false,
+        "hd": false,
+        "fps": 0.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2013-01-24T23:21:44Z",
+        "release": "sintel",
+        "feature_details": {
+          "feature_id": 562334,
+          "feature_type": "Movie",
+          "year": 2010,
+          "title": "Sintel",
+          "movie_name": "2010 - Sintel",
+          "imdb_id": 1727587,
+          "tmdb_id": 45745
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/4784578-sintel",
+        "files": [
+          {
+            "file_id": 66860,
+            "cd_number": 1,
+            "file_name": "sintel.he"
+          }
+        ]
+      }
+    },
+    {
+      "id": "64965",
+      "type": "subtitle",
+      "attributes": {
+        "subtitle_id": "64965",
+        "language": "en",
+        "download_count": 1496,
+        "hearing_impaired": false,
+        "hd": false,
+        "fps": 0.0,
+        "from_trusted": false,
+        "ai_translated": false,
+        "machine_translated": false,
+        "upload_date": "2016-09-19T03:43:40Z",
+        "release": "Sintel (2010)",
+        "feature_details": {
+          "feature_id": 562334,
+          "feature_type": "Movie",
+          "year": 2010,
+          "title": "Sintel",
+          "movie_name": "2010 - Sintel",
+          "imdb_id": 1727587,
+          "tmdb_id": 45745
+        },
+        "url": "https://www.opensubtitles.com/en/subtitles/6738581-sintel-2010",
+        "files": [
+          {
+            "file_id": 67399,
+            "cd_number": 1,
+            "file_name": "Sintel (2010).eng"
+          }
+        ]
+      }
+    }
+  ]
+}

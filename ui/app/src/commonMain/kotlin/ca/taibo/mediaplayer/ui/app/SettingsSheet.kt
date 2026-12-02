@@ -169,6 +169,7 @@ internal fun SettingsSheet(
                 it.discovery?.let { d -> DiscoverySetting(d) }
                 PrivacySection(services, it)
             }
+            services.subtitleLanguages?.let { PlaybackSection(it) }
             services.tmdb?.let { TmdbSection(it) }
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))

@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer.cast
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -109,5 +110,38 @@ class DlnaTest {
     fun decodesEntitiesWithoutExpandingOthers() {
         assertEquals("a<b>&\"'é", Xml.unescape("a&lt;b&gt;&amp;&quot;&apos;&#233;"))
         assertEquals("&custom;", Xml.unescape("&custom;"))
+    }
+
+    private val episode = RemoteMedia(
+        "http://192.168.1.2:4000/t/1.mkv", "video/x-matroska", "Pilot", null, null, null, 2_700_000,
+        video = VideoMeta("Pilot", 2_700_000, seriesTitle = "The Show", season = 1, episode = 1),
+        subtitles = listOf(
+            RemoteSubtitle(1, "/v/pilot.en.srt", "http://192.168.1.2:4000/t/2.vtt", "http://192.168.1.2:4000/t/3.srt", "en", "File"),
+            RemoteSubtitle(2, "torrent:Subs/es.vtt", "http://192.168.1.2:4000/t/4.vtt", null, "es", "Spanish"),
+        ),
+    )
+
+    @Test
+    fun describesAVideoWithItsShownSubtitle() {
+        val xml = didl(episode.copy(activeTrackIds = listOf(1)))
+        assertEquals("object.item.videoItem", Xml.text(xml, "class"))
+        assertEquals("The Show", Xml.text(xml, "seriesTitle"))
+        assertTrue("http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=0170" in xml)
+        assertTrue("duration=\"0:45:00\"" in xml)
+        assertTrue("<res protocolInfo=\"http-get:*:text/srt:*\">http://192.168.1.2:4000/t/3.srt</res>" in xml)
+        assertEquals("http://192.168.1.2:4000/t/3.srt", Xml.text(xml, "CaptionInfoEx"))
+        assertTrue("<res protocolInfo=\"http-get:*:text/vtt:*\">http://192.168.1.2:4000/t/2.vtt</res>" in xml)
+        assertFalse("t/4.vtt" in xml)
+        assertTrue("xmlns:sec=" in xml)
+    }
+
+    @Test
+    fun aVideoWithNoShownSubtitleListsNone() {
+        val xml = didl(episode)
+        assertFalse("text/" in xml)
+        assertFalse("CaptionInfoEx" in xml)
+        val vttOnly = didl(episode.copy(activeTrackIds = listOf(2)))
+        assertFalse("CaptionInfoEx" in vttOnly)
+        assertTrue("http://192.168.1.2:4000/t/4.vtt" in vttOnly)
     }
 }

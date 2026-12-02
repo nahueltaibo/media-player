@@ -24,7 +24,7 @@ sealed interface UpNext {
     /** Nothing: not near the end, a movie, or the show's last episode. */
     data object Hidden : UpNext
 
-    /** The plain Next episode button, as autoplay is off or the countdown was cancelled. */
+    /** The plain Next episode button: autoplay is off, the countdown was cancelled, or it never started. */
     data object Button : UpNext
 
     /** The card, [secondsLeft] before the next episode plays. */
@@ -36,7 +36,9 @@ sealed interface UpNext {
 
 /**
  * The countdown on an ending episode's card. In the last [windowMs] it counts [seconds] while the
- * video plays or has ended, then says [UpNext.Due]. Leaving that window starts it over.
+ * video plays or has ended, then says [UpNext.Due]. Leaving that window starts it over. It counts
+ * only once the video has played before the window, so resuming near the end or a short clip
+ * shows the plain button instead.
  */
 class UpNextCountdown(
     private val seconds: Int = PlaybackProfile.COUNTDOWN_SECONDS,
@@ -44,7 +46,11 @@ class UpNextCountdown(
 ) {
     private var countedMs = 0L
     private var lastAtMs: Long? = null
-    private var cancelled = false
+    private var armed = false
+
+    /** True once [cancel] stopped this countdown; it then never says [UpNext.Due]. */
+    var cancelled = false
+        private set
 
     /** Stops the countdown: the episode plays to its last frame and stays there. */
     fun cancel() {
@@ -57,12 +63,14 @@ class UpNextCountdown(
         val duration = state.durationMs ?: item.durationMs
         val nearEnd = state.ended || (duration != null && state.positionMs > 0 && duration - state.positionMs <= windowMs)
         if (!nearEnd) {
+            // Position 0 is the player before it has seeked to where a resume starts.
+            if (state.positionMs > 0) armed = true
             countedMs = 0
             lastAtMs = null
             cancelled = false
             return UpNext.Hidden
         }
-        if (!autoplay || cancelled) return UpNext.Button
+        if (!autoplay || cancelled || !armed) return UpNext.Button
         // A pause holds the countdown.
         val last = lastAtMs
         if (last != null && (state.playing || state.ended)) countedMs += nowMs - last

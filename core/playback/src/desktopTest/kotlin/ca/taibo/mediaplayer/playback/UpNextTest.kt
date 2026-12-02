@@ -45,7 +45,7 @@ class UpNextTest {
 
     @Test
     fun aPauseHoldsTheCountdownButTheEndDoesnt() {
-        val countdown = UpNextCountdown()
+        val countdown = armed()
         assertEquals(UpNext.Counting(7), run(countdown, 80_000, 3_000))
         assertEquals(UpNext.Counting(7), run(countdown, 83_000, 5_000, playing = false))
         // Ended, the player no longer plays, yet the countdown runs out.
@@ -54,13 +54,32 @@ class UpNextTest {
 
     @Test
     fun cancelLeavesTheButtonAndNothingPlays() {
-        val countdown = UpNextCountdown()
+        val countdown = armed()
         run(countdown, 80_000, 3_000)
         countdown.cancel()
+        assertTrue(countdown.cancelled)
         assertEquals(UpNext.Button, run(countdown, 83_000, 30_000))
         // Seeking back before the last 30 s and coming back counts down again.
         assertEquals(UpNext.Hidden, countdown.update(e1, true, true, at(10_000), clock))
         assertEquals(UpNext.Counting(10), countdown.update(e1, true, true, at(75_000), clock))
+    }
+
+    // Played a while before the last 30 s, as watching an episode does.
+    private fun armed() = UpNextCountdown().also { it.update(e1, true, true, at(10_000), clock) }
+
+    @Test
+    fun resumingInTheLast30sOrAShortClipShowsTheButtonNotTheCountdown() {
+        val resumed = UpNextCountdown()
+        // The player reports 0 before it seeks to the resume point.
+        assertEquals(UpNext.Hidden, resumed.update(e1, true, true, at(0), clock))
+        assertEquals(UpNext.Button, run(resumed, 90_000, 15_000))
+        // Seeking back out of the window and into it again counts down.
+        assertEquals(UpNext.Hidden, resumed.update(e1, true, true, at(50_000), clock))
+        assertEquals(UpNext.Counting(10), resumed.update(e1, true, true, at(80_000), clock))
+
+        val clip = UpNextCountdown()
+        val short = VideoState(e1, playing = true, positionMs = 5_000, durationMs = 20_000)
+        assertEquals(UpNext.Button, clip.update(e1, true, true, short, clock))
     }
 
     @Test

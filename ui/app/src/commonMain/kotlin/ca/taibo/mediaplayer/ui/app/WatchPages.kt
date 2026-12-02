@@ -76,6 +76,7 @@ import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.streaming.WatchBrowse
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -261,7 +262,7 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
     val target = VideoTarget(route.id, null)
     val resolver = rememberVideoResolver(services)
     val stream = rememberStreamPlay(target, resolver, services, navigator)
-    val availability = stream.resolved ?: availabilityOf(target, resolver)
+    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, navigator.video == null))
     val c = AppTheme.colors
     LazyColumn(contentPadding = padding) {
         item { PageBar(route.title, navigator) }
@@ -400,7 +401,7 @@ private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, showTitle:
     val c = AppTheme.colors
     val resolver = rememberVideoResolver(services)
     val stream = rememberStreamPlay(target, resolver, services, navigator)
-    val availability = stream.resolved ?: availabilityOf(target, resolver)
+    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, navigator.video == null))
     val show = target.tmdbId
     val season = target.season
     val item = { TmdbIds.episodeItem(show!!, showTitle, season!!, row.number, row.title, row.runtimeMin, row.overview, row.stillUrl) }
@@ -443,9 +444,14 @@ internal class StreamPlay(
     var finding by mutableStateOf(false)
         private set
 
-    /** What the last Play or version change found; null until then. */
-    var resolved by mutableStateOf<VideoAvailability?>(null)
+    /** True when the last Play found nothing, for the badge when the resolver saved no answer. */
+    var failed by mutableStateOf(false)
+        private set
+
+    /** Bumped when a source may have changed, so the badge and versions are read again. */
+    var revision by mutableStateOf(0)
     var resumeMs by mutableStateOf<Long?>(null)
+    var hasVersions by mutableStateOf(false)
     var versionsOpen by mutableStateOf(false)
 
     /** Finds a source, searching if none is known, then plays [item] from [startMs]; else says it's not available. */
@@ -455,13 +461,22 @@ internal class StreamPlay(
             finding = true
             val found = try {
                 withContext(Dispatchers.IO) { resolver.resolve(target) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             } finally {
                 finding = false
             }
-            resolved = found ?: VideoAvailability.NotFound
-            if (found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded) navigator.playVideo(item(), startMs)
+            val plays = found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
+            failed = !plays
+            revision++
+            if (plays) navigator.playVideo(item(), startMs)
         }
     }
+
+    /** The badge: what the resolver knows, else Not available after a Play that found nothing. */
+    fun badge(known: VideoAvailability?) = known ?: VideoAvailability.NotFound.takeIf { failed }
 }
 
 @Composable
@@ -469,9 +484,10 @@ internal fun rememberStreamPlay(target: VideoTarget, resolver: VideoResolver, se
     val scope = rememberCoroutineScope()
     val stream = remember(target, resolver) { StreamPlay(target, resolver, services, navigator, scope) }
     // Read again as the player closes, so Resume offers where it stopped.
-    LaunchedEffect(stream, navigator.video == null) {
+    LaunchedEffect(stream, navigator.video == null, stream.revision) {
         val id = TmdbIds.idOf(target) ?: return@LaunchedEffect
         stream.resumeMs = withContext(Dispatchers.IO) { VideoProgress.resumePoint(services.library.progress(id)) }
+        stream.hasVersions = withContext(Dispatchers.IO) { resolver.versions(target).isNotEmpty() }
     }
     return stream
 }
@@ -488,7 +504,7 @@ private fun StreamPlayButtons(stream: StreamPlay, item: () -> Playable) {
     } else {
         PlayButtons(resumeMs = stream.resumeMs, onPlay = { stream.play(it, item) })
     }
-    if (stream.resolver.versions(stream.target).isNotEmpty() || stream.resolved == VideoAvailability.ReadyToStream) {
+    if (stream.hasVersions) {
         TextButton(onClick = { stream.versionsOpen = true }) {
             Icon(Icons.Filled.SwapHoriz, contentDescription = null)
             Text("Choose another version", modifier = Modifier.padding(start = Space.xs))
@@ -500,7 +516,7 @@ private fun StreamPlayButtons(stream: StreamPlay, item: () -> Playable) {
 @Composable
 private fun StreamVersions(stream: StreamPlay) {
     if (!stream.versionsOpen) return
-    VideoVersionSheet(stream.target, stream.resolver, stream.services, onChanged = { stream.resolved = it }, onDismiss = { stream.versionsOpen = false })
+    VideoVersionSheet(stream.target, stream.resolver, stream.services, onChanged = { stream.revision++ }, onDismiss = { stream.versionsOpen = false })
 }
 
 @Composable
@@ -512,11 +528,11 @@ private fun Overview(text: String) {
 internal fun rememberVideoResolver(services: AppServices): VideoResolver =
     services.videoResolver ?: remember(services) { LibraryVideoResolver(services.library) }
 
-/** What the resolver knows of [target], then what its pre-resolve finds. */
+/** What the resolver knows of [target], then what its pre-resolve finds, again whenever [keys] change. */
 @Composable
-private fun availabilityOf(target: VideoTarget, resolver: VideoResolver): VideoAvailability? {
+private fun availabilityOf(target: VideoTarget, resolver: VideoResolver, vararg keys: Any?): VideoAvailability? {
     var state by remember(target) { mutableStateOf<VideoAvailability?>(null) }
-    LaunchedEffect(target) {
+    LaunchedEffect(target, *keys) {
         state = withContext(Dispatchers.IO) { resolver.known(target) }
         withContext(Dispatchers.IO) { resolver.preResolve(target) }?.let { state = it }
     }

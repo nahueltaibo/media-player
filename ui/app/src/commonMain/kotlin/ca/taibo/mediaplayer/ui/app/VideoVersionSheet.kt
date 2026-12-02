@@ -61,18 +61,21 @@ internal fun VideoVersionSheet(
         versions = withContext(Dispatchers.IO) { resolver.versions(target) }
     }
     LaunchedEffect(Unit) { refresh() }
+    fun inUse() = TmdbIds.idOf(target)?.let { services.streaming?.sources?.playable(it) }
 
     fun run(key: String, block: suspend () -> String?) = scope.launch {
         busy = key
         message = null
+        val before = withContext(Dispatchers.IO) { inUse() }
         message = withContext(Dispatchers.IO) { block() }
         if (message == null) {
             onChanged(withContext(Dispatchers.IO) { resolver.known(target) })
-            // The open video moves to the new torrent from where it was.
+            // The open video moves to the new torrent from where it was; a retry that kept it doesn't interrupt.
             val video = services.video
             val open = video?.state?.value
             val item = open?.item
-            if (item != null && item.id == TmdbIds.idOf(target)) video.play(item, open.positionMs)
+            val changed = withContext(Dispatchers.IO) { inUse() } != before
+            if (changed && item != null && item.id == TmdbIds.idOf(target)) video.play(item, open.positionMs)
         }
         refresh()
         busy = null

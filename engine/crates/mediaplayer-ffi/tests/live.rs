@@ -225,4 +225,16 @@ fn tmdb_finds_a_movie_and_a_show() {
     let season = catalog.season(show[0].id, 1).unwrap();
     assert!(!season.episodes.is_empty());
     assert!(!catalog.trending(VideoKind::Movie).unwrap().is_empty());
+    let found = catalog.search_videos("Breaking Bad".into()).unwrap();
+    let bb = found
+        .iter()
+        .find(|h| h.kind == VideoKind::Show && h.title == "Breaking Bad")
+        .unwrap();
+    let seasons = catalog.show(bb.id).unwrap().seasons;
+    assert_eq!(seasons.iter().filter(|s| s.number > 0).count(), 5);
+    assert!(
+        !catalog.season(bb.id, 5).unwrap().episodes[0]
+            .title
+            .is_empty()
+    );
 }

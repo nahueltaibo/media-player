@@ -10,11 +10,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlin.random.Random
@@ -42,7 +44,15 @@ class TorrentSubtitles(
         val request = Random.nextLong()
         val slots = Semaphore(PARALLEL_DOWNLOADS)
         val served = mutableListOf<StreamSubtitle>()
-        try {
+        coroutineScope {
+            // The downloads block their threads, so the scope only ends once the engine lets them go.
+            val release = launch {
+                try {
+                    awaitCancellation()
+                } finally {
+                    streaming.cancelSubtitles(request)
+                }
+            }
             for (batch in listOf(picked.filter { it.wanted }, picked.filter { !it.wanted })) {
                 if (batch.isEmpty()) continue
                 val got = coroutineScope {
@@ -52,8 +62,7 @@ class TorrentSubtitles(
                 served += got
                 emit(served.toList())
             }
-        } finally {
-            streaming.cancelSubtitles(request)
+            release.cancel()
         }
     }.flowOn(Dispatchers.IO)
 

@@ -8,8 +8,14 @@ import ca.taibo.mediaplayer.engine.TorrentInfo
 import ca.taibo.mediaplayer.engine.TorrentSubtitle
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.StreamSubtitle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -79,6 +85,19 @@ class TorrentSubtitlesTest {
 
         assertEquals(listOf(listOf("en", "fr")), got.map { l -> l.map { it.language } })
         assertTrue(got.single().none { it.preferred })
+    }
+
+    @Test
+    fun cancellingTheVideoLetsTheEngineGoAtOnce() = runTest {
+        streamed(english)
+        engine.blockSubtitles = CountDownLatch(1)
+        val job = launch(Dispatchers.Default) { subtitles.forVideo(episode).toList() }
+        assertTrue(engine.subtitleStarted.await(5, TimeUnit.SECONDS), "the download started")
+
+        job.cancel()
+
+        withContext(Dispatchers.Default) { withTimeout(5_000) { job.join() } }
+        assertEquals(1, engine.cancelledRequests.size, "the engine was told to stop before the download returned")
     }
 
     @Test

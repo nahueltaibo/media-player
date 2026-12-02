@@ -30,6 +30,7 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoState
 import kotlinx.coroutines.CoroutineScope
@@ -37,9 +38,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -59,6 +63,8 @@ class VideoSession(
     private val casting: Casting?,
     /** Where a video with no file of the user's plays from: a cached file or a stream URL. Blocks. */
     private val streamUri: (MediaId) -> String? = { null },
+    /** The subtitle files the video's torrent holds for it, as they download. */
+    private val torrentSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
 ) : VideoPlayback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(VideoState())
@@ -77,11 +83,33 @@ class VideoSession(
     // The open in progress: it suspends for the cast handoff and the database, and close() cancels it.
     private var playJob: Job? = null
 
-    // A subtitle file to select once the reloaded item lists its track.
+    // The torrent subtitles of the video asked for last, arriving while it opens and plays.
+    private var subtitleJob: Job? = null
+    private var requested: Playable? = null
+
+    // A text track's format id, or a subtitle file's path, to select once the reloaded item lists it.
     private var pendingSubtitle: String? = null
+
+    // What the item was built from, so a reload keeps every subtitle added since.
+    private var file: String? = null
+    private var sidecars: List<MediaSource.Subtitle> = emptyList()
+    private var streamed: List<StreamSubtitle> = emptyList()
+
+    // Torrent subtitles that arrived after the video ended, for when it plays again.
+    private var deferredReload = false
+
+    // The item lists a preferred torrent subtitle, built before the audio's language was known.
+    private var preferredUndecided = false
 
     override fun play(item: Playable, startMs: Long) {
         playJob?.cancel()
+        subtitleJob?.cancel()
+        requested = item
+        streamed = emptyList()
+        subtitleJob = scope.launch {
+            torrentSubtitles(item.id).catch { e -> Log.w("VideoSession", "Torrent subtitles failed: $e") }
+                .collect { addStreamed(item, it) }
+        }
         playJob = scope.launch {
             stopMusic()
             val started = SystemClock.elapsedRealtime()
@@ -90,10 +118,13 @@ class VideoSession(
             this@VideoSession.item = item
             error = null
             if (file == null) {
+                subtitleJob?.cancel()
                 _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
                 return@launch
             }
-            val media = mediaItem(item, file, subtitles, shown = null)
+            this@VideoSession.file = file
+            sidecars = subtitles
+            val media = mediaItem(item, file, shown = null)
             val exo = playerBuilder()
                 .setAudioAttributes(movieAudio, true)
                 .setHandleAudioBecomingNoisy(true)
@@ -107,7 +138,23 @@ class VideoSession(
 
                 override fun onTracksChanged(tracks: Tracks) {
                     this@VideoSession.tracks = tracks
-                    pendingSubtitle?.let { path -> if (selectFile(path)) pendingSubtitle = null }
+                    val pending = pendingSubtitle
+                    pending?.let(::selectText)
+                    // Kept only until the reloaded item lists its text tracks, so it can't override a later pick.
+                    if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) pendingSubtitle = null
+                    if (preferredUndecided && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
+                        preferredUndecided = false
+                        // These tracks don't show the pick just applied yet, so it would look free.
+                        if (pending == null) showPreferred()
+                    }
+                }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    val exo = _player.value ?: return
+                    if (deferredReload && state != Media3.STATE_ENDED) {
+                        deferredReload = false
+                        reloadKeepingText(exo, this@VideoSession.item ?: return)
+                    }
                 }
 
                 override fun onPlayerError(e: PlaybackException) {
@@ -121,6 +168,53 @@ class VideoSession(
             _player.value = exo
             refresh()
         }
+    }
+
+    /** Adds torrent subtitles that arrived for [item], reloading it if it already plays. */
+    private fun addStreamed(item: Playable, subtitles: List<StreamSubtitle>) {
+        if (requested != item) return
+        streamed = subtitles
+        val exo = _player.value
+        // Before the player is built, play() takes them with the item.
+        if (exo == null || this.item != item) return
+        // Reloading at the end would end it again; it waits until the video plays on.
+        if (exo.playbackState == Media3.STATE_ENDED) {
+            deferredReload = true
+            return
+        }
+        reloadKeepingText(exo, item)
+    }
+
+    /** Reloads with the text track shown now, or the one a reload in progress was to show. */
+    private fun reloadKeepingText(exo: ExoPlayer, item: Playable) {
+        val pending = pendingSubtitle
+        reload(exo, item, select = pending ?: selectedText(), shown = pending?.takeIf { p -> sidecars.any { it.path == p } })
+    }
+
+    /** Shows the preferred torrent subtitle unless the user chose a track or Off, or the audio is in its language. */
+    private fun showPreferred() {
+        val exo = _player.value ?: return
+        val preferred = streamed.firstOrNull { it.preferred } ?: return
+        if (C.TRACK_TYPE_TEXT in exo.trackSelectionParameters.disabledTrackTypes || selectedText() != null) return
+        if (showsPreferred(audioLanguage(), preferred.language)) selectText(preferred.id)
+    }
+
+    private fun audioLanguage(): String? = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
+        (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
+    }
+
+    /**
+     * Rebuilds the item where it is, since Media3 takes subtitle files only with the item. The
+     * stream reopens, so playback stalls briefly. [select] is the text track to show after.
+     */
+    private fun reload(exo: ExoPlayer, item: Playable, select: String?, shown: String?) {
+        val file = file ?: return
+        pendingSubtitle = select
+        deferredReload = false
+        error = null
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
+        exo.setMediaItem(mediaItem(item, file, shown), exo.currentPosition)
+        exo.prepare()
     }
 
     // Casting moves the music back here, playing on if it was; it is paused once it lands.
@@ -153,6 +247,7 @@ class VideoSession(
     }
 
     override fun selectSubtitle(id: String?) = withPlayer { exo ->
+        pendingSubtitle = null
         val builder = exo.trackSelectionParameters.buildUpon()
         val found = id?.let { find(it, C.TRACK_TYPE_TEXT) }
         if (found == null) {
@@ -170,27 +265,32 @@ class VideoSession(
         val exo = _player.value
         // The video may have closed or changed while the sources loaded.
         if (exo == null || item != current || file == null || subtitles.none { it.path == path }) return@withContext false
-        pendingSubtitle = path
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
-        // Media3 takes subtitle files only with the item, so it reloads where it is.
-        exo.setMediaItem(mediaItem(current, file, subtitles, shown = path), exo.currentPosition)
-        exo.prepare()
+        this@VideoSession.file = file
+        sidecars = subtitles
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        reload(exo, current, select = path, shown = path)
         true
     }
 
     override fun close() {
         playJob?.cancel()
+        subtitleJob?.cancel()
+        requested = null
         scope.launch {
             refresh()
             release()
             item = null
+            file = null
+            sidecars = emptyList()
+            streamed = emptyList()
             _state.value = VideoState()
         }
     }
 
     private fun release() {
         pendingSubtitle = null
+        deferredReload = false
+        preferredUndecided = false
         ticker?.cancel()
         _player.value?.release()
         _player.value = null
@@ -261,30 +361,49 @@ class VideoSession(
             file to sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
         }
 
-    private fun mediaItem(item: Playable, file: String, subtitles: List<MediaSource.Subtitle>, shown: String?): MediaItem {
-        return MediaItem.Builder().setUri(uriOf(file)).setMediaId(item.id.value)
-            .setSubtitleConfigurations(subtitles.map { subtitleOf(it, it.path == shown) }).build()
+    private fun mediaItem(item: Playable, file: String, shown: String?): MediaItem =
+        MediaItem.Builder().setUri(uriOf(file)).setMediaId(item.id.value)
+            .setSubtitleConfigurations(subtitleEntries(sidecars, streamed, shown, preferredFlag()).map(::configOf)).build()
+
+    /** Whether the preferred torrent subtitle is flagged to show; decided once tracks list the audio. */
+    private fun preferredFlag(): Boolean {
+        val preferred = streamed.firstOrNull { it.preferred } ?: return false
+        if (tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) {
+            preferredUndecided = true
+            return false
+        }
+        preferredUndecided = false
+        return showsPreferred(audioLanguage(), preferred.language)
     }
 
-    private fun subtitleOf(s: MediaSource.Subtitle, shown: Boolean): MediaItem.SubtitleConfiguration =
-        MediaItem.SubtitleConfiguration.Builder(uriOf(s.path))
-            .setId(s.path)
-            .setMimeType(if (s.path.lowercase().endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-            .setLanguage(s.language)
-            .setLabel(if (s.online) "Online" else "File")
-            .setSelectionFlags(if (shown) C.SELECTION_FLAG_DEFAULT else 0)
+    private fun configOf(e: SubtitleEntry): MediaItem.SubtitleConfiguration =
+        MediaItem.SubtitleConfiguration.Builder(uriOf(e.uri))
+            .setId(e.id)
+            .setMimeType(if (e.vtt) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage(e.language)
+            .setLabel(e.label)
+            .setSelectionFlags((if (e.shown) C.SELECTION_FLAG_DEFAULT else 0) or (if (e.forced) C.SELECTION_FLAG_FORCED else 0))
             .build()
 
-    /** Selects the text track read from the file at [path]; false until the player lists it. */
-    private fun selectFile(path: String): Boolean {
+    /** The selected text track's format id, if any. */
+    private fun selectedText(): String? = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.firstNotNullOfOrNull { group ->
+        (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).id }
+    }
+
+    /** Selects the text track with format id [id], or read from the file at [id]; false until the player lists it. */
+    private fun selectText(id: String): Boolean {
         val exo = _player.value ?: return false
-        for (group in tracks.groups) {
-            if (group.type != C.TRACK_TYPE_TEXT) continue
-            val index = (0 until group.length).firstOrNull { group.getTrackFormat(it).id?.endsWith(path) == true } ?: continue
-            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
-            return true
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val ids = text.flatMap { group -> (0 until group.length).map { group.getTrackFormat(it).id } }
+        var n = matchTrack(ids, id) ?: return false
+        for (group in text) {
+            if (n < group.length) {
+                exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, n)).build()
+                return true
+            }
+            n -= group.length
         }
         return false
     }

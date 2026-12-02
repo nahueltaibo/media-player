@@ -2351,6 +2351,9 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 name = "mediaplayer-ffi"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
+ "futures-util",
+ "librqbit",
  "reqwest",
  "rodio",
  "serde",
@@ -2358,6 +2361,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
+ "torrentplayer-media",
  "torrentplayer-net",
  "torrentplayer-prioritize",
  "torrentplayer-search",

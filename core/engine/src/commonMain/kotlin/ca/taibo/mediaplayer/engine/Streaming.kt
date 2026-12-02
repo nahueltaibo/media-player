@@ -5,6 +5,12 @@ data class TorrentFileInfo(val index: Int, val path: String, val sizeBytes: Long
 
 data class TorrentInfo(val infoHash: String, val name: String, val files: List<TorrentFileInfo>)
 
+/** A subtitle file of a torrent that belongs to one of its videos. [language] is a code such as `en` or `pt-BR`. */
+data class TorrentSubtitle(val index: Int, val path: String, val language: String?, val forced: Boolean, val sdh: Boolean)
+
+/** A subtitle file on the loopback server, as SRT or, when [vtt], WebVTT. [url] holds a secret token: don't log it. */
+data class SubtitleStream(val url: String, val vtt: Boolean)
+
 /** What a torrent is doing. [pieces] holds 64 percentages, one per equal run of the torrent. */
 data class TorrentStats(
     val state: String,
@@ -88,6 +94,19 @@ interface Streaming {
     fun streamUrl(infoHash: String, file: Int): String
 
     fun play(infoHash: String, file: Int)
+
+    /** The subtitle files that belong to video [file], with their language and flags. */
+    fun subtitles(infoHash: String, file: Int): List<TorrentSubtitle> = emptyList()
+
+    /**
+     * Downloads subtitle [file] behind the playhead, waiting up to [timeoutSecs], and serves it
+     * as text. Calls sharing [request] stop together at [cancelSubtitles].
+     */
+    fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int, request: Long): SubtitleStream =
+        throw StreamException("This engine serves no subtitles.", notFound = true)
+
+    /** Stops [request]'s subtitle downloads and forgets it; call it once they are done too. */
+    fun cancelSubtitles(request: Long) {}
 
     fun reportPosition(positionMs: Long, durationMs: Long?)
 

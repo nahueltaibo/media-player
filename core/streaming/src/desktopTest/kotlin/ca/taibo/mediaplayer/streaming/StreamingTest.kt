@@ -12,10 +12,12 @@ import ca.taibo.mediaplayer.engine.PrivacyMode
 import ca.taibo.mediaplayer.engine.UploadPolicy
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.engine.Streaming
+import ca.taibo.mediaplayer.engine.SubtitleStream
 import ca.taibo.mediaplayer.engine.TorrentFileInfo
 import ca.taibo.mediaplayer.engine.TorrentHit
 import ca.taibo.mediaplayer.engine.TorrentInfo
 import ca.taibo.mediaplayer.engine.TorrentStats
+import ca.taibo.mediaplayer.engine.TorrentSubtitle
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -139,6 +141,40 @@ internal class FakeStreaming : Streaming {
         onSearch()
         if (searchFails) throw StreamException("search down")
         return byQuery[query] ?: hits
+    }
+
+    /** Subtitle files per torrent and video file. */
+    val subtitleFiles = mutableMapOf<Pair<String, Int>, List<TorrentSubtitle>>()
+
+    /** Subtitle files that never finish downloading. */
+    val stalledSubtitles = mutableSetOf<Int>()
+
+    /** Subtitle downloads asked for, and requests cancelled. */
+    val subtitleCalls = mutableListOf<Int>()
+    val cancelledRequests = mutableListOf<Long>()
+
+    override fun subtitles(infoHash: String, file: Int) =
+        if (infoHash in added) subtitleFiles[infoHash to file].orEmpty() else throw StreamException("not added", notFound = true)
+
+    /** While set, subtitle downloads block until their request is cancelled, as a stuck engine read does. */
+    var blockSubtitles: java.util.concurrent.CountDownLatch? = null
+    val subtitleStarted = java.util.concurrent.CountDownLatch(1)
+
+    override fun cancelSubtitles(request: Long) {
+        synchronized(cancelledRequests) { cancelledRequests += request }
+        blockSubtitles?.countDown()
+    }
+
+    override fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int, request: Long): SubtitleStream {
+        synchronized(subtitleCalls) { subtitleCalls += file }
+        blockSubtitles?.let {
+            subtitleStarted.countDown()
+            it.await()
+            throw StreamException("cancelled")
+        }
+        if (file in stalledSubtitles) throw StreamException("didn't download in time", timedOut = true)
+        val path = subtitleFiles.values.flatten().first { it.index == file }.path
+        return SubtitleStream("http://127.0.0.1:1/s/$infoHash/$file", vtt = path.endsWith(".vtt"))
     }
 
     /** Runs before each file match, to make the engine fail mid-resolve. */

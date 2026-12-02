@@ -13,12 +13,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::network::{NetworkHealth, NetworkSetup};
+use crate::torrent_subtitles::{
+    MAX_SUBTITLE_BYTES, SUBTITLE_DOWNLOADS, SubtitleRequests, SubtitleStream, SubtitleText,
+    TorrentSubtitle, is_subtitle_path, player_text, video_subtitles,
+};
 
 use torrentplayer_search::{
     CombinedProvider, EmberglowProvider, InternetArchiveProvider, Query, SearchProvider,
     SearchResponse,
 };
-use torrentplayer_stream::{ServerConfig, StreamServer};
+use torrentplayer_stream::{ServerConfig, StreamId, StreamServer};
 use torrentplayer_torrent::{
     BackendKind, EngineError, FileKind, Playback, StreamEngine, StreamEngineConfig, TorrentId,
     TorrentInfo, TorrentSource, TorrentState,
@@ -201,6 +205,9 @@ pub struct Streamer {
     search: CombinedProvider,
     swarm_dir: PathBuf,
     published: Mutex<HashMap<(String, usize), String>>,
+    subtitles: Mutex<HashMap<(String, usize), (StreamId, SubtitleStream)>>,
+    subtitle_requests: Mutex<SubtitleRequests>,
+    subtitle_slots: tokio::sync::Semaphore,
     current: Mutex<Option<Current>>,
     rules: Mutex<NetworkRules>,
     network: torrentplayer_net::Network,
@@ -325,6 +332,9 @@ impl Streamer {
             search,
             swarm_dir: root.join("torrentplayer-swarm"),
             published: Mutex::new(HashMap::new()),
+            subtitles: Mutex::new(HashMap::new()),
+            subtitle_requests: Mutex::new(SubtitleRequests::default()),
+            subtitle_slots: tokio::sync::Semaphore::new(SUBTITLE_DOWNLOADS),
             current: Mutex::new(None),
             rules: Mutex::new(NetworkRules::default()),
             network,
@@ -385,6 +395,114 @@ impl Streamer {
         let url = self.server.publish(source).url;
         self.published().insert(key, url.clone());
         Ok(url)
+    }
+
+    /// The subtitle files that belong to video `file`, with their language and flags.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn subtitles(
+        &self,
+        info_hash: String,
+        file: u32,
+    ) -> Result<Vec<TorrentSubtitle>, StreamError> {
+        let (_, info) = self.lookup(&info_hash)?;
+        file_of(&info, file)?;
+        let files = summary(&info).files;
+        let video = files
+            .iter()
+            .find(|f| f.index == file)
+            .ok_or_else(|| failed("bad file index"))?;
+        Ok(video_subtitles(video, &files))
+    }
+
+    /// A loopback URL serving subtitle `file` as SRT or VTT. Downloads the file first, behind
+    /// the playhead and at most [`SUBTITLE_DOWNLOADS`] at a time, waiting up to
+    /// `timeout_secs`. `request` groups calls that [`Streamer::cancel_subtitles`] stops
+    /// together. The URL holds a secret token.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file,
+    /// [`StreamError::TimedOut`] if it didn't download in time, [`StreamError::Refused`] if it
+    /// isn't a subtitle file, is too large or holds nothing to show, and
+    /// [`StreamError::Failed`] once its request is cancelled.
+    pub fn subtitle_url(
+        &self,
+        info_hash: String,
+        file: u32,
+        timeout_secs: u32,
+        request: u64,
+    ) -> Result<SubtitleStream, StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let refused = |reason: &str| StreamError::Refused {
+            reason: reason.to_owned(),
+        };
+        let path = info
+            .files
+            .iter()
+            .find(|f| f.index == file)
+            .map(|f| f.path.clone())
+            .ok_or_else(|| failed("bad file index"))?;
+        if !is_subtitle_path(&path) {
+            return Err(refused("That file isn't a subtitle file."));
+        }
+        let key = (info.info_hash.to_ascii_lowercase(), file);
+        if let Some((_, stream)) = self.served_subtitles().get(&key) {
+            return Ok(stream.clone());
+        }
+        let cancelled = || failed("The subtitle download was cancelled.");
+        let cancel = self
+            .subtitle_requests()
+            .start(request)
+            .ok_or_else(cancelled)?;
+        let read = self.runtime.block_on(async {
+            let download = tokio::time::timeout(Duration::from_secs(timeout_secs.into()), async {
+                let _slot = self.subtitle_slots.acquire().await;
+                self.engine
+                    .read_small_file(id, file, MAX_SUBTITLE_BYTES)
+                    .await
+            });
+            tokio::select! {
+                () = cancel.cancelled() => None,
+                read = download => Some(read),
+            }
+        });
+        self.subtitle_requests().finish(request);
+        let bytes = read
+            .ok_or_else(cancelled)?
+            .map_err(|_| StreamError::TimedOut {
+                reason: "The subtitle file didn't download in time.".to_owned(),
+            })?
+            .map_err(|e| match e {
+                EngineError::Unsupported(_) => refused("The subtitle file is too large."),
+                e => e.into(),
+            })?;
+        let (text, vtt) = player_text(&path, &bytes)
+            .ok_or_else(|| refused("The subtitle file has no lines to show."))?;
+        let published = self.server.publish(Arc::new(SubtitleText {
+            bytes: Arc::new(text.into_bytes()),
+            vtt,
+        }));
+        let stream = SubtitleStream {
+            url: published.url,
+            vtt,
+        };
+        let mut served = self.served_subtitles();
+        // Another call may have served it meanwhile; one copy is enough.
+        if let Some((_, first)) = served.get(&key) {
+            self.server.unpublish(published.id);
+            return Ok(first.clone());
+        }
+        served.insert(key, (published.id, stream.clone()));
+        Ok(stream)
+    }
+
+    /// Stops the subtitle downloads of `request`; its later calls fail at once.
+    pub fn cancel_subtitles(&self, request: u64) {
+        self.subtitle_requests().cancel(request);
     }
 
     /// Makes `file` the one being played: its pieces at the playhead come first. Replaces the
@@ -603,6 +721,12 @@ impl Streamer {
             *self.current() = None;
         }
         self.published().retain(|(h, _), _| *h != hash);
+        self.served_subtitles().retain(|(h, _), (id, _)| {
+            if *h == hash {
+                self.server.unpublish(*id);
+            }
+            *h != hash
+        });
         if let Some(id) = self.engine.torrent_with_hash(&hash) {
             self.runtime.block_on(self.engine.remove(id))?;
         }
@@ -786,6 +910,20 @@ impl Streamer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn served_subtitles(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<(String, usize), (StreamId, SubtitleStream)>> {
+        self.subtitles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn subtitle_requests(&self) -> std::sync::MutexGuard<'_, SubtitleRequests> {
+        self.subtitle_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn current(&self) -> std::sync::MutexGuard<'_, Option<Current>> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -824,6 +962,198 @@ pub fn match_track_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SRT: &[u8] = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+
+    /// A librqbit seeder on loopback with a video, its subtitles and a subtitle too large to
+    /// read; returns the seeder (keep it alive), its folder, its address and the torrent.
+    fn seed(
+        runtime: &tokio::runtime::Runtime,
+    ) -> (
+        Arc<librqbit::Session>,
+        tempfile::TempDir,
+        std::net::SocketAddr,
+        TorrentSource,
+    ) {
+        use librqbit::{
+            AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, Session,
+            SessionOptions, create_torrent, spawn_utils::BlockingSpawner,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Show.S01E02");
+        std::fs::create_dir_all(folder.join("Subs")).unwrap();
+        std::fs::write(folder.join("Show.S01E02.mkv"), vec![7u8; 1024 * 1024]).unwrap();
+        std::fs::write(folder.join("Subs").join("2_English.srt"), SRT).unwrap();
+        let big = usize::try_from(MAX_SUBTITLE_BYTES).unwrap() + 1;
+        std::fs::write(folder.join("Subs").join("9_Huge.srt"), vec![b'a'; big]).unwrap();
+        runtime.block_on(async {
+            let created = create_torrent(
+                &folder,
+                CreateTorrentOptions {
+                    name: None,
+                    trackers: Vec::new(),
+                    piece_length: Some(256 * 1024),
+                },
+                &BlockingSpawner::new(4),
+            )
+            .await
+            .unwrap();
+            let torrent = created.as_bytes().unwrap();
+            let seeder = Session::new_with_opts(
+                dir.path().to_path_buf(),
+                SessionOptions {
+                    dht: None,
+                    disable_trackers: true,
+                    disable_local_service_discovery: true,
+                    listen: Some(ListenerOptions {
+                        listen_addr: (std::net::Ipv4Addr::LOCALHOST, 0).into(),
+                        enable_upnp_port_forwarding: false,
+                        ..ListenerOptions::default()
+                    }),
+                    ..SessionOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+            seeder
+                .add_torrent(
+                    AddTorrent::from_bytes(torrent.clone()),
+                    Some(AddTorrentOptions {
+                        overwrite: true,
+                        output_folder: Some(folder.to_string_lossy().into_owned()),
+                        ..AddTorrentOptions::default()
+                    }),
+                )
+                .await
+                .unwrap()
+                .into_handle()
+                .unwrap()
+                .wait_until_initialized()
+                .await
+                .unwrap();
+            let addr = seeder.listen_addr().unwrap();
+            let source = TorrentSource::from_file_bytes(torrent).unwrap();
+            (seeder, dir, addr, source)
+        })
+    }
+
+    #[test]
+    fn subtitles_are_listed_served_once_and_unpublished_with_their_torrent() {
+        let seeder_runtime = tokio::runtime::Runtime::new().unwrap();
+        let (_seeder, _seed_dir, addr, source) = seed(&seeder_runtime);
+        let dir = tempfile::tempdir().unwrap();
+        let streamer = Streamer::new(
+            dir.path().to_string_lossy().into_owned(),
+            NetworkSetup::Direct,
+        )
+        .unwrap();
+        let info = streamer
+            .runtime
+            .block_on(streamer.engine.add_with_peers(source, vec![addr]))
+            .unwrap();
+        let hash = info.info_hash.to_ascii_lowercase();
+        let index = |name: &str| {
+            let found = info.files.iter().find(|f| f.path.ends_with(name)).unwrap();
+            u32::try_from(found.index).unwrap()
+        };
+        let (video, english, huge) = (
+            index("Show.S01E02.mkv"),
+            index("2_English.srt"),
+            index("9_Huge.srt"),
+        );
+
+        let listed = streamer.subtitles(hash.clone(), video).unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .map(|s| (s.index, s.language.as_deref()))
+                .collect::<Vec<_>>(),
+            [(english, Some("en")), (huge, None)]
+        );
+
+        let served = streamer.subtitle_url(hash.clone(), english, 60, 1).unwrap();
+        assert!(!served.vtt);
+        let get = |url: &str| {
+            let url = url.to_owned();
+            std::thread::spawn(move || reqwest::blocking::get(url).unwrap())
+                .join()
+                .unwrap()
+        };
+        assert_eq!(get(&served.url).bytes().unwrap().as_ref(), SRT);
+        // Served once: a second call answers from the cache, even for a cancelled request.
+        streamer.cancel_subtitles(2);
+        assert_eq!(
+            streamer.subtitle_url(hash.clone(), english, 0, 2),
+            Ok(served.clone())
+        );
+
+        assert!(matches!(
+            streamer.subtitle_url(hash.clone(), huge, 60, 1),
+            Err(StreamError::Refused { .. })
+        ));
+        assert!(matches!(
+            streamer.subtitle_url(hash.clone(), video, 60, 1),
+            Err(StreamError::Refused { .. })
+        ));
+        assert!(matches!(
+            streamer.subtitle_url(hash.clone(), 99, 60, 1),
+            Err(StreamError::NotFound { .. })
+        ));
+        assert!(
+            streamer.subtitle_requests().is_idle(),
+            "finished calls leave nothing"
+        );
+        streamer.cancel_subtitles(1);
+        assert!(matches!(
+            streamer.subtitle_url(hash.clone(), huge, 60, 1),
+            Err(StreamError::Failed { .. })
+        ));
+
+        streamer.remove(hash.clone()).unwrap();
+        assert!(streamer.served_subtitles().is_empty());
+        assert_eq!(get(&served.url).status(), reqwest::StatusCode::NOT_FOUND);
+        assert!(matches!(
+            streamer.subtitles(hash, video),
+            Err(StreamError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn a_cancelled_request_stops_waiting_for_its_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let streamer = Streamer::new(
+            dir.path().to_string_lossy().into_owned(),
+            NetworkSetup::Direct,
+        )
+        .unwrap();
+        // No peer has it, so the download waits until cancelled.
+        let seeder_runtime = tokio::runtime::Runtime::new().unwrap();
+        let (seeder, _seed_dir, _addr, source) = seed(&seeder_runtime);
+        drop(seeder);
+        let info = streamer
+            .runtime
+            .block_on(streamer.engine.add_with_peers(source, Vec::new()))
+            .unwrap();
+        let english = info
+            .files
+            .iter()
+            .find(|f| f.path.ends_with("2_English.srt"))
+            .map(|f| u32::try_from(f.index).unwrap())
+            .unwrap();
+        let hash = info.info_hash.to_ascii_lowercase();
+        let waiting = {
+            let streamer = Arc::clone(&streamer);
+            std::thread::spawn(move || streamer.subtitle_url(hash, english, 600, 7))
+        };
+        while streamer.subtitle_requests().is_idle() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        streamer.cancel_subtitles(7);
+        assert!(matches!(
+            waiting.join().unwrap(),
+            Err(StreamError::Failed { .. })
+        ));
+    }
 
     #[test]
     fn a_video_search_answers_before_its_slowest_indexers() {

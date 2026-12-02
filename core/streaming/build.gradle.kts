@@ -17,6 +17,7 @@ kotlin {
             api(project(":core:db"))
             api(project(":core:engine"))
             api(project(":core:playback"))
+            implementation(project(":core:library"))
             api(libs.coroutines.core)
         }
         // The cache's file moves are plain java.io, shared by both targets.

@@ -73,7 +73,12 @@ internal class FakeStreaming : Streaming {
         return TorrentStats("live", bps, 0, peers[infoHash] ?: if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
     }
 
-    override fun savedFile(infoHash: String, file: Int) = "/engine/$infoHash/$file.flac"
+    /** While set, files aren't saved yet and this says why. */
+    var saving: String? = null
+
+    override fun savedFile(infoHash: String, file: Int) = if (saving == null) "/engine/$infoHash/$file.flac" else null
+
+    override fun saveState(infoHash: String, file: Int) = saving
 
     val downloads = mutableListOf<Pair<String, Int>>()
 
@@ -112,11 +117,16 @@ internal class FakeStreaming : Streaming {
     /** Runs during each search, as other parts of the app do work meanwhile. */
     var onSearch: () -> Unit = {}
 
+    /** Answers by query where set; [hits] answers the rest. */
+    val byQuery = mutableMapOf<String, List<TorrentHit>>()
+    val queries = mutableListOf<String>()
+
     override fun search(query: String, music: Boolean): List<TorrentHit> {
         searches++
+        queries += query
         onSearch()
         if (searchFails) throw StreamException("search down")
-        return hits
+        return byQuery[query] ?: hits
     }
 
     /** Runs before each file match, to make the engine fail mid-resolve. */

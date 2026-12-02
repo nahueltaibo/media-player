@@ -98,6 +98,9 @@ interface Streaming {
     /** Where the complete file was saved, once it has been. The app may move it. */
     fun savedFile(infoHash: String, file: Int): String?
 
+    /** Why a complete file has no saved copy yet, such as "saving" or an error; null once saved. */
+    fun saveState(infoHash: String, file: Int): String? = null
+
     fun download(infoHash: String, file: Int)
 
     fun remove(infoHash: String)

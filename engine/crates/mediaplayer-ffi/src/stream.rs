@@ -16,6 +16,7 @@ use crate::network::{NetworkHealth, NetworkSetup};
 
 use torrentplayer_search::{
     CombinedProvider, EmberglowProvider, InternetArchiveProvider, Query, SearchProvider,
+    SearchResponse,
 };
 use torrentplayer_stream::{ServerConfig, StreamServer};
 use torrentplayer_torrent::{
@@ -523,6 +524,26 @@ impl Streamer {
         Ok(status.path.map(|p| p.to_string_lossy().into_owned()))
     }
 
+    /// Why a complete file has no saved copy yet: `saving` while its pieces are copied out, the
+    /// last error, or `waiting` until it is complete or queued. `None` once it is saved.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn save_state(&self, info_hash: String, file: u32) -> Result<Option<String>, StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let status = self
+            .runtime
+            .block_on(self.engine.file_save_status(id, file))?;
+        Ok(match status {
+            s if s.path.is_some() => None,
+            s if s.error.is_some() => s.error,
+            s if s.saving => Some("saving".to_owned()),
+            _ => Some("waiting".to_owned()),
+        })
+    }
+
     /// Downloads a whole file in the background, after whatever is being played.
     ///
     /// # Errors
@@ -591,7 +612,7 @@ impl Streamer {
     }
 
     /// Searches public torrent indexes and the Internet Archive, best result first. `music`
-    /// limits the search to audio categories.
+    /// limits the search to audio categories; a video search answers once [`video_settled`].
     ///
     /// # Errors
     ///
@@ -605,12 +626,38 @@ impl Streamer {
         if music {
             query = query.with_categories(&[3000]).map_err(refused)?;
         }
+        let latest: Mutex<Option<SearchResponse>> = Mutex::new(None);
         let response = self
             .runtime
             .block_on(async {
-                tokio::time::timeout(Duration::from_secs(30), self.search.search(&query)).await
+                let mut report = |p: torrentplayer_search::SearchProgress| {
+                    *latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(p.response);
+                };
+                let mut search = self.search.search_progressive(&query, &mut report);
+                let started = tokio::time::Instant::now();
+                loop {
+                    let waited = started.elapsed();
+                    if waited >= SEARCH_TIMEOUT {
+                        return Err(());
+                    }
+                    let tick = SEARCH_TICK.min(SEARCH_TIMEOUT.saturating_sub(waited));
+                    match tokio::time::timeout(tick, &mut search).await {
+                        Ok(done) => return Ok(done),
+                        Err(_) if !music => {
+                            let found = latest
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .clone();
+                            let count = found.as_ref().map_or(0, |r| r.results.len());
+                            if video_settled(started.elapsed(), count) {
+                                return Ok(Ok(found.unwrap_or_default()));
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
             })
-            .map_err(|_| StreamError::TimedOut {
+            .map_err(|()| StreamError::TimedOut {
                 reason: "The search took too long.".to_owned(),
             })?
             .map_err(|e| failed(&e.to_string()))?;
@@ -629,6 +676,17 @@ impl Streamer {
             })
             .collect())
     }
+}
+
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+const SEARCH_TICK: Duration = Duration::from_millis(250);
+
+/// Whether a video search has enough to answer before its slowest indexers. The fast ones
+/// hold the well-seeded releases; waiting for the last one cost 10–25 s on a phone.
+fn video_settled(waited: Duration, results: usize) -> bool {
+    (waited >= Duration::from_secs(3) && results >= 20)
+        || (waited >= Duration::from_secs(5) && results > 0)
+        || waited >= Duration::from_secs(10)
 }
 
 impl Streamer {
@@ -730,6 +788,17 @@ pub fn match_track_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_search_answers_before_its_slowest_indexers() {
+        let s = Duration::from_secs;
+        assert!(!video_settled(s(1), 200));
+        assert!(video_settled(s(3), 20));
+        assert!(!video_settled(s(4), 5));
+        assert!(video_settled(s(5), 5));
+        assert!(!video_settled(s(9), 0));
+        assert!(video_settled(s(10), 0));
+    }
 
     #[test]
     fn buckets_fold_pieces_into_percentages() {

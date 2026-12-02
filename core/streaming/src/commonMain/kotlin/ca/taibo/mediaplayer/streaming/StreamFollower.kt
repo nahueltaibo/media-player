@@ -4,22 +4,28 @@ import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
+import ca.taibo.mediaplayer.playback.VideoPlayback
+import ca.taibo.mediaplayer.playback.VideoState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 
 /**
  * Keeps the engine in step with the player: the streamed track's pieces at the playhead come
  * first, the next streamed tracks in the queue download behind it, and each streamed file
  * moves into the cache once it is complete, so its next play is local. A stream that keeps the
- * player waiting moves to another torrent through [fallback].
+ * player waiting moves to another torrent through [fallback]. An open video takes the engine
+ * from the music, which it pauses anyway.
  */
 class StreamFollower(
     private val streaming: Streaming,
@@ -27,15 +33,26 @@ class StreamFollower(
     private val cache: MediaCache,
     private val now: () -> Long,
     private val fallback: StreamFallback? = null,
+    private val log: (String) -> Unit = {},
 ) {
     private data class Pending(val id: MediaId, val stream: Playable.Stream)
 
     private val lock = Mutex()
     private var playing: Pending? = null
+
+    // What plays, streamed or from a file: eviction must never delete it mid-play.
+    @Volatile
+    private var current: MediaId? = null
+
+    /** What plays now, streamed or from a file. */
+    fun playingItem(): MediaId? = current
+
     private val pending = linkedMapOf<MediaId, Pending>()
     private val failedAt = mutableMapOf<MediaId, Long>()
     private var waitingSince: Long? = null
     private val stallsHandled = mutableSetOf<Pair<MediaId, String>>()
+    private val unsaved = mutableMapOf<MediaId, Pair<String, Long>>()
+    private val deciles = mutableMapOf<MediaId, Int>()
     private val _isStreaming = MutableStateFlow(false)
 
     /** True while a streamed track is playing, so background checks keep off the network. */
@@ -47,16 +64,37 @@ class StreamFollower(
     }
 
     /** Runs until [scope] ends. */
-    fun follow(player: Player, scope: CoroutineScope) {
+    fun follow(player: Player, scope: CoroutineScope, video: VideoPlayback? = null) {
+        // A video opening is followed at once, not on the next tick: the engine then fetches its head and index first.
+        if (video != null) {
+            scope.launch(Dispatchers.Default) {
+                video.state.map { it.item?.id }.distinctUntilChanged().collect { id ->
+                    if (id != null) runCatching { step(video.state.value) }
+                }
+            }
+        }
         scope.launch(Dispatchers.Default) {
             var ticks = 0
             while (isActive) {
+                val watching = video?.state?.value?.takeIf { it.item != null }
                 val state = player.state.value
-                runCatching { step(state) }
-                val stall = runCatching { stalled(state) }.getOrNull()
+                val stall = if (watching != null) {
+                    runCatching { step(watching) }
+                    runCatching { stalled(watching) }.getOrNull()
+                } else {
+                    runCatching { step(state) }
+                    runCatching { stalled(state) }.getOrNull()
+                }
                 if (stall != null && fallback != null) {
                     launch {
-                        if (runCatching { fallback.replace(stall.first, stall.second) }.getOrDefault(false)) player.reload()
+                        if (!runCatching { fallback.replace(stall.first, stall.second) }.getOrDefault(false)) return@launch
+                        val item = watching?.item
+                        val open = video?.state?.value
+                        if (item != null && open != null && open.item?.id == item.id) {
+                            video.play(item, open.positionMs)
+                        } else if (item == null) {
+                            player.reload()
+                        }
                     }
                 }
                 if (ticks++ % CHECK_EVERY == 0) runCatching { collect() }
@@ -73,10 +111,17 @@ class StreamFollower(
     }
 
     /** Points the engine at what the player is playing and reports its position. */
-    suspend fun step(state: PlayerState) = lock.withLock {
-        val id = state.current?.track?.id
+    suspend fun step(state: PlayerState) = lock.withLock { stepLocked(state.current?.track?.id, state.positionMs, state.durationMs) }
+
+    /** As [step], for the open video. */
+    suspend fun step(state: VideoState) = lock.withLock { stepLocked(state.item?.id, state.positionMs, state.durationMs) }
+
+    private fun stepLocked(id: MediaId?, positionMs: Long, durationMs: Long?) {
+        current = id
         // Looked up each time: a fallback or a finished download changes the source mid-track.
-        val now = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
+        val found = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
+        // Once its file is cached the player still reads the item through the engine, so its torrent stays.
+        val now = found ?: playing?.takeIf { it.id == id }
         if (now != playing) {
             if (now == null) {
                 streaming.stopPlayback()
@@ -89,23 +134,28 @@ class StreamFollower(
             playing = now
             _isStreaming.value = now != null
         }
-        if (now != null) streaming.reportPosition(state.positionMs, state.durationMs)
+        if (now != null) streaming.reportPosition(positionMs, durationMs)
     }
 
     /**
      * The playing stream and its torrent, once the player has waited for data for [STALL_MS]
      * or failed to read it. Each torrent counts once per track.
      */
-    suspend fun stalled(state: PlayerState): Pair<MediaId, String>? = lock.withLock {
+    suspend fun stalled(state: PlayerState): Pair<MediaId, String>? = lock.withLock { stalledLocked(state.buffering, state.error != null) }
+
+    /** As [stalled], for the open video. */
+    suspend fun stalled(state: VideoState): Pair<MediaId, String>? = lock.withLock { stalledLocked(state.buffering, state.error != null) }
+
+    private fun stalledLocked(buffering: Boolean, failed: Boolean): Pair<MediaId, String>? {
         val p = playing
-        if (p == null || (!state.buffering && state.error == null)) {
+        if (p == null || (!buffering && !failed)) {
             waitingSince = null
-            return@withLock null
+            return null
         }
         val since = waitingSince ?: now().also { waitingSince = it }
-        if (state.error == null && now() - since < STALL_MS) return@withLock null
+        if (!failed && now() - since < STALL_MS) return null
         waitingSince = null
-        (p.id to p.stream.infoHash).takeIf { stallsHandled.add(it) }
+        return (p.id to p.stream.infoHash).takeIf { stallsHandled.add(it) }
     }
 
     /** Downloads the next [AHEAD] streamed tracks after the current one. */
@@ -154,14 +204,36 @@ class StreamFollower(
             }
             val size = info.files.firstOrNull { it.index == p.stream.file }?.sizeBytes ?: continue
             val have = streaming.stats(p.stream.infoHash).fileBytes.getOrNull(p.stream.file) ?: continue
+            val decile = if (size > 0) (have * 10 / size).toInt() else 10
+            if (TmdbIds.isVideo(id) && decile > (deciles[id] ?: -1)) {
+                deciles[id] = decile
+                log("Downloading $id: ${decile * 10}% of ${size / (1024 * 1024)} MB")
+            }
             if (have < size) continue
-            val saved = streaming.savedFile(p.stream.infoHash, p.stream.file) ?: continue
-            cache.admit(id, saved)
+            val saved = streaming.savedFile(p.stream.infoHash, p.stream.file)
+            if (saved == null) {
+                // The engine copies the file out of its piece store first; say what it is doing, once per change.
+                val state = runCatching { streaming.saveState(p.stream.infoHash, p.stream.file) }.getOrNull() ?: "waiting"
+                val (last, since) = unsaved.getOrPut(id) { "" to now() }
+                if (state != last) {
+                    unsaved[id] = state to since
+                    log("Downloaded $id; engine save: $state after ${(now() - since) / 1000} s")
+                }
+                continue
+            }
+            unsaved.remove(id)?.let { (_, since) -> log("Engine saved $id after ${(now() - since) / 1000} s") }
+            admitted = cache.admit(id, saved) || admitted
             done += id
-            admitted = true
         }
-        done.forEach(pending::remove)
-        if (admitted) cache.enforce(playing?.id, playing?.stream?.infoHash, pending.values.map { it.stream.infoHash }.toSet())
+        done.forEach {
+            pending.remove(it)
+            deciles.remove(it)
+        }
+        if (admitted) {
+            // A show's next episode stays too: watching on is the likeliest next play.
+            val next = current?.let(TmdbIds::nextEpisode)
+            cache.enforce(current, playing?.stream?.infoHash, pending.values.map { it.stream.infoHash }.toSet(), setOfNotNull(next))
+        }
     }
 
     private companion object {

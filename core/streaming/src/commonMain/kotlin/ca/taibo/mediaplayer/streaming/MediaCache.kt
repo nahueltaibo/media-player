@@ -17,6 +17,7 @@ class MediaCache(
     private val files: CacheFiles,
     private val now: () -> Long,
     limitBytes: Long? = null,
+    private val log: (String) -> Unit = {},
 ) {
     var limitBytes: Long = limitBytes ?: library.setting(LIMIT_KEY)?.toLongOrNull() ?: DEFAULT_LIMIT_BYTES
         private set
@@ -32,7 +33,25 @@ class MediaCache(
      * Deletes every cached file that isn't pinned or playing, and every torrent but the
      * playing one. Tracks stream again from their torrents when next played.
      */
+    /**
+     * Forgets [id]'s cached file, as when the user moved it to another torrent: it streams the new
+     * one next. A file playing now is deleted at the next [enforce] once it isn't.
+     */
+    fun forget(id: MediaId, playing: MediaId?) {
+        for (cached in library.sources(id).map { it.source }.filterIsInstance<MediaSource.CachedFile>()) {
+            library.removeSource(id, cached)
+            if (id == playing) orphans[cached.path] = id else files.delete(cached.path)
+            log("Dropped $id's cached file for another version")
+        }
+    }
+
+    private val orphans = mutableMapOf<String, MediaId>()
+
     fun clear(playing: MediaId?, playingHash: String?) {
+        orphans.filterValues { it != playing }.keys.forEach {
+            files.delete(it)
+            orphans.remove(it)
+        }
         for (hash in streaming.torrents()) {
             if (hash != playingHash) runCatching { streaming.remove(hash) }
         }
@@ -43,13 +62,21 @@ class MediaCache(
         }
     }
 
-    /** Moves a complete download into the cache as [id]'s file. */
-    fun admit(id: MediaId, savedPath: String) {
-        if (library.sources(id).any { it.source is MediaSource.CachedFile }) return
+    /** Moves a complete download into the cache as [id]'s file; false when it is cached already or larger than the limit. */
+    fun admit(id: MediaId, savedPath: String): Boolean {
+        if (library.sources(id).any { it.source is MediaSource.CachedFile }) return false
+        // A file over the limit would evict everything else and still not fit, so it keeps streaming.
+        val bytes = files.size(savedPath)
+        if (bytes > limitBytes) {
+            log("Not caching $id: ${bytes / MB} MB is over the ${limitBytes / MB} MB limit")
+            return false
+        }
         val extension = savedPath.substringAfterLast('.', "").takeIf { it.length in 1..5 }
         val name = id.value.replace(Regex("[^A-Za-z0-9._-]"), "_") + (extension?.let { ".$it" } ?: "")
         val path = files.moveIn(savedPath, name)
         library.addSource(id, StoredSource(MediaSource.CachedFile(path), files.size(path), pinned = false, now()))
+        log("Cached $id: ${bytes / MB} MB")
+        return true
     }
 
     fun usedBytes(): Long = library.cacheEntries().sumOf { it.sizeBytes } + streaming.storeBytes()
@@ -57,18 +84,22 @@ class MediaCache(
     /**
      * Drops torrents whose files are all cached, then evicts until under the limit.
      * [playing] is the item playing now and [playingHash] its torrent, if it streams; [keep]
-     * holds torrents still downloading for the queue.
+     * holds torrents still downloading for the queue, and [keepItems] cached files about to play.
      */
-    fun enforce(playing: MediaId?, playingHash: String?, keep: Set<String> = emptySet()) {
+    fun enforce(playing: MediaId?, playingHash: String?, keep: Set<String> = emptySet(), keepItems: Set<MediaId> = emptySet()) {
         val inUse = library.torrentsInUse()
         for (hash in streaming.torrents()) {
             if (hash != playingHash && hash !in inUse && hash !in keep) runCatching { streaming.remove(hash) }
+        }
+        orphans.filterValues { it != playing }.keys.forEach {
+            files.delete(it)
+            orphans.remove(it)
         }
         var used = usedBytes()
         if (used <= limitBytes) return
         for (entry in library.cacheEntries()) {
             if (used <= limitBytes) break
-            if (entry.pinned || entry.itemId == playing) continue
+            if (entry.pinned || entry.itemId == playing || entry.itemId in keepItems) continue
             files.delete(entry.path)
             library.removeSource(entry.itemId, MediaSource.CachedFile(entry.path))
             used -= entry.sizeBytes
@@ -77,7 +108,8 @@ class MediaCache(
 
     companion object {
         const val DEFAULT_LIMIT_BYTES = 5L * 1024 * 1024 * 1024
-        private const val GB = 1024L * 1024 * 1024
+        private const val MB = 1024L * 1024
+        private const val GB = 1024 * MB
 
         /** The limits Settings offers. */
         val LIMITS = listOf(1, 2, 5, 10, 20).map { it * GB }

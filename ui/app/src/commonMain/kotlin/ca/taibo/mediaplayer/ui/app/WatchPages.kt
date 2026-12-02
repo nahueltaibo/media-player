@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,16 +25,20 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -53,20 +59,25 @@ import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.model.VideoQuality
 import ca.taibo.mediaplayer.playback.missingEpisodes
 import ca.taibo.mediaplayer.playback.nextToWatch
+import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.playback.runtime
 import ca.taibo.mediaplayer.streaming.EpisodeEntry
 import ca.taibo.mediaplayer.streaming.LibraryVideoResolver
+import ca.taibo.mediaplayer.streaming.TmdbIds
 import ca.taibo.mediaplayer.streaming.VideoAvailability
 import ca.taibo.mediaplayer.streaming.VideoResolver
 import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.streaming.WatchBrowse
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.flowOf
@@ -118,6 +129,7 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
                 }
             }
         }
+        item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }
 }
 
@@ -228,7 +240,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
             if (local != null) {
                 EpisodeRow(local, row, progress[local.id], target, services, navigator)
             } else {
-                CatalogEpisodeRow(row, target, services)
+                CatalogEpisodeRow(row, target, title, services, navigator)
             }
         }
         when (seasonLoad) {
@@ -248,7 +260,10 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
     val page = load(route) { browse.movie(route.id) }
     val local = (page as? Load.Done)?.value?.local
     if (local != null) return MoviePage(Route.Movie(local.id), services, navigator, padding)
-    val availability = availabilityOf(VideoTarget(route.id, null), rememberVideoResolver(services))
+    val target = VideoTarget(route.id, null)
+    val resolver = rememberVideoResolver(services)
+    val stream = rememberStreamPlay(target, resolver, services, navigator)
+    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, stream.playing))
     val c = AppTheme.colors
     LazyColumn(contentPadding = padding) {
         item { PageBar(route.title, navigator) }
@@ -264,8 +279,11 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
                         d.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.body, color = c.muted) }
                         About(d.overview, d.cast.map { it.name }, d.genres)
                         AvailabilityBadge(availability)
+                        if (resolver.streams) StreamPlayButtons(stream) { TmdbIds.movieItem(d) }
                     }
                 }
+                // Room below the last button, so it clears the tabs once scrolled to the end.
+                item { Spacer(Modifier.padding(bottom = Space.xl)) }
             }
         }
     }
@@ -380,24 +398,131 @@ private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgr
     }
 }
 
-/** An episode only TMDB has: no Play until a source can be found for it. */
+/** An episode only TMDB has: a tap finds it a source and plays it, where streaming is set up. */
 @Composable
-private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, services: AppServices) {
+private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, showTitle: String, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
-    val availability = availabilityOf(target, rememberVideoResolver(services))
+    val resolver = rememberVideoResolver(services)
+    val stream = rememberStreamPlay(target, resolver, services, navigator)
+    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, stream.playing))
+    val show = target.tmdbId
+    val season = target.season
+    val item = { TmdbIds.episodeItem(show!!, showTitle, season!!, row.number, row.title, row.runtimeMin, row.overview, row.stillUrl) }
+    val playable = resolver.streams && show != null && season != null
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+        Modifier.fillMaxWidth()
+            .clickable(enabled = playable && !stream.finding) { stream.play(stream.resumeMs ?: 0, item) }
+            .padding(horizontal = Space.screen, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Artwork(row.stillUrl, Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)))
+        Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
+            Artwork(row.stillUrl, Modifier.fillMaxSize())
+            if (stream.finding) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
+        }
         Column(Modifier.weight(1f)) {
             Text("${row.number}. ${row.title}", style = AppTheme.type.title, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             row.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.caption, color = c.muted) }
             row.overview?.let { Overview(it) }
             AvailabilityBadge(availability)
         }
+        if (playable && availability == VideoAvailability.ReadyToStream) {
+            IconButton(onClick = { stream.versionsOpen = true }) {
+                Icon(Icons.Filled.SwapHoriz, contentDescription = "Choose another version", tint = c.muted)
+            }
+        }
     }
+    StreamVersions(stream)
+}
+
+/** Where Play stands for a video that streams: finding a source, its answer, and the version sheet. */
+@Stable
+internal class StreamPlay(
+    val target: VideoTarget,
+    val resolver: VideoResolver,
+    val services: AppServices,
+    private val navigator: Navigator,
+    private val scope: CoroutineScope,
+) {
+    var finding by mutableStateOf(false)
+        private set
+
+    /** True when the last Play found nothing, for the badge when the resolver saved no answer. */
+    var failed by mutableStateOf(false)
+        private set
+
+    /** Bumped when a source may have changed, so the badge and versions are read again. */
+    var revision by mutableStateOf(0)
+    var resumeMs by mutableStateOf<Long?>(null)
+    var hasVersions by mutableStateOf(false)
+    var versionsOpen by mutableStateOf(false)
+
+    // Only this video's own rows re-read their state as its player opens and closes.
+    val playing: Boolean get() = navigator.video?.id?.let { it == TmdbIds.idOf(target) } == true
+
+    /** Finds a source, searching if none is known, then plays [item] from [startMs]; else says it's not available. */
+    fun play(startMs: Long, item: () -> Playable) {
+        if (finding) return
+        scope.launch {
+            finding = true
+            val found = try {
+                withContext(Dispatchers.IO) { resolver.resolve(target) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                finding = false
+            }
+            val plays = found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
+            failed = !plays
+            revision++
+            if (plays) navigator.playVideo(item(), startMs)
+        }
+    }
+
+    /** The badge: what the resolver knows, else Not available after a Play that found nothing. */
+    fun badge(known: VideoAvailability?) = known ?: VideoAvailability.NotFound.takeIf { failed }
+}
+
+@Composable
+internal fun rememberStreamPlay(target: VideoTarget, resolver: VideoResolver, services: AppServices, navigator: Navigator): StreamPlay {
+    val scope = rememberCoroutineScope()
+    val stream = remember(target, resolver) { StreamPlay(target, resolver, services, navigator, scope) }
+    // Read again as the player closes, so Resume offers where it stopped.
+    LaunchedEffect(stream, stream.playing, stream.revision) {
+        val id = TmdbIds.idOf(target) ?: return@LaunchedEffect
+        stream.resumeMs = withContext(Dispatchers.IO) { VideoProgress.resumePoint(services.library.progress(id)) }
+        stream.hasVersions = withContext(Dispatchers.IO) { resolver.versions(target).isNotEmpty() }
+    }
+    return stream
+}
+
+/** Play or Resume for a video that streams, with Choose another version once a source is known. */
+@Composable
+private fun StreamPlayButtons(stream: StreamPlay, item: () -> Playable) {
+    val c = AppTheme.colors
+    if (stream.finding) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text("Finding a source…", style = AppTheme.type.body, color = c.muted)
+        }
+    } else {
+        PlayButtons(resumeMs = stream.resumeMs, onPlay = { stream.play(it, item) })
+    }
+    if (stream.hasVersions) {
+        TextButton(onClick = { stream.versionsOpen = true }) {
+            Icon(Icons.Filled.SwapHoriz, contentDescription = null)
+            Text("Choose another version", modifier = Modifier.padding(start = Space.xs))
+        }
+    }
+    StreamVersions(stream)
+}
+
+@Composable
+private fun StreamVersions(stream: StreamPlay) {
+    if (!stream.versionsOpen) return
+    VideoVersionSheet(stream.target, stream.resolver, stream.services, onChanged = { stream.revision++ }, onDismiss = { stream.versionsOpen = false })
 }
 
 @Composable
@@ -409,11 +534,11 @@ private fun Overview(text: String) {
 internal fun rememberVideoResolver(services: AppServices): VideoResolver =
     services.videoResolver ?: remember(services) { LibraryVideoResolver(services.library) }
 
-/** What the resolver knows of [target], then what its pre-resolve finds. */
+/** What the resolver knows of [target], then what its pre-resolve finds, again whenever [keys] change. */
 @Composable
-private fun availabilityOf(target: VideoTarget, resolver: VideoResolver): VideoAvailability? {
+private fun availabilityOf(target: VideoTarget, resolver: VideoResolver, vararg keys: Any?): VideoAvailability? {
     var state by remember(target) { mutableStateOf<VideoAvailability?>(null) }
-    LaunchedEffect(target) {
+    LaunchedEffect(target, *keys) {
         state = withContext(Dispatchers.IO) { resolver.known(target) }
         withContext(Dispatchers.IO) { resolver.preResolve(target) }?.let { state = it }
     }
@@ -426,7 +551,7 @@ private fun AvailabilityBadge(availability: VideoAvailability?) {
     val label = when (availability) {
         VideoAvailability.Downloaded -> "Downloaded"
         VideoAvailability.ReadyToStream -> "Ready to stream"
-        VideoAvailability.NotFound -> "Not found"
+        VideoAvailability.NotFound -> "Not available"
         null -> return
     }
     Text(label, style = AppTheme.type.caption, color = AppTheme.colors.accentInk)

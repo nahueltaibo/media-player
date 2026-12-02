@@ -42,9 +42,12 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
+import ca.taibo.mediaplayer.streaming.StreamingVideoResolver
 import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.streaming.TmdbAccess
+import ca.taibo.mediaplayer.streaming.TmdbIds
 import ca.taibo.mediaplayer.streaming.VideoMatcher
+import ca.taibo.mediaplayer.streaming.VideoResolver
 import ca.taibo.mediaplayer.streaming.pruneSubtitleFiles
 import ca.taibo.mediaplayer.streaming.sampleChannel
 import ca.taibo.mediaplayer.streaming.sampleFile
@@ -93,6 +96,9 @@ class MediaPlayerApp : Application(), LibraryHost {
     /** "Search online…" for subtitles; off when the build has no OpenSubtitles key. */
     lateinit var subtitles: OnlineSubtitles
         private set
+    /** Finds torrents for TMDB movies and episodes; null without the engine. */
+    var videoResolver: VideoResolver? = null
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -139,10 +145,17 @@ class MediaPlayerApp : Application(), LibraryHost {
         val publisher = TrackPublisher(sources, engine, { contentMedia(this, it) })
         casting = Casting(local, listOf(GoogleCastFinder(this, castScope), DlnaFinder(castScope)), publisher, castScope)
         player = casting.player
+        video = VideoSession(this, library, player, casting, streamUri = sources::uri)
         if (engine != null) {
-            val cache = MediaCache(library, engine, files, System::currentTimeMillis)
+            val cache = MediaCache(library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) })
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
-            val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis, resolver)
+            lateinit var videos: StreamingVideoResolver
+            // A stall moves a TMDB video to its next torrent, a track to its album's.
+            val follower = StreamFollower(
+                engine, sources, cache, System::currentTimeMillis,
+                fallback = { id, hash -> if (TmdbIds.isVideo(id)) videos.replace(id, hash) else resolver.replace(id, hash) },
+                log = { Log.i("StreamFollower", it) },
+            )
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
             val unmetered = UnmeteredWatcher(this).unmetered
             val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)
@@ -156,17 +169,22 @@ class MediaPlayerApp : Application(), LibraryHost {
             val preResolver = PreResolver(
                 library, catalog, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
             )
+            videos = StreamingVideoResolver(
+                library, engine, sources, tmdb::catalog, System::currentTimeMillis, allowed, follower::busyHashes,
+                log = { Log.i("VideoResolver", it) },
+                evict = { cache.forget(it, follower.playingItem()) },
+            )
+            videoResolver = videos
             streaming = StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
             rules.follow(scope)
             gate.follow(scope)
             preResolver.follow(scope)
-            follower.follow(player, scope)
+            follower.follow(player, scope, video)
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)
         }
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
-        video = VideoSession(this, library, player, casting)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) {

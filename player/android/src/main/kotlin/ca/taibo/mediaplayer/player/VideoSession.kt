@@ -3,6 +3,8 @@ package ca.taibo.mediaplayer.player
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -12,6 +14,7 @@ import androidx.media3.common.Player as Media3
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -21,6 +24,7 @@ import androidx.media3.exoplayer.text.TextRenderer
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
@@ -45,7 +49,7 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Plays local movies and episodes with its own ExoPlayer, apart from the music service. It
+ * Plays movies and episodes with its own ExoPlayer, apart from the music service. It
  * takes full audio focus, so music pauses and, as on Netflix, stays paused afterwards.
  */
 class VideoSession(
@@ -53,6 +57,8 @@ class VideoSession(
     private val library: MediaLibrary,
     private val music: Player,
     private val casting: Casting?,
+    /** Where a video with no file of the user's plays from: a cached file or a stream URL. Blocks. */
+    private val streamUri: (MediaId) -> String? = { null },
 ) : VideoPlayback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(VideoState())
@@ -78,12 +84,13 @@ class VideoSession(
         playJob?.cancel()
         playJob = scope.launch {
             stopMusic()
+            val started = SystemClock.elapsedRealtime()
             val (file, subtitles) = playableSources(item)
             release()
             this@VideoSession.item = item
             error = null
             if (file == null) {
-                _state.value = VideoState(item, error = "This video's file is missing.")
+                _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
                 return@launch
             }
             val media = mediaItem(item, file, subtitles, shown = null)
@@ -92,7 +99,9 @@ class VideoSession(
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(item.profile.skipBackMs)
                 .setSeekForwardIncrementMs(item.profile.skipForwardMs)
+                .apply { if (file.startsWith("http")) setLoadControl(streamLoadControl()) }
                 .build()
+            exo.addListener(readyLog(started, file))
             exo.addListener(object : Media3.Listener {
                 override fun onEvents(player: Media3, events: Media3.Events) = refresh()
 
@@ -242,17 +251,18 @@ class VideoSession(
         return group to i
     }
 
-    /** The video's file and the subtitles it can show, read off the main thread. */
-    private suspend fun playableSources(item: Playable): Pair<MediaSource.UserFile?, List<MediaSource.Subtitle>> =
+    /** The video's file, else its cached file or stream, and the subtitles it can show; read off the main thread. */
+    private suspend fun playableSources(item: Playable): Pair<String?, List<MediaSource.Subtitle>> =
         withContext(Dispatchers.IO) {
             val sources = library.sources(item.id).map { it.source }
-            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }
+            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }?.path
+                ?: runCatching { streamUri(item.id) }.getOrNull()
             // A downloaded file deleted since, as by clearing app data, is left out.
             file to sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
         }
 
-    private fun mediaItem(item: Playable, file: MediaSource.UserFile, subtitles: List<MediaSource.Subtitle>, shown: String?): MediaItem {
-        return MediaItem.Builder().setUri(uriOf(file.path)).setMediaId(item.id.value)
+    private fun mediaItem(item: Playable, file: String, subtitles: List<MediaSource.Subtitle>, shown: String?): MediaItem {
+        return MediaItem.Builder().setUri(uriOf(file)).setMediaId(item.id.value)
             .setSubtitleConfigurations(subtitles.map { subtitleOf(it, it.path == shown) }).build()
     }
 
@@ -317,3 +327,20 @@ internal fun trackLabels(tracks: List<Pair<String?, String?>>, unnamed: String):
     tracks.mapIndexed { n, (language, label) ->
         listOfNotNull(language, label?.takeIf { it != language }).joinToString(" · ").ifEmpty { "$unnamed ${n + 1}" }
     }
+
+/** Logs, once, how long [path] took from Play to its first frame being ready. */
+private fun readyLog(started: Long, path: String) = object : Media3.Listener {
+    private var ready = false
+
+    override fun onPlaybackStateChanged(state: Int) {
+        if (ready || state != Media3.STATE_READY) return
+        ready = true
+        val from = if (path.startsWith("http")) "a stream" else "a file"
+        Log.i("VideoSession", "Ready in ${SystemClock.elapsedRealtime() - started} ms from $from")
+    }
+}
+
+// The engine already holds the playhead's pieces first, so a stream starts on a second of media, not 2.5.
+private fun streamLoadControl() = DefaultLoadControl.Builder()
+    .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_000, 2_000)
+    .build()

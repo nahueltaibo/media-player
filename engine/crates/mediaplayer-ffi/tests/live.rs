@@ -238,3 +238,24 @@ fn tmdb_finds_a_movie_and_a_show() {
             .is_empty()
     );
 }
+
+#[test]
+#[ignore = "needs the network"]
+fn a_video_search_answers_within_seconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let streamer = Streamer::new(
+        dir.path().to_string_lossy().into_owned(),
+        NetworkSetup::Direct,
+    )
+    .unwrap();
+    for query in [
+        "Night of the Living Dead 1968",
+        "The Lighthouse Keeper 1911",
+    ] {
+        let started = std::time::Instant::now();
+        let hits = streamer.search(query.into(), false).unwrap();
+        let took = started.elapsed();
+        println!("{query}: {} hits in {} ms", hits.len(), took.as_millis());
+        assert!(took.as_secs() < 11, "{query} took {took:?}");
+    }
+}

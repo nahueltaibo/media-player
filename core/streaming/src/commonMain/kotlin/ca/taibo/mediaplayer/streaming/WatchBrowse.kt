@@ -125,7 +125,7 @@ class WatchBrowse(
         // An episode or season match stands for its show.
         val items = found.mapNotNull { item ->
             when (item) {
-                is Movie, is Show -> item as VideoItem
+                is Movie, is Show -> item
                 is Episode -> library.item(item.showId) as? Show
                 is Season -> library.item(item.showId) as? Show
                 else -> null
@@ -173,13 +173,13 @@ class WatchBrowse(
 
         /**
          * A season's rows: TMDB's episodes in order, each with the library's file when it has
-         * that number, then any library episodes TMDB doesn't list.
+         * that number, then the library's episodes left over, such as ones TMDB doesn't list.
          */
         fun seasonEntries(local: List<Episode>, tmdb: SeasonDetail?): List<EpisodeEntry> {
             val byNumber = local.associateBy { it.episodeNumber }
             val listed = tmdb?.episodes.orEmpty().map { d -> entryOf(d, byNumber[d.number]) }
-            val numbers = listed.map { it.number }.toSet()
-            val extra = local.filter { it.episodeNumber !in numbers }.sortedBy { it.episodeNumber }.map { e ->
+            val attached = listed.mapNotNull { it.local }.toSet()
+            val extra = local.filter { it !in attached }.sortedBy { it.episodeNumber }.map { e ->
                 EpisodeEntry(e.episodeNumber, e.title, e.overview, e.backdropUrl ?: e.artworkUrl, e.durationMs?.let { (it / 60_000).toInt() }, e)
             }
             return listed + extra

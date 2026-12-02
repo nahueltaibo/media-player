@@ -215,6 +215,8 @@ class WatchBrowseTest {
         assertEquals(listOf(null, two, null, nine), rows.map { it.local })
         assertEquals("Episode 2", rows[1].title)
         assertEquals(10, rows[3].runtimeMin)
+        val copy = Episode(MediaId("local:ep:2b"), "Cat's in the Bag", showId, 1, 2)
+        assertEquals(2, WatchBrowse.seasonEntries(listOf(two, copy), browse.season(1396, 1)).count { it.local != null })
         // Without TMDB the library's episodes still list.
         assertEquals(listOf(two, nine), WatchBrowse.seasonEntries(listOf(nine, two), null).map { it.local })
     }

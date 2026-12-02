@@ -300,7 +300,7 @@ class VideoStreamsTest {
         resolver.resolve(episode(2))
         assertNull(resolver.choose(episode(2), "magnet:single"))
 
-        assertTrue(resolver.choose(episode(3), "magnet:pack2") == null)
+        assertTrue(resolver.replace(TmdbIds.episode(20, 1, 3), "pack"))
 
         assertEquals(Playable.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
         assertEquals(Playable.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
@@ -362,6 +362,39 @@ class VideoStreamsTest {
 
         assertEquals(listOf(item.id to 60_000L), video.plays.map { it.first.id to it.second })
         assertEquals(Playable.Stream("pack2", 1), sources.playable(item.id))
+    }
+
+    @Test
+    fun aPackChosenByHandMovesEveryEpisodeItHolds() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack", seeders = 90),
+            hit("Sherlock Holmes Season 1 720p", "magnet:pack2"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:pack2"] = pack.copy(infoHash = "pack2")
+        resolver.resolve(episode(2))
+
+        assertNull(resolver.choose(episode(3), "magnet:pack2"))
+
+        for (n in 1..3) assertEquals(Playable.Stream("pack2", n - 1), sources.playable(TmdbIds.episode(20, 1, n)))
+    }
+
+    @Test
+    fun aStalledMovieDoesntReopenTheSameTorrentByAnotherLink() = runTest {
+        engine.byQuery["Night of the Living Dead 1968"] = listOf(
+            hit("Night of the Living Dead 1968 1080p", "magnet:a1", seeders = 90),
+            hit("Night of the Living Dead 1968 1080p", "https://torrents/a.torrent", seeders = 50),
+            hit("Night of the Living Dead 1968 720p", "magnet:b"),
+        )
+        val a = TorrentInfo("a", "Night of the Living Dead 1968", listOf(video(0, "Night of the Living Dead.mkv")))
+        engine.torrentsByLink["magnet:a1"] = a
+        engine.torrentsByLink["https://torrents/a.torrent"] = a
+        engine.torrentsByLink["magnet:b"] = a.copy(infoHash = "b")
+        resolver.resolve(movie)
+
+        assertTrue(resolver.replace(TmdbIds.movie(10), "a"))
+
+        assertEquals(Playable.Stream("b", 0), sources.playable(TmdbIds.movie(10)))
     }
 
     @Test

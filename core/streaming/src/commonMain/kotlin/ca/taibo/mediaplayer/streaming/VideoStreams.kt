@@ -371,15 +371,16 @@ class StreamingVideoResolver(
         return VideoReleases.episodeFile(info, season, episode)?.let { mapOf(TmdbIds.episode(show, season, episode) to it) }.orEmpty()
     }
 
-    private fun stalledFor(target: VideoTarget): Set<String> = seasonOf(target)?.let(library::candidates).orEmpty()
-        .filter { it.state == CandidateState.Stalled }.mapNotNull { it.infoHash }.toSet()
+    // From [key]'s own list too, as a movie has no season list.
+    private fun stalledFor(key: MediaId, target: VideoTarget): Set<String> = listOfNotNull(key, seasonOf(target)).distinct()
+        .flatMap(library::candidates).filter { it.state == CandidateState.Stalled }.mapNotNull { it.infoHash }.toSet()
 
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val files: Map<MediaId, Int>)
 
     /** Uses the first of [candidates] to answer and hold [target], skipping torrents stalled for the season. */
     private suspend fun tryCandidates(key: MediaId, target: VideoTarget, candidates: List<TorrentCandidate>): Boolean {
         val wanted = idOf(target) ?: return false
-        val stalled = stalledFor(target)
+        val stalled = stalledFor(key, target)
         val tries = candidates.filter { it.infoHash == null || it.infoHash !in stalled }.take(MAX_TRIES)
         val fit = firstFit(tries) { c, info ->
             if (info == null) {
@@ -469,12 +470,13 @@ class StreamingVideoResolver(
         library.forgetTorrent(hash)
     }
 
-    private fun save(key: MediaId, target: VideoTarget, fit: Fit) {
+    /** Saves [fit] for [target]; [byHand] lets a chosen pack move every episode it holds. */
+    private fun save(key: MediaId, target: VideoTarget, fit: Fit, byHand: Boolean = false) {
         val at = now()
         val hash = fit.info.infoHash
         val pack = seasonOf(target)?.takeIf { fit.files.size > 1 }
         val wanted = idOf(target)
-        val stalled = stalledFor(target)
+        val stalled = stalledFor(key, target)
         library.batch {
             // A pack shows as in use on every episode's list, as the season's list is theirs.
             for (list in listOfNotNull(key, pack).distinct()) {
@@ -487,7 +489,7 @@ class StreamingVideoResolver(
             for ((item, file) in fit.files) {
                 val old = library.sources(item).map { it.source }.filterIsInstance<MediaSource.TorrentFile>()
                 // A pack leaves other episodes on another torrent, as one picked by hand, unless it stalled.
-                if (item != wanted && old.any { it.infoHash != hash && it.infoHash !in stalled }) continue
+                if (!byHand && item != wanted && old.any { it.infoHash != hash && it.infoHash !in stalled }) continue
                 old.forEach { library.removeSource(item, it) }
                 val size = fit.info.files.firstOrNull { it.index == file }?.sizeBytes
                 library.addSource(item, StoredSource(MediaSource.TorrentFile(hash, file), size, false, at))
@@ -513,7 +515,7 @@ class StreamingVideoResolver(
             drop(info.infoHash)
             return "That torrent doesn't hold this video."
         }
-        save(key, target, Fit(candidate, info, found))
+        save(key, target, Fit(candidate, info, found), byHand = true)
         return null
     }
 

@@ -262,7 +262,7 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
     val target = VideoTarget(route.id, null)
     val resolver = rememberVideoResolver(services)
     val stream = rememberStreamPlay(target, resolver, services, navigator)
-    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, navigator.video == null))
+    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, stream.playing))
     val c = AppTheme.colors
     LazyColumn(contentPadding = padding) {
         item { PageBar(route.title, navigator) }
@@ -401,7 +401,7 @@ private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, showTitle:
     val c = AppTheme.colors
     val resolver = rememberVideoResolver(services)
     val stream = rememberStreamPlay(target, resolver, services, navigator)
-    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, navigator.video == null))
+    val availability = stream.badge(availabilityOf(target, resolver, stream.revision, stream.playing))
     val show = target.tmdbId
     val season = target.season
     val item = { TmdbIds.episodeItem(show!!, showTitle, season!!, row.number, row.title, row.runtimeMin, row.overview, row.stillUrl) }
@@ -454,6 +454,9 @@ internal class StreamPlay(
     var hasVersions by mutableStateOf(false)
     var versionsOpen by mutableStateOf(false)
 
+    // Only this video's own rows re-read their state as its player opens and closes.
+    val playing: Boolean get() = navigator.video?.id?.let { it == TmdbIds.idOf(target) } == true
+
     /** Finds a source, searching if none is known, then plays [item] from [startMs]; else says it's not available. */
     fun play(startMs: Long, item: () -> Playable) {
         if (finding) return
@@ -484,7 +487,7 @@ internal fun rememberStreamPlay(target: VideoTarget, resolver: VideoResolver, se
     val scope = rememberCoroutineScope()
     val stream = remember(target, resolver) { StreamPlay(target, resolver, services, navigator, scope) }
     // Read again as the player closes, so Resume offers where it stopped.
-    LaunchedEffect(stream, navigator.video == null, stream.revision) {
+    LaunchedEffect(stream, stream.playing, stream.revision) {
         val id = TmdbIds.idOf(target) ?: return@LaunchedEffect
         stream.resumeMs = withContext(Dispatchers.IO) { VideoProgress.resumePoint(services.library.progress(id)) }
         stream.hasVersions = withContext(Dispatchers.IO) { resolver.versions(target).isNotEmpty() }

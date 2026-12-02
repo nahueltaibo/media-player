@@ -260,6 +260,9 @@ interface VideoCatalog {
     /** As [searchMovies]; [year] is the year of first broadcast. */
     fun searchShows(query: String, year: Int? = null): List<VideoHit>
 
+    /** Movies and shows together, best match first, as one search. */
+    fun searchVideos(query: String): List<VideoHit> = searchMovies(query) + searchShows(query)
+
     /** Drops any search still queued or waiting for an answer. */
     fun cancelSearch() {}
 

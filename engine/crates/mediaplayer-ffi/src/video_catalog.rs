@@ -214,6 +214,13 @@ struct HitJson {
 }
 
 #[derive(Deserialize)]
+struct MultiJson {
+    media_type: Option<String>,
+    #[serde(flatten)]
+    hit: HitJson,
+}
+
+#[derive(Deserialize)]
 struct NamedJson {
     name: Option<String>,
 }
@@ -355,6 +362,18 @@ fn hits(page: Page<HitJson>, kind: VideoKind) -> Vec<VideoHit> {
     page.results
         .into_iter()
         .filter_map(|h| hit(h, kind))
+        .collect()
+}
+
+/// Movies and shows from a mixed search, in TMDB's order; people and anything else are dropped.
+fn multi_hits(page: Page<MultiJson>) -> Vec<VideoHit> {
+    page.results
+        .into_iter()
+        .filter_map(|m| match m.media_type.as_deref() {
+            Some("movie") => hit(m.hit, VideoKind::Movie),
+            Some("tv") => hit(m.hit, VideoKind::Show),
+            _ => None,
+        })
         .collect()
 }
 
@@ -651,6 +670,19 @@ impl TmdbCatalog {
     ) -> Result<Vec<VideoHit>, CatalogError> {
         let mine = self.next_search();
         self.search(VideoKind::Show, &query, year, Some(mine))
+    }
+
+    /// Movies and shows matching `query` in one request, best match first.
+    ///
+    /// # Errors
+    ///
+    /// As [`TmdbCatalog::search_movies`].
+    pub fn search_videos(&self, query: String) -> Result<Vec<VideoHit>, CatalogError> {
+        let mine = self.next_search();
+        let query = check_query(&query)?;
+        let params = [("query", query.as_str()), ("include_adult", "false")];
+        let page: Page<MultiJson> = self.get("search/multi", &params, Some(mine), SEARCH_FRESH)?;
+        Ok(multi_hits(page))
     }
 
     /// Like [`TmdbCatalog::search_movies`], for lookups in the background: it neither
@@ -952,6 +984,7 @@ mod tests {
             "search_movie" => include_str!("../testdata/tmdb/search_movie.json"),
             "search_tv" => include_str!("../testdata/tmdb/search_tv.json"),
             "search_tv_year" => include_str!("../testdata/tmdb/search_tv_year.json"),
+            "search_multi" => include_str!("../testdata/tmdb/search_multi.json"),
             "movie" => include_str!("../testdata/tmdb/movie.json"),
             "tv" => include_str!("../testdata/tmdb/tv.json"),
             "season" => include_str!("../testdata/tmdb/season.json"),
@@ -971,6 +1004,7 @@ mod tests {
             "/3/search/movie" => "search_movie",
             "/3/search/tv" if query.contains("first_air_date_year") => "search_tv_year",
             "/3/search/tv" => "search_tv",
+            "/3/search/multi" => "search_multi",
             "/3/movie/603" => "movie",
             "/3/movie/603/external_ids" => "external_ids",
             "/3/tv/57243" => "tv",
@@ -1074,6 +1108,23 @@ mod tests {
             .lookup_shows("Doctor Who".to_owned(), Some(2005))
             .unwrap();
         assert_eq!(dated[0].id, 57243);
+    }
+
+    #[test]
+    fn a_mixed_search_keeps_movies_and_shows_in_order() {
+        let (api, seen) = stub(|_| Duration::ZERO);
+        let hits = quick(api, V3, None)
+            .search_videos("breaking bad".to_owned())
+            .unwrap();
+        let found: Vec<(u64, VideoKind)> = hits.iter().map(|h| (h.id, h.kind)).collect();
+        assert_eq!(
+            found,
+            [(1396, VideoKind::Show), (559_969, VideoKind::Movie)]
+        );
+        assert_eq!(hits[0].title, "Breaking Bad");
+        assert_eq!(hits[0].year, Some(2008));
+        assert_eq!(hits[1].year, Some(2019));
+        assert!(seen.lock().unwrap()[0].contains("include_adult=false"));
     }
 
     #[test]

@@ -223,19 +223,24 @@ fn check_hash(hash: &str) -> Option<String> {
 /// Codes as OpenSubtitles writes them, such as `en` and `pt-br`, in the caller's order.
 fn check_languages(languages: &[String]) -> Vec<String> {
     let mut clean: Vec<String> = Vec::new();
-    for code in languages {
-        let code = code.trim().to_ascii_lowercase();
-        let (base, region) = code.split_once('-').unwrap_or((&code, ""));
-        let ok = (2..=3).contains(&base.len())
-            && base.bytes().all(|b| b.is_ascii_lowercase())
-            && (region.is_empty()
-                || ((2..=4).contains(&region.len())
-                    && region.bytes().all(|b| b.is_ascii_lowercase())));
-        if ok && !clean.contains(&code) {
+    for code in languages.iter().filter_map(|c| check_language(c)) {
+        if !clean.contains(&code) {
             clean.push(code);
         }
     }
     clean
+}
+
+/// One code such as `en` or `pt-br`, lowercased; None for anything else. The app names files
+/// after it, so nothing else may pass.
+fn check_language(code: &str) -> Option<String> {
+    let code = code.trim().to_ascii_lowercase();
+    let (base, region) = code.split_once('-').unwrap_or((&code, ""));
+    let ok = (2..=3).contains(&base.len())
+        && base.bytes().all(|b| b.is_ascii_lowercase())
+        && (region.is_empty()
+            || ((2..=4).contains(&region.len()) && region.bytes().all(|b| b.is_ascii_lowercase())));
+    ok.then_some(code)
 }
 
 fn check_title(title: Option<&str>) -> Option<String> {
@@ -284,7 +289,7 @@ fn hits(json: SearchJson, imdb: Option<u64>) -> Vec<SubtitleHit> {
             {
                 return None;
             }
-            let language = text(a.language)?.to_ascii_lowercase();
+            let language = check_language(a.language.as_deref()?)?;
             Some(SubtitleHit {
                 file_id: file.file_id,
                 release: text(a.release)
@@ -984,6 +989,17 @@ mod tests {
             .download(1, "unused.srt".to_owned())
             .unwrap_err();
         assert_eq!(seen.lock().unwrap().len(), 1 + RETRIES as usize);
+    }
+
+    #[test]
+    fn hits_with_a_language_that_isnt_a_code_are_dropped() {
+        let body = r#"{"data":[
+            {"attributes":{"language":"../../files/x","files":[{"file_id":1}]}},
+            {"attributes":{"language":"EN","files":[{"file_id":2}]}}
+        ]}"#;
+        let found = hits(parse(body.as_bytes()).unwrap(), None);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].file_id, found[0].language.as_str()), (2, "en"));
     }
 
     #[test]

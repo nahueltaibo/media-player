@@ -146,6 +146,16 @@ class OnlineSubtitlesTest {
     }
 
     @Test
+    fun aLanguageThatIsntACodeNeverNamesAPath() {
+        withFile(matrix)
+        val done = online().download(matrix, english.copy(language = "../../files/x"))
+        val dest = service.downloads.single().second
+        assertEquals(dest, done.path)
+        assertTrue(dest.endsWith("/65509.und.srt"), dest)
+        assertFalse(".." in dest, dest)
+    }
+
+    @Test
     fun aSpentQuotaIsAMessageAndNothingIsKept() {
         withFile(matrix)
         service.quotaOut = true

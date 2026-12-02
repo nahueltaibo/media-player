@@ -64,19 +64,21 @@ class OnlineSubtitles(
      */
     fun download(item: Playable, hit: SubtitleHit): DownloadedSubtitle {
         if (forceQuotaOut()) throw quota(SubtitleQuotaException(TESTING_QUOTA, null))
-        val path = "$dir/${folderOf(item.id.value)}/${hit.fileId}.${hit.language}.srt"
+        // The language comes from OpenSubtitles, so it is checked before it names a file.
+        val language = hit.language.takeIf(LANGUAGE::matches) ?: "und"
+        val path = "$dir/${folderOf(item.id.value)}/${hit.fileId.coerceAtLeast(0)}.$language.srt"
         val done = try {
             client().download(hit.fileId, path)
         } catch (e: SubtitleQuotaException) {
             throw quota(e)
         }
-        library.addSource(item.id, StoredSource(MediaSource.Subtitle(path, hit.language, online = true), null, false, now()))
+        library.addSource(item.id, StoredSource(MediaSource.Subtitle(path, language, online = true), null, false, now()))
         quotaOut = if (done.remaining <= 0) {
             "That was today's last subtitle download." + (done.resetTime?.let { " More in $it." } ?: "")
         } else {
             null
         }
-        return DownloadedSubtitle(path, hit.language, done.remaining)
+        return DownloadedSubtitle(path, language, done.remaining)
     }
 
     private fun quota(e: SubtitleQuotaException): SubtitleQuotaException = e.also { quotaOut = it.message }
@@ -114,6 +116,7 @@ class OnlineSubtitles(
     }
 
     private companion object {
+        val LANGUAGE = Regex("[a-z]{2,3}(-[a-z]{2,4})?")
         const val TESTING_QUOTA = "Today's subtitle downloads are used up. Try again tomorrow."
 
         /** A stable folder name per video, since ids hold characters paths can't. */

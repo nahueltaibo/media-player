@@ -11,3 +11,15 @@ GitHub-hosted minutes on private repos cost money, so CI runs on our own runner 
 - Remove the variable before making the repo public.
 
 Runner setup and risks: [homelab bootstrap §13](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#13-ci-runners-for-private-repos).
+
+## Testing on a device
+
+Pick the first device that works, in this order:
+
+1. **Poco F1** (USB serial `d4c19ad5`, Wi-Fi adb `192.168.86.55:5555`). It's the preferred device, and you can drive it fully over adb.
+2. **Galaxy S20 FE** (`SM_G781W`, Wi-Fi adb `192.168.86.42:5555`). If it's reachable, ask the user to test there. Don't drive it yourself.
+3. **Emulator** (`Medium_Phone` AVD). Use it if the user can't test on the S20 FE at the time.
+
+Don't skip screenshots on the emulator. The UI still needs checking.
+
+The Galaxy S5 runs SDK 23, below the app's `minSdk` 26, so it can't run the app.

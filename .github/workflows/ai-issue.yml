@@ -19,6 +19,9 @@ jobs:
     uses: nahueltaibo/ai-tools/.github/workflows/ai-issue.yml@main
     with:
       runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+      # Optional test phone: an adb server the runner can reach, and the phone's serial.
+      adb-server-socket: ${{ vars.ADB_SERVER_SOCKET }}
+      android-serial: ${{ vars.ANDROID_SERIAL }}
     # Named, not inherit, so the repo's other secrets never reach the pipeline.
     secrets:
       AI_APP_ID: ${{ secrets.AI_APP_ID }}

@@ -104,7 +104,8 @@ class LibraryScanner(
             if (videos.isNotEmpty()) {
                 val ids = library.scannedFiles(w.folder).associate { it.uri to it.trackId }
                 val stale = videos.mapNotNull { v -> ids[v.uri]?.let { it to v.subtitles } }.filter { (id, paths) ->
-                    library.sources(id).mapNotNull { (it.source as? MediaSource.Subtitle)?.path }.toSet() != paths.toSet()
+                    library.sources(id).mapNotNull { (it.source as? MediaSource.Subtitle)?.takeUnless { s -> s.online }?.path }
+                        .toSet() != paths.toSet()
                 }
                 if (stale.isNotEmpty()) library.batch { stale.forEach { (id, paths) -> library.setSubtitles(id, paths, now()) } }
             }

@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
             licences = { withContext(Dispatchers.IO) { readLicences() } },
             tmdb = app.tmdb,
             subtitleLanguages = app.subtitleLanguages,
+            subtitles = app.subtitles.takeIf { it.available },
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

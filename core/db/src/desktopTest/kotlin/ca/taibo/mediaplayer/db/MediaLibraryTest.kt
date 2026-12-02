@@ -280,6 +280,17 @@ class MediaLibraryTest {
     }
 
     @Test
+    fun downloadedSubtitlesOutliveTheSidecarRefresh() {
+        val movie = Movie(MediaId("local:movie:1"), "Clip")
+        library.upsert(movie, 1)
+        val online = MediaSource.Subtitle("/data/subtitles/ab/65509.en.srt", "en", online = true)
+        library.addSource(movie.id, StoredSource(online, null, pinned = false, addedAtMs = 1))
+        library.setSubtitles(movie.id, listOf("/videos/clip.es.srt"), 2)
+        library.setSubtitles(movie.id, emptyList(), 3)
+        assertEquals(listOf(online), library.sources(movie.id).map { it.source })
+    }
+
+    @Test
     fun musicListsLeaveVideosOut() = runBlocking {
         val song = track(1, "Come Together")
         val movie = Movie(MediaId("local:movie:1"), "Yellow Submarine")

@@ -15,10 +15,15 @@ sealed interface MediaSource {
     data class Remote(val url: String) : MediaSource
 
     /**
-     * A subtitle file beside a video, such as `clip.en.srt`. It isn't something to play on its
-     * own: players add it to the video. [language] is a code like `en`, or null when unnamed.
+     * A subtitle file beside a video, such as `clip.en.srt`, or one downloaded for it when
+     * [online]. It isn't something to play on its own: players add it to the video. [language]
+     * is a code like `en`, or null when unnamed.
      */
-    data class Subtitle(val path: String, val language: String? = languageOf(path)) : MediaSource {
+    data class Subtitle(
+        val path: String,
+        val language: String? = languageOf(path),
+        val online: Boolean = false,
+    ) : MediaSource {
         companion object {
             private val flags = setOf("forced", "sdh", "cc", "hi", "default")
 

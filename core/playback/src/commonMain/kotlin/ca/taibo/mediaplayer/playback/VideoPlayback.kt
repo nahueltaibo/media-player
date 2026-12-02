@@ -43,6 +43,9 @@ interface VideoPlayback {
     /** Shows the subtitle track [id], or none when null. */
     fun selectSubtitle(id: String?)
 
+    /** Reloads the video's subtitle files, where it is, and shows the one at [path], such as one just downloaded. */
+    fun showSubtitle(path: String)
+
     /** Stops and closes the video; its position is saved on the way out. */
     fun close()
 }

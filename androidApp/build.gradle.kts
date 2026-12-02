@@ -74,6 +74,10 @@ androidComponents {
             "TMDB_API_KEY",
             tmdbApiKey().map { com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "TMDB key, or empty") },
         )
+        variant.buildConfigFields?.put(
+            "OPENSUBTITLES_API_KEY",
+            openSubtitlesApiKey().map { com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "OpenSubtitles key, or empty") },
+        )
     }
 }
 

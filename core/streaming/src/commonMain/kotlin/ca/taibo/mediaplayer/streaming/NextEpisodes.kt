@@ -19,6 +19,8 @@ class NextEpisodes(
     /** Null where nothing streams: only the library's episodes follow then. */
     private val resolver: VideoResolver? = null,
     private val now: () -> Long = { 0 },
+    /** Fetches the start of a streamed next episode; null where nothing streams. */
+    private val follower: StreamFollower? = null,
 ) {
     /** Null after a show's last episode. Blocks on the database and TMDB, so call it off the main thread. */
     suspend fun after(current: Episode): Episode? {
@@ -41,6 +43,13 @@ class NextEpisodes(
         val target = TmdbIds.targetOf(next.id) ?: return true
         val found = resolver?.resolve(target)
         return found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
+    }
+
+    /** Readies [next] while the current episode ends: finds its source, then fetches its start. False when it can't play. */
+    suspend fun prefetch(next: Episode): Boolean {
+        if (!prepare(next)) return false
+        follower?.prefetch(next.id)
+        return true
     }
 
     private fun fromCatalog(tmdb: VideoCatalog, show: Long, season: Int, number: Int, showTitle: String?): Episode? {

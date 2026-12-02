@@ -55,6 +55,7 @@ import ca.taibo.mediaplayer.engine.SubtitleHit
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
+import ca.taibo.mediaplayer.playback.PrefetchTrigger
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
@@ -86,6 +87,13 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(item) {
         if (item is Episode) next = withContext(Dispatchers.IO) { episodes.after(item) }
+    }
+    // Past 80 % the next episode finds its source and fetches its start, so it starts at once.
+    val prefetch = remember(item) { PrefetchTrigger() }
+    LaunchedEffect(item, next) {
+        val upcoming = next ?: return@LaunchedEffect
+        video.state.first { it.item?.id == item.id && prefetch.passed(item, it.positionMs, it.durationMs ?: item.durationMs) }
+        if (!withContext(Dispatchers.IO) { episodes.prefetch(upcoming) }) next = null
     }
     fun playNext(episode: Episode) = scope.launch {
         if (withContext(Dispatchers.IO) { episodes.prepare(episode) }) navigator.playVideo(episode, 0)

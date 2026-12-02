@@ -39,6 +39,7 @@ class StreamFollower(
 
     private val lock = Mutex()
     private var playing: Pending? = null
+    private var prefetched: Pending? = null
 
     // What plays, streamed or from a file: eviction must never delete it mid-play.
     @Volatile
@@ -60,7 +61,7 @@ class StreamFollower(
 
     /** Torrents playing or downloading for the queue, which nothing else may remove. */
     suspend fun busyHashes(): Set<String> = lock.withLock {
-        (listOfNotNull(playing) + pending.values).map { it.stream.infoHash }.toSet()
+        (listOfNotNull(playing, prefetched) + pending.values).map { it.stream.infoHash }.toSet()
     }
 
     /** Runs until [scope] ends. */
@@ -187,6 +188,21 @@ class StreamFollower(
         return started
     }
 
+    /**
+     * Downloads the start and end of [id]'s file behind what plays, so it starts at once when it
+     * plays next; its torrent stays meanwhile. False when it doesn't stream or the engine refused.
+     */
+    suspend fun prefetch(id: MediaId): Boolean {
+        val stream = sources.playable(id) as? Playable.Stream ?: return false
+        val started = runCatching {
+            sources.ensureAdded(stream.infoHash)
+            streaming.prefetch(stream.infoHash, stream.file)
+        }.isSuccess
+        if (started) lock.withLock { prefetched = Pending(id, stream) }
+        log(if (started) "Prefetching the start of $id" else "Couldn't prefetch $id")
+        return started
+    }
+
     /** Moves every streamed file that has finished into the cache. */
     suspend fun collect() = lock.withLock {
         val done = mutableListOf<MediaId>()
@@ -231,8 +247,9 @@ class StreamFollower(
         }
         if (admitted) {
             // A show's next episode stays too: watching on is the likeliest next play.
-            val next = current?.let(TmdbIds::nextEpisode)
-            cache.enforce(current, playing?.stream?.infoHash, pending.values.map { it.stream.infoHash }.toSet(), setOfNotNull(next))
+            val next = setOfNotNull(current?.let(TmdbIds::nextEpisode), prefetched?.id)
+            val keep = (pending.values + listOfNotNull(prefetched)).map { it.stream.infoHash }.toSet()
+            cache.enforce(current, playing?.stream?.infoHash, keep, next)
         }
     }
 

@@ -1,5 +1,7 @@
 package ca.taibo.mediaplayer.streaming
 
+import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.db.StoredTorrent
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.EpisodeDetail
 import ca.taibo.mediaplayer.engine.ExternalIds
@@ -7,11 +9,14 @@ import ca.taibo.mediaplayer.engine.MovieDetail
 import ca.taibo.mediaplayer.engine.SeasonDetail
 import ca.taibo.mediaplayer.engine.SeasonSummary
 import ca.taibo.mediaplayer.engine.ShowDetail
+import ca.taibo.mediaplayer.engine.TorrentFileInfo
+import ca.taibo.mediaplayer.engine.TorrentInfo
 import ca.taibo.mediaplayer.engine.VideoCatalog
 import ca.taibo.mediaplayer.engine.VideoHit
 import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Show
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -130,6 +135,30 @@ class NextEpisodesTest {
         resolver.answer = VideoAvailability.NotFound
         assertFalse(next.prepare(streamed(1, 3)))
         assertTrue(next.prepare(Episode(MediaId("local:ep:9"), "Nine", MediaId("local:show:1"), 1, 9)))
+    }
+
+    @Test
+    fun prefetchingAStreamedEpisodeFetchesItsStartAndKeepsItsTorrent() = runTest {
+        val engine = FakeStreaming()
+        val files = FakeFiles()
+        val sources = SourceResolver(library, engine, files) { 1L }
+        val pack = TorrentInfo(
+            "pack", "Sherlock.Holmes.S01",
+            listOf(TorrentFileInfo(0, "S01E01.mkv", 500_000_000, false, true), TorrentFileInfo(1, "S01E02.mkv", 500_000_000, false, true)),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        library.saveTorrent(StoredTorrent("pack", "magnet:pack", pack.name), 1)
+        library.addSource(TmdbIds.episode(20, 1, 2), StoredSource(MediaSource.TorrentFile("pack", 1), null, false, 1))
+        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { 1L }), { 1L })
+        val withFollower = NextEpisodes(library, { catalog }, resolver, { 0L }, follower)
+
+        assertTrue(withFollower.prefetch(streamed(1, 2)))
+        assertEquals(listOf("pack" to 1), engine.prefetches)
+        assertEquals(setOf("pack"), follower.busyHashes())
+
+        resolver.answer = VideoAvailability.NotFound
+        assertFalse(withFollower.prefetch(streamed(1, 3)))
+        assertEquals(1, engine.prefetches.size)
     }
 
     @Test

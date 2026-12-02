@@ -186,7 +186,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)
         }
-        nextEpisodes = NextEpisodes(library, tmdb::catalog, videoResolver, System::currentTimeMillis)
+        nextEpisodes = NextEpisodes(library, tmdb::catalog, videoResolver, System::currentTimeMillis, streaming?.follower)
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)

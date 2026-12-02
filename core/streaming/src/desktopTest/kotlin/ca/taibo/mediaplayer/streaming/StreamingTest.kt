@@ -92,6 +92,12 @@ internal class FakeStreaming : Streaming {
         prefetches += infoHash to file
     }
 
+    val stoppedPrefetches = mutableListOf<Pair<String, Int>>()
+
+    override fun stopPrefetch(infoHash: String, file: Int) {
+        stoppedPrefetches += infoHash to file
+    }
+
     override fun remove(infoHash: String) {
         added.remove(infoHash)
     }

@@ -20,8 +20,8 @@ use torrentplayer_search::{
 };
 use torrentplayer_stream::{ServerConfig, StreamServer};
 use torrentplayer_torrent::{
-    EngineError, FileKind, Playback, StreamEngine, StreamEngineConfig, TorrentId, TorrentInfo,
-    TorrentSource, TorrentState,
+    BackendKind, EngineError, FileKind, Playback, StreamEngine, StreamEngineConfig, TorrentId,
+    TorrentInfo, TorrentSource, TorrentState,
 };
 
 /// How many buckets [`StreamStats::pieces`] has, whatever the torrent's piece count.
@@ -555,8 +555,9 @@ impl Streamer {
         Ok(self.runtime.block_on(self.engine.download_file(id, file))?)
     }
 
-    /// Downloads the start and end of a file at background priority, so it starts at once when
-    /// it plays next. The file being played keeps priority.
+    /// Downloads the start and end of a file behind the playing file's pieces, so it starts at
+    /// once when it plays next. Only torrentplayer-swarm torrents can fetch part of a file; on
+    /// librqbit this does nothing, as selecting the whole file would compete with playback.
     ///
     /// # Errors
     ///
@@ -564,8 +565,29 @@ impl Streamer {
     pub fn prefetch(&self, info_hash: String, file: u32) -> Result<(), StreamError> {
         let (id, info) = self.lookup(&info_hash)?;
         let file = file_of(&info, file)?;
+        if self.engine.backend(id)? != BackendKind::Swarm {
+            tracing::debug!(torrent = id, file, "librqbit can't prefetch part of a file");
+            return Ok(());
+        }
         self.runtime
             .block_on(self.engine.prefetch_file(id, Some(file)))?;
+        Ok(())
+    }
+
+    /// Stops what [`Streamer::prefetch`] asked for. Downloaded pieces stay, and playing the
+    /// file still downloads what it needs.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn stop_prefetch(&self, info_hash: String, file: u32) -> Result<(), StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        if self.engine.backend(id)? != BackendKind::Swarm {
+            return Ok(());
+        }
+        self.runtime
+            .block_on(self.engine.stop_downloading_file(id, file))?;
         Ok(())
     }
 

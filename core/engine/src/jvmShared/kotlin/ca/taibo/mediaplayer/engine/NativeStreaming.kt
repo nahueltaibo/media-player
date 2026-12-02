@@ -62,6 +62,8 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
 
     override fun prefetch(infoHash: String, file: Int) = call { streamer.prefetch(infoHash, file.toUInt()) }
 
+    override fun stopPrefetch(infoHash: String, file: Int) = call { streamer.stopPrefetch(infoHash, file.toUInt()) }
+
     override fun remove(infoHash: String) = call { streamer.remove(infoHash) }
 
     override fun torrents(): List<String> = streamer.torrents()

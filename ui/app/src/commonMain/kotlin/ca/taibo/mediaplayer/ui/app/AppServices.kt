@@ -21,6 +21,7 @@ import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.streaming.TmdbAccess
 import ca.taibo.mediaplayer.streaming.VideoResolver
+import kotlinx.coroutines.CoroutineScope
 
 /** What the screens need from the platform. Each app builds one at start-up. */
 class AppServices(
@@ -54,6 +55,8 @@ class AppServices(
     val subtitles: OnlineSubtitles? = null,
     /** Finds the episode after the one playing; null knows only the library's episodes. */
     val nextEpisodes: NextEpisodes? = null,
+    /** Lives as long as the app, for work a closing screen leaves behind. */
+    val background: CoroutineScope? = null,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */

@@ -72,7 +72,6 @@ import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -109,9 +108,10 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     var starting by remember(item) { mutableStateOf(false) }
     var nextMissing by remember(item) { mutableStateOf(false) }
     val countdown = remember(item) { UpNextCountdown() }
-    // [auto] is the countdown running out: a Cancel while the source is found still holds.
-    fun playNext(episode: Episode, auto: Boolean) {
-        if (starting || (auto && countdown.cancelled)) return
+    // [due] is the countdown generation that ran out; a Cancel or seek back while the source is found voids it.
+    fun playNext(episode: Episode, due: Int? = null) {
+        fun void() = due != null && (countdown.cancelled || countdown.generation != due)
+        if (starting || void()) return
         starting = true
         scope.launch {
             val plays = try {
@@ -119,7 +119,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             } finally {
                 starting = false
             }
-            if (auto && countdown.cancelled) return@launch
+            if (void()) return@launch
             if (plays) navigator.playVideo(episode, 0) else nextMissing = true
         }
     }
@@ -136,7 +136,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         }
     }
     LaunchedEffect(upNext) {
-        if (upNext == UpNext.Due) next?.let { playNext(it, auto = true) }
+        if (upNext == UpNext.Due) next?.let { playNext(it, due = countdown.generation) }
     }
 
     LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
@@ -144,7 +144,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         onDispose {
             video.close()
             // The screen's own scope is gone by now.
-            CoroutineScope(Dispatchers.IO).launch { episodes.release() }
+            services.background?.launch(Dispatchers.IO) { episodes.release() }
         }
     }
     // Controls fade a few seconds after the last touch, once the video plays.
@@ -185,7 +185,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             is UpNext.Counting, UpNext.Due -> if (upcoming != null) {
                 NextEpisodeCard(
                     upcoming, secondsLeft = (shown as? UpNext.Counting)?.secondsLeft ?: 0, starting = starting,
-                    onPlay = { playNext(upcoming, auto = false) },
+                    onPlay = { playNext(upcoming) },
                     onCancel = {
                         countdown.cancel()
                         upNext = UpNext.Button
@@ -195,7 +195,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             }
             UpNext.Button -> if (upcoming != null) {
                 Button(
-                    onClick = { playNext(upcoming, auto = false) },
+                    onClick = { playNext(upcoming) },
                     modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null)

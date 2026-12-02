@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -10,8 +11,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.db.MediaLibrary
@@ -81,10 +87,7 @@ class VideoSession(
                 return@launch
             }
             val media = mediaItem(item, file, subtitles, shown = null)
-            // FFmpeg first, since phones rarely decode DTS or TrueHD and some lack AC-3.
-            val renderers = DefaultRenderersFactory(context)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            val exo = ExoPlayer.Builder(context, renderers)
+            val exo = playerBuilder()
                 .setAudioAttributes(movieAudio, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(item.profile.skipBackMs)
@@ -274,6 +277,26 @@ class VideoSession(
             return true
         }
         return false
+    }
+
+    // FFmpeg first, since phones rarely decode DTS or TrueHD and some lack AC-3. Subtitles decode
+    // whole: parsed while extracting, a cue a seek lands inside never shows.
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun playerBuilder(): ExoPlayer.Builder {
+        val renderers = object : DefaultRenderersFactory(context) {
+            override fun buildTextRenderers(
+                context: Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>,
+            ) {
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+                out.filterIsInstance<TextRenderer>().forEach { it.experimentalSetLegacyDecodingEnabled(true) }
+            }
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val sources = DefaultMediaSourceFactory(context).experimentalParseSubtitlesDuringExtraction(false)
+        return ExoPlayer.Builder(context, renderers, sources)
     }
 
     private fun uriOf(path: String): Uri = if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path)

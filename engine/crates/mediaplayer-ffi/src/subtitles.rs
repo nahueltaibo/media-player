@@ -321,15 +321,23 @@ fn rank(found: &mut Vec<SubtitleHit>, languages: &[String]) {
 
 /// Why one request got no answer.
 enum Miss {
+    /// A 429: turned away before it counted.
+    Limited,
+    /// A 502 to 504, which may have reached OpenSubtitles first.
     Busy,
+    /// No connection, so nothing was sent.
     Unreachable,
+    /// Sent but unanswered in time, so it may have counted.
+    Slow,
     Final(SubtitleError),
 }
 
 impl Miss {
     fn of(e: &reqwest::Error) -> Self {
-        if e.is_connect() || e.is_timeout() {
+        if e.is_connect() {
             Self::Unreachable
+        } else if e.is_timeout() {
+            Self::Slow
         } else {
             Self::Final(failed("OpenSubtitles hung up. Try again in a moment."))
         }
@@ -337,8 +345,10 @@ impl Miss {
 
     fn into_error(self) -> SubtitleError {
         match self {
-            Self::Busy => failed("OpenSubtitles is busy. Try again in a moment."),
-            Self::Unreachable => failed("OpenSubtitles didn't answer. Check the connection."),
+            Self::Limited | Self::Busy => failed("OpenSubtitles is busy. Try again in a moment."),
+            Self::Unreachable | Self::Slow => {
+                failed("OpenSubtitles didn't answer. Check the connection.")
+            }
             Self::Final(e) => e,
         }
     }
@@ -353,6 +363,11 @@ async fn read_body(mut response: reqwest::Response, cap: usize) -> Result<Vec<u8
         }
     }
     Ok(body)
+}
+
+/// Plain HTTP only in tests, so neither a link nor a redirect takes a download off HTTPS.
+fn safe_scheme(url: &url::Url, allow_http: bool) -> bool {
+    url.scheme() == "https" || (allow_http && url.scheme() == "http")
 }
 
 fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, SubtitleError> {
@@ -371,6 +386,12 @@ fn save(dest: &Path, body: &[u8]) -> Result<(), SubtitleError> {
         let _ = std::fs::remove_file(&part);
         cant(e)
     })
+}
+
+/// One API request: a search's address, or a download's JSON body.
+enum Call {
+    Search(String),
+    Download(String),
 }
 
 /// An OpenSubtitles client that keeps to its rate limit. Calls block.
@@ -478,11 +499,7 @@ impl OpenSubtitles {
         let dest = PathBuf::from(dest);
         let answer: DownloadJson = self.runtime.block_on(async {
             let body = format!(r#"{{"file_id":{file_id}}}"#);
-            parse(
-                &self
-                    .send(reqwest::Method::POST, "download", Some(body))
-                    .await?,
-            )
+            parse(&self.send(Call::Download(body)).await?)
         })?;
         let remaining = answer.remaining.unwrap_or(0);
         let reset_time = text(answer.reset_time);
@@ -537,8 +554,18 @@ impl OpenSubtitles {
             .enable_all()
             .build()
             .map_err(|_| failed("The subtitle client didn't start."))?;
+        let redirects = reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 10 {
+                attempt.error("too many redirects")
+            } else if safe_scheme(attempt.url(), allow_http) {
+                attempt.follow()
+            } else {
+                attempt.error("a redirect off HTTPS")
+            }
+        });
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            .redirect(redirects)
             .connect_timeout((timeout / 2).min(Duration::from_secs(10)))
             .timeout(timeout)
             .build()
@@ -556,23 +583,17 @@ impl OpenSubtitles {
 
     fn check_link(&self, link: &str) -> Option<url::Url> {
         let url = url::Url::parse(link).ok()?;
-        let scheme_ok = url.scheme() == "https" || (self.allow_http && url.scheme() == "http");
-        (scheme_ok && url.host_str().is_some()).then_some(url)
+        (safe_scheme(&url, self.allow_http) && url.host_str().is_some()).then_some(url)
     }
 
     fn get(&self, params: &[(&str, String)]) -> Result<SearchJson, SubtitleError> {
         let path = format!("subtitles?{}", query_string(params.to_vec()));
         self.runtime
-            .block_on(self.send(reqwest::Method::GET, &path, None))
+            .block_on(self.send(Call::Search(path)))
             .and_then(|body| parse(&body))
     }
 
-    async fn send(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<String>,
-    ) -> Result<Vec<u8>, SubtitleError> {
+    async fn send(&self, call: Call) -> Result<Vec<u8>, SubtitleError> {
         let mut last = self.last.lock().await;
         let mut wait = self.spacing;
         let mut tries = 0;
@@ -581,39 +602,42 @@ impl OpenSubtitles {
                 tokio::time::sleep(wait.saturating_sub(at.elapsed())).await;
             }
             *last = Some(Instant::now());
-            match self.attempt(method.clone(), path, body.clone()).await {
+            let miss = match self.attempt(&call).await {
                 Ok(body) => return Ok(body),
-                Err(Miss::Busy | Miss::Unreachable) if tries < RETRIES => {
-                    tries += 1;
-                    wait = (wait * 4).min(Duration::from_secs(5));
-                }
-                Err(miss) => return Err(miss.into_error()),
+                Err(miss) => miss,
+            };
+            // A download that may have reached OpenSubtitles isn't asked for again: it could count twice.
+            let again = match miss {
+                Miss::Limited | Miss::Unreachable => true,
+                Miss::Busy | Miss::Slow => matches!(call, Call::Search(_)),
+                Miss::Final(_) => false,
+            };
+            if !again || tries >= RETRIES {
+                return Err(miss.into_error());
             }
+            tries += 1;
+            wait = (wait * 4).min(Duration::from_secs(5));
         }
     }
 
-    async fn attempt(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<String>,
-    ) -> Result<Vec<u8>, Miss> {
-        let mut request = self
-            .client
-            .request(method, format!("{}/{path}", self.api))
+    async fn attempt(&self, call: &Call) -> Result<Vec<u8>, Miss> {
+        let request = match call {
+            Call::Search(path) => self.client.get(format!("{}/{path}", self.api)),
+            Call::Download(body) => self
+                .client
+                .post(format!("{}/download", self.api))
+                .header("Content-Type", "application/json")
+                .body(body.clone()),
+        };
+        let request = request
             .header("Api-Key", &self.key)
             .header("Accept", "application/json");
-        if let Some(body) = body {
-            request = request
-                .header("Content-Type", "application/json")
-                .body(body);
-        }
         let response = request.send().await.map_err(|e| Miss::of(&e))?;
         match response.status().as_u16() {
             200 => read_body(response, MAX_RESPONSE_BYTES).await,
             401 | 403 => Err(Miss::Final(bad_key("OpenSubtitles refused the key."))),
             // The download quota is out; the body says when it resets.
-            406 => {
+            406 if matches!(call, Call::Download(_)) => {
                 let body = read_body(response, MAX_RESPONSE_BYTES)
                     .await
                     .unwrap_or_default();
@@ -622,7 +646,8 @@ impl OpenSubtitles {
                     .and_then(|d| text(d.reset_time));
                 Err(Miss::Final(quota_out(reset)))
             }
-            429 | 502..=504 => Err(Miss::Busy),
+            429 => Err(Miss::Limited),
+            502..=504 => Err(Miss::Busy),
             _ => Err(Miss::Final(failed("OpenSubtitles refused the request."))),
         }
     }
@@ -919,12 +944,46 @@ mod tests {
     fn a_plain_http_link_is_refused_outside_tests() {
         let strict = OpenSubtitles::build(API.to_owned(), KEY, SPACING, TIMEOUT, false).unwrap();
         assert!(strict.check_link("http://example.com/a.srt").is_none());
+        let plain = url::Url::parse("http://example.com/a.srt").unwrap();
+        assert!(!safe_scheme(&plain, false));
+        assert!(safe_scheme(&plain, true));
         assert!(strict.check_link("file:///etc/passwd").is_none());
         assert!(
             strict
                 .check_link("https://www.opensubtitles.com/download/x/a.srt")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_search_answered_406_is_a_failure_not_the_quota() {
+        let (api, _) = stub(|_| (406, recorded("download_quota").to_owned()));
+        let why = client(api)
+            .search(SubtitleQuery {
+                title: Some("x".to_owned()),
+                ..SubtitleQuery::default()
+            })
+            .unwrap_err();
+        assert!(matches!(why, SubtitleError::Failed { .. }), "{why}");
+    }
+
+    #[test]
+    fn a_download_is_asked_for_once_when_the_server_falters() {
+        let (api, seen) = stub(|_| (503, "{}".to_owned()));
+        let why = client(api)
+            .download(1, "unused.srt".to_owned())
+            .unwrap_err();
+        assert!(matches!(why, SubtitleError::Failed { .. }), "{why}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_rate_limited_download_is_asked_for_again() {
+        let (api, seen) = stub(|_| (429, "{}".to_owned()));
+        client(api)
+            .download(1, "unused.srt".to_owned())
+            .unwrap_err();
+        assert_eq!(seen.lock().unwrap().len(), 1 + RETRIES as usize);
     }
 
     #[test]

@@ -124,6 +124,8 @@ fun main() {
         pickFolder = ::pickFolder,
         pickTextFile = ::pickTextFile,
         folderLabel = folders::label,
+        // Desktop paths need no access grant.
+        releaseFolder = {},
         now = System::currentTimeMillis,
         streaming = streaming,
         casting = casting,

@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
             pickFolder = ::pickFolder,
             pickTextFile = ::pickTextFile,
             folderLabel = app.folders::label,
+            releaseFolder = ::releaseFolder,
             now = System::currentTimeMillis,
             streaming = app.streaming,
             casting = app.casting,
@@ -92,6 +93,13 @@ class MainActivity : ComponentActivity() {
         folderRequest = request
         folderPicker.launch(null)
         return request.await()
+    }
+
+    // The picker took a persisted grant, which a refused folder mustn't keep.
+    private fun releaseFolder(uri: String) {
+        runCatching {
+            contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     private suspend fun pickTextFile(): String? {

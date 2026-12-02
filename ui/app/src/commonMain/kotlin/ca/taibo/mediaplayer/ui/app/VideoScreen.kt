@@ -61,6 +61,7 @@ import ca.taibo.mediaplayer.playback.episodeAfter
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -251,7 +252,7 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
     fun search() = scope.launch {
         state = Online.Searching
         message = null
-        state = runCatching { withContext(Dispatchers.IO) { subtitles.search(item) } }.fold(
+        state = attempt { subtitles.search(item) }.fold(
             onSuccess = {
                 if (it.isEmpty()) message = "OpenSubtitles has nothing for this video in your languages."
                 Online.Found(it)
@@ -265,11 +266,12 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
     fun download(found: Online.Found, hit: SubtitleHit) = scope.launch {
         state = found.copy(downloading = hit)
         message = null
-        message = runCatching { withContext(Dispatchers.IO) { subtitles.download(item, hit) } }.fold(
+        message = attempt { subtitles.download(item, hit) }.fold(
             onSuccess = { done ->
-                video.showSubtitle(done.path)
+                val language = languageName(done.language)
+                val added = if (video.showSubtitle(done.path)) "$language added." else "$language saved; it shows next time the video plays."
                 val left = subtitles.quotaOut ?: if (done.remaining in 1..10) "${done.remaining} downloads left today." else null
-                listOfNotNull("${languageName(done.language)} added.", left).joinToString(" ")
+                listOfNotNull(added, left).joinToString(" ")
             },
             onFailure = { it.message ?: "The download didn't work." },
         )
@@ -288,6 +290,15 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
         }
     }
     message?.let { Text(it, color = Color.White.copy(alpha = 0.8f), style = AppTheme.type.caption, modifier = Modifier.padding(vertical = Space.xs)) }
+}
+
+/** Runs [block] off the main thread; a failure comes back as a result, but cancellation still cancels. */
+private suspend fun <T> attempt(block: () -> T): Result<T> = try {
+    Result.success(withContext(Dispatchers.IO) { block() })
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
 }
 
 @Composable

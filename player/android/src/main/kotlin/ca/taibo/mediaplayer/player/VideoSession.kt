@@ -72,8 +72,7 @@ class VideoSession(
         playJob?.cancel()
         playJob = scope.launch {
             stopMusic()
-            val sources = withContext(Dispatchers.Default) { library.sources(item.id).map { it.source } }
-            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }
+            val (file, subtitles) = playableSources(item)
             release()
             this@VideoSession.item = item
             error = null
@@ -81,7 +80,7 @@ class VideoSession(
                 _state.value = VideoState(item, error = "This video's file is missing.")
                 return@launch
             }
-            val media = mediaItem(item, file, sources, shown = null)
+            val media = mediaItem(item, file, subtitles, shown = null)
             // FFmpeg first, since phones rarely decode DTS or TrueHD and some lack AC-3.
             val renderers = DefaultRenderersFactory(context)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -153,19 +152,19 @@ class VideoSession(
         exo.trackSelectionParameters = builder.build()
     }
 
-    override fun showSubtitle(path: String) {
-        scope.launch {
-            val exo = _player.value ?: return@launch
-            val current = item ?: return@launch
-            val sources = withContext(Dispatchers.Default) { library.sources(current.id).map { it.source } }
-            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile } ?: return@launch
-            pendingSubtitle = path
-            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
-            // Media3 takes subtitle files only with the item, so it reloads where it is.
-            exo.setMediaItem(mediaItem(current, file, sources, shown = path), exo.currentPosition)
-            exo.prepare()
-        }
+    override suspend fun showSubtitle(path: String): Boolean = withContext(Dispatchers.Main) {
+        val current = item ?: return@withContext false
+        val (file, subtitles) = playableSources(current)
+        val exo = _player.value
+        // The video may have closed or changed while the sources loaded.
+        if (exo == null || item != current || file == null || subtitles.none { it.path == path }) return@withContext false
+        pendingSubtitle = path
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
+        // Media3 takes subtitle files only with the item, so it reloads where it is.
+        exo.setMediaItem(mediaItem(current, file, subtitles, shown = path), exo.currentPosition)
+        exo.prepare()
+        true
     }
 
     override fun close() {
@@ -240,9 +239,16 @@ class VideoSession(
         return group to i
     }
 
-    private fun mediaItem(item: Playable, file: MediaSource.UserFile, sources: List<MediaSource>, shown: String?): MediaItem {
-        // A downloaded file deleted since, as by clearing app data, is left out.
-        val subtitles = sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
+    /** The video's file and the subtitles it can show, read off the main thread. */
+    private suspend fun playableSources(item: Playable): Pair<MediaSource.UserFile?, List<MediaSource.Subtitle>> =
+        withContext(Dispatchers.IO) {
+            val sources = library.sources(item.id).map { it.source }
+            val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }
+            // A downloaded file deleted since, as by clearing app data, is left out.
+            file to sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
+        }
+
+    private fun mediaItem(item: Playable, file: MediaSource.UserFile, subtitles: List<MediaSource.Subtitle>, shown: String?): MediaItem {
         return MediaItem.Builder().setUri(uriOf(file.path)).setMediaId(item.id.value)
             .setSubtitleConfigurations(subtitles.map { subtitleOf(it, it.path == shown) }).build()
     }

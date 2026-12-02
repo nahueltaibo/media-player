@@ -286,6 +286,45 @@ interface VideoCatalog {
     fun checkKey() {}
 }
 
+/** What to look subtitles up by. The file hash goes first, then [imdbId], then [title] if neither finds any. */
+data class SubtitleQuery(
+    val fileHash: String? = null,
+    /** The movie's IMDb id, or the show's for an episode, as `tt0133093`. */
+    val imdbId: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val title: String? = null,
+    val year: Int? = null,
+    /** Codes such as `en` or `pt-br`, preferred first; empty means any. */
+    val languages: List<String> = emptyList(),
+)
+
+/** A subtitle file found online. [hashMatch] means it was made for this very file, so it is in sync. */
+data class SubtitleHit(
+    val fileId: Long,
+    val language: String,
+    val release: String,
+    val downloadCount: Long,
+    val hashMatch: Boolean,
+    val hearingImpaired: Boolean,
+    val machineTranslated: Boolean,
+)
+
+/** What a download left of today's quota; [resetTime] reads like `22 hours and 11 minutes`. */
+data class SubtitleDownload(val remaining: Int, val resetTime: String?)
+
+/** Today's subtitle downloads are used up. A message to show, not an error. */
+class SubtitleQuotaException(message: String, val resetTime: String?) : CatalogException(message)
+
+/** OpenSubtitles. Calls block, so call them from a background dispatcher. */
+interface SubtitleSearch {
+    /** Throws [CatalogKeyException] when the key is refused, [CatalogException] when OpenSubtitles doesn't answer. */
+    fun search(query: SubtitleQuery): List<SubtitleHit>
+
+    /** Saves file [fileId] at [dest]. It counts against the daily quota; throws [SubtitleQuotaException] when that is out. */
+    fun download(fileId: Long, dest: String): SubtitleDownload
+}
+
 /** Starts streaming with its files under [dataDir], its traffic going through [privacy]. Fails like [loadStreamingEngine]. */
 expect fun startStreaming(dataDir: String, privacy: PrivacyMode = PrivacyMode.Direct): Streaming
 
@@ -300,3 +339,9 @@ expect fun openMusicCatalog(cacheDir: String? = null): MusicCatalog
  * Throws [CatalogException] for a blank or malformed key, and fails like [loadStreamingEngine].
  */
 expect fun openVideoCatalog(apiKey: String, cacheDir: String? = null): VideoCatalog
+
+/** Opens OpenSubtitles with [apiKey]. Throws [CatalogKeyException] for a blank or malformed key, and fails like [loadStreamingEngine]. */
+expect fun openSubtitleSearch(apiKey: String): SubtitleSearch
+
+/** The OpenSubtitles hash of a file of [size] bytes from its first and last 64 KiB; null for a file under 64 KiB. */
+expect fun subtitleHash(size: Long, head: ByteArray, tail: ByteArray): String?

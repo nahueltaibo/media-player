@@ -16,6 +16,7 @@ mod catalog_cache;
 mod listenbrainz;
 mod network;
 mod stream;
+mod subtitles;
 mod video_catalog;
 mod web_catalog;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
@@ -27,6 +28,9 @@ pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
     TrackFileMatch, UploadPolicy, match_track_files,
+};
+pub use subtitles::{
+    OpenSubtitles, SubtitleDownload, SubtitleError, SubtitleHit, SubtitleQuery, opensubtitles_hash,
 };
 pub use video_catalog::{
     CastMember, EpisodeDetail, ExternalIds, MovieDetail, SeasonDetail, SeasonSummary, ShowDetail,

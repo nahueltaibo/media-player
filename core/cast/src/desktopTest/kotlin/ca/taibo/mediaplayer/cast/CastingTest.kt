@@ -137,6 +137,26 @@ private class FakePublisher : MediaPublisher {
     }
 }
 
+private class Listener : VideoCastListener {
+    var controller: RemoteVideoController? = null
+    var media: RemoteMedia? = null
+    val states = mutableListOf<RemoteVideoState>()
+    val returned = mutableListOf<Triple<Long, Boolean, String?>>()
+
+    override fun onStarted(controller: RemoteVideoController, media: RemoteMedia) {
+        this.controller = controller
+        this.media = media
+    }
+
+    override fun onState(state: RemoteVideoState) {
+        states += state
+    }
+
+    override fun onReturned(positionMs: Long, playing: Boolean, message: String?) {
+        returned += Triple(positionMs, playing, message)
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class CastingTest {
     private val tv = CastDevice("uuid:tv", "TV", DeviceKind.Dlna)
@@ -281,5 +301,154 @@ class CastingTest {
         assertTrue(finder.searching)
         casting.stopSearch()
         assertFalse(finder.searching)
+    }
+
+    private val sintel = VideoMeta("Sintel", 888_000)
+    private val subtitle = SubtitleSource("/videos/sintel.en.srt", "/videos/sintel.en.srt", "en", "File", vtt = false)
+
+    private fun videoCast(listener: Listener, startMs: Long = 120_000, play: Boolean = true) =
+        VideoCast(MediaId("local:movie:1"), sintel, listOf(subtitle), startMs, play, subtitle = subtitle.id, listener = listener)
+
+    @Test
+    fun aVideoPlaysOnTheDeviceFromWhereItWas() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
+        assertEquals(listOf("load Sintel at 120000 play=true"), renderer.log)
+        assertEquals("192.168.1.40", publisher.openedFor)
+        // The chosen subtitle shows from the start.
+        assertEquals(listOf(1L), listener.media?.activeTrackIds)
+        renderer.status = RendererStatus(RemoteState.Playing, 125_000, 888_000)
+        advanceTimeBy(1_100)
+        val state = listener.states.last()
+        assertEquals(125_000, state.positionMs)
+        assertEquals(888_000, state.durationMs)
+        assertTrue(state.playing)
+        listener.controller!!.seekTo(300_000)
+        listener.controller!!.playPause()
+        runCurrent()
+        assertEquals(listOf("seek 300000", "pause"), renderer.log.drop(1))
+    }
+
+    @Test
+    fun endingTheVideoCastReturnsItAtTheDevicesPosition() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        renderer.status = RendererStatus(RemoteState.Playing, 400_000, 888_000)
+        advanceTimeBy(1_100)
+        casting.endVideo()
+        runCurrent()
+        assertEquals(VideoCastState.Local, casting.videoCast.value)
+        assertEquals("stop", renderer.log.last())
+        assertNull(publisher.openedFor)
+        assertEquals(Triple(400_000L, true, null), listener.returned.single())
+    }
+
+    @Test
+    fun aDroppedDeviceReturnsTheVideoPaused() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        renderer.status = RendererStatus(RemoteState.Playing, 200_000, 888_000)
+        advanceTimeBy(1_100)
+        renderer.gone = true
+        advanceTimeBy(1_000)
+        runCurrent()
+        val lost = assertIs<VideoCastState.Lost>(casting.videoCast.value)
+        assertEquals("taken over", lost.message)
+        assertEquals(Triple(200_000L, false, "taken over"), listener.returned.single())
+        assertTrue("stop" !in renderer.log)
+        assertEquals(1, publisher.closes)
+    }
+
+    @Test
+    fun aVideoTheDeviceCantPlayComesBackWithAMessage() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        renderer.status = RendererStatus(RemoteState.Buffering, 120_000, null)
+        advanceTimeBy(1_100)
+        renderer.status = RendererStatus(RemoteState.Error, 0, null, error = "TV couldn't play this video")
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(VideoCastState.Lost(tv, "TV couldn't play this video"), casting.videoCast.value)
+        val (position, playing, message) = listener.returned.single()
+        assertEquals(120_000, position)
+        assertTrue(playing)
+        assertEquals("TV couldn't play this video", message)
+        assertEquals("stop", renderer.log.last())
+    }
+
+    @Test
+    fun anIdleDeviceCountsOnlyOnceItStartedOrAfterTwentySeconds() = runTest {
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener))
+        runCurrent()
+        // Google Cast reports Idle until the load lands.
+        renderer.status = RendererStatus(RemoteState.Idle, 0, null)
+        advanceTimeBy(10_100)
+        assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertIs<VideoCastState.Lost>(casting.videoCast.value)
+        assertEquals("TV can't play this video", listener.returned.single().third)
+    }
+
+    @Test
+    fun aVideoCastLeavesTheMusicSessionAlone() = runTest {
+        val casting = casting()
+        casting.castVideo(tv, videoCast(Listener()))
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        assertEquals(0, local.stops)
+        assertTrue(local.taken.isEmpty())
+    }
+
+    @Test
+    fun musicCantCastWhileAVideoDoes() = runTest {
+        playingHere()
+        val casting = casting()
+        casting.castVideo(tv, videoCast(Listener()))
+        runCurrent()
+        casting.connect(tv)
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        assertEquals(listOf("load Sintel at 120000 play=true"), renderer.log)
+        assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
+    }
+
+    @Test
+    fun castingAVideoBringsCastMusicBackPaused() = runTest {
+        playingHere()
+        val casting = casting()
+        casting.connect(tv)
+        runCurrent()
+        casting.castVideo(tv, videoCast(Listener()))
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        val (snapshot, play) = local.taken.single()
+        assertEquals(1, snapshot.index)
+        assertFalse(play)
+        assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
+        assertEquals("load Sintel at 120000 play=true", renderer.log.last())
+    }
+
+    @Test
+    fun aVideoWithNoSourceStaysHere() = runTest {
+        publisher.hasVideo = false
+        val casting = casting()
+        val listener = Listener()
+        casting.castVideo(tv, videoCast(listener, startMs = 5_000, play = false))
+        runCurrent()
+        assertIs<VideoCastState.Lost>(casting.videoCast.value)
+        assertEquals(Triple(5_000L, false, "this video has no source to cast"), listener.returned.single())
+        assertNull(publisher.openedFor)
     }
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Where playback is going. */
 sealed interface CastSession {
@@ -37,6 +39,7 @@ sealed interface CastSession {
 /**
  * Moves playback between this device and devices on the network, carrying the queue and
  * position across. The app uses [player] everywhere: it forwards to whichever side plays.
+ * A video casts apart from the music, through [castVideo], and one cast runs at a time.
  * [scope]'s dispatcher may block, as device and torrent calls do.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,6 +55,16 @@ class Casting(
 
     private val remote = MutableStateFlow<RemotePlayer?>(null)
     private var connecting: Job? = null
+
+    private val _videoCast = MutableStateFlow<VideoCastState>(VideoCastState.Local)
+
+    /** Where the open video plays; the music's [session] never shows it. */
+    val videoCast: StateFlow<VideoCastState> = _videoCast.asStateFlow()
+
+    // The video cast and the request still connecting, both changed only under the lock.
+    private var video: RemoteVideoController? = null
+    private var videoRequest: VideoCast? = null
+    private var videoJob: Job? = null
 
     /** Devices found so far, by name. */
     val devices: StateFlow<List<CastDevice>> =
@@ -74,6 +87,8 @@ class Casting(
         connecting = scope.launch {
             lock.withLock {
                 val finder = finders.firstOrNull { it.kind == device.kind } ?: return@withLock
+                // A video is on a device: the picker says to stop it first.
+                if (video != null || videoRequest != null) return@withLock
                 val before = _session.value
                 _session.value = CastSession.Connecting(device)
                 val renderer = try {
@@ -115,6 +130,102 @@ class Casting(
                 snapshot?.let { local.take(it, play = it.playing) }
             }
         }
+    }
+
+    /**
+     * Plays [cast]'s video on [device]: any music on a device comes back here paused, and a video
+     * on another device ends there. Its listener hears when the device takes the video, what it
+     * plays, and when the video is back on this phone.
+     */
+    fun castVideo(device: CastDevice, cast: VideoCast) {
+        videoJob?.cancel()
+        videoJob = scope.launch { lock.withLock { startVideo(device, cast) } }
+    }
+
+    /** Stops the video on the device and hands it back to the phone where it was. */
+    fun endVideo() {
+        videoJob?.cancel()
+        scope.launch {
+            lock.withLock {
+                val current = video
+                val pending = videoRequest
+                video = null
+                videoRequest = null
+                _videoCast.value = VideoCastState.Local
+                if (current != null) {
+                    val (position, playing) = current.close(endSession = true)
+                    publisher.close()
+                    current.cast.listener.onReturned(position, playing, null)
+                } else {
+                    pending?.let { it.listener.onReturned(it.startMs, it.play, null) }
+                }
+            }
+        }
+    }
+
+    // Runs under the lock.
+    private suspend fun startVideo(device: CastDevice, cast: VideoCast) {
+        val finder = finders.firstOrNull { it.kind == device.kind }
+        if (finder == null) {
+            cast.listener.onReturned(cast.startMs, cast.play, "${device.name} can't be reached")
+            return
+        }
+        videoRequest = cast
+        _videoCast.value = VideoCastState.Connecting(device)
+        // One cast at a time: music on a device comes back here, paused.
+        if (remote.value != null) {
+            val snapshot = remote.value?.state?.value?.snapshot()
+            leaveCurrent(endSession = true)
+            _session.value = CastSession.Local
+            snapshot?.let { local.take(it, play = false) }
+        }
+        video?.let { previous ->
+            video = null
+            // The same device keeps its session for the next video.
+            previous.close(endSession = previous.device != device)
+            publisher.close()
+        }
+        var renderer: Renderer? = null
+        try {
+            val connected = finder.connect(device)
+            renderer = connected
+            publisher.open(connected.host)
+            val media = publisher.publishVideo(cast.id, cast.meta, cast.subtitles)
+                ?: throw IllegalStateException("this video has no source to cast")
+            lateinit var controller: RemoteVideoController
+            controller = RemoteVideoController(connected, media, cast, publisher, scope) { message, endSession ->
+                scope.launch { videoDropped(controller, message, endSession) }
+            }
+            controller.start()
+            video = controller
+            videoRequest = null
+            _videoCast.value = VideoCastState.Casting(device)
+            cast.listener.onStarted(controller, controller.media)
+        } catch (e: CancellationException) {
+            // endVideo or a newer cast took over, and says where the video is.
+            withContext(NonCancellable) {
+                renderer?.let { runCatching { it.stop() } }
+                publisher.close()
+            }
+            throw e
+        } catch (e: Exception) {
+            renderer?.let { runCatching { it.stop() } }
+            publisher.close()
+            videoRequest = null
+            val message = e.message ?: "couldn't play on ${device.name}"
+            _videoCast.value = VideoCastState.Lost(device, message)
+            cast.listener.onReturned(cast.startMs, cast.play, message)
+        }
+    }
+
+    private suspend fun videoDropped(controller: RemoteVideoController, message: String, endSession: Boolean) = lock.withLock {
+        if (video !== controller) return@withLock
+        video = null
+        val (position, playing) = controller.close(endSession)
+        publisher.close()
+        _videoCast.value = VideoCastState.Lost(controller.device, message)
+        // A video the device couldn't play goes on here; one whose device dropped waits, paused.
+        controller.cast.listener.onReturned(position, playing && endSession, message)
     }
 
     fun setVolume(volume: Float) {

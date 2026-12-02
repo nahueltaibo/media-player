@@ -112,11 +112,16 @@ internal class FakeStreaming : Streaming {
     /** Runs during each search, as other parts of the app do work meanwhile. */
     var onSearch: () -> Unit = {}
 
+    /** Answers by query where set; [hits] answers the rest. */
+    val byQuery = mutableMapOf<String, List<TorrentHit>>()
+    val queries = mutableListOf<String>()
+
     override fun search(query: String, music: Boolean): List<TorrentHit> {
         searches++
+        queries += query
         onSearch()
         if (searchFails) throw StreamException("search down")
-        return hits
+        return byQuery[query] ?: hits
     }
 
     /** Runs before each file match, to make the engine fail mid-resolve. */

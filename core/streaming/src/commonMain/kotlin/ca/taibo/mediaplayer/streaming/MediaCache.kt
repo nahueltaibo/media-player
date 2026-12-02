@@ -57,9 +57,9 @@ class MediaCache(
     /**
      * Drops torrents whose files are all cached, then evicts until under the limit.
      * [playing] is the item playing now and [playingHash] its torrent, if it streams; [keep]
-     * holds torrents still downloading for the queue.
+     * holds torrents still downloading for the queue, and [keepItems] cached files about to play.
      */
-    fun enforce(playing: MediaId?, playingHash: String?, keep: Set<String> = emptySet()) {
+    fun enforce(playing: MediaId?, playingHash: String?, keep: Set<String> = emptySet(), keepItems: Set<MediaId> = emptySet()) {
         val inUse = library.torrentsInUse()
         for (hash in streaming.torrents()) {
             if (hash != playingHash && hash !in inUse && hash !in keep) runCatching { streaming.remove(hash) }
@@ -68,7 +68,7 @@ class MediaCache(
         if (used <= limitBytes) return
         for (entry in library.cacheEntries()) {
             if (used <= limitBytes) break
-            if (entry.pinned || entry.itemId == playing) continue
+            if (entry.pinned || entry.itemId == playing || entry.itemId in keepItems) continue
             files.delete(entry.path)
             library.removeSource(entry.itemId, MediaSource.CachedFile(entry.path))
             used -= entry.sizeBytes

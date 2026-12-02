@@ -1,0 +1,257 @@
+package ca.taibo.mediaplayer.streaming
+
+import ca.taibo.mediaplayer.db.CandidateState
+import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.ExternalIds
+import ca.taibo.mediaplayer.engine.MovieDetail
+import ca.taibo.mediaplayer.engine.SeasonDetail
+import ca.taibo.mediaplayer.engine.ShowDetail
+import ca.taibo.mediaplayer.engine.TorrentFileInfo
+import ca.taibo.mediaplayer.engine.TorrentHit
+import ca.taibo.mediaplayer.engine.TorrentInfo
+import ca.taibo.mediaplayer.engine.VideoCatalog
+import ca.taibo.mediaplayer.engine.VideoHit
+import ca.taibo.mediaplayer.engine.VideoKind
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.playback.VideoState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private class Catalog : VideoCatalog {
+    var down = false
+
+    override fun searchMovies(query: String, year: Int?) = emptyList<VideoHit>()
+
+    override fun searchShows(query: String, year: Int?) = emptyList<VideoHit>()
+
+    override fun lookupMovies(query: String, year: Int?) = emptyList<VideoHit>()
+
+    override fun lookupShows(query: String, year: Int?) = emptyList<VideoHit>()
+
+    override fun movie(id: Long): MovieDetail {
+        if (down) throw CatalogException("down")
+        return MovieDetail(id, "Night of the Living Dead", null, 1968, null, null, null, 96, emptyList(), emptyList(), null)
+    }
+
+    override fun show(id: Long): ShowDetail {
+        if (down) throw CatalogException("down")
+        return ShowDetail(id, "Sherlock Holmes", null, 1954, null, null, null, emptyList(), emptyList(), null, emptyList())
+    }
+
+    override fun season(showId: Long, number: Int) = SeasonDetail(1, number, "Season $number", null, null, emptyList())
+
+    override fun trending(kind: VideoKind) = emptyList<VideoHit>()
+
+    override fun externalIds(kind: VideoKind, id: Long) = ExternalIds(null, null)
+}
+
+class VideoStreamsTest {
+    private val library = openMediaLibrary(null)
+    private val engine = FakeStreaming()
+    private val files = FakeFiles()
+    private var clock = 1_000L
+    private val sources = SourceResolver(library, engine, files) { clock }
+    private val catalog = Catalog()
+    private val allowed = MutableStateFlow(true)
+    private val resolver = StreamingVideoResolver(
+        library, engine, sources, { catalog }, { clock }, allowed, opening = EmptyCoroutineContext,
+    )
+
+    private val movie = VideoTarget(10, null)
+    private fun episode(n: Int, season: Int = 1) = VideoTarget(20, null, season, n)
+
+    private fun hit(title: String, link: String, seeders: Int = 20) = TorrentHit(title, link, null, null, seeders, false, 0)
+
+    private fun video(i: Int, path: String, mb: Long = 500) = TorrentFileInfo(i, path, mb * 1_000_000, audio = false, video = true)
+
+    private val pack = TorrentInfo(
+        "pack", "Sherlock.Holmes.S01.720p",
+        listOf(video(0, "Sherlock.Holmes.S01E01.mkv"), video(1, "Sherlock.Holmes.S01E02.mkv"), video(2, "Sherlock.Holmes.S01E03.mkv")),
+    )
+
+    @Test
+    fun aMovieResolvesToTheLargestFileOfTheBestFit() = runTest {
+        engine.byQuery["Night of the Living Dead 1968"] = listOf(
+            hit("Night of the Living Dead 1968 1080p", "magnet:dead", seeders = 90),
+            hit("Night of the Living Dead 1968 720p", "magnet:good"),
+        )
+        engine.torrentsByLink["magnet:good"] = TorrentInfo(
+            "good", "Night of the Living Dead 1968 720p",
+            listOf(video(0, "Sample/sample.mkv", 20), video(1, "Night of the Living Dead.mkv", 900)),
+        )
+
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(movie))
+
+        assertEquals(Playable.Stream("good", 1), sources.playable(TmdbIds.movie(10)))
+        val states = resolver.versions(movie).associate { it.link to it.state }
+        assertEquals(mapOf("magnet:dead" to CandidateState.Unreachable, "magnet:good" to CandidateState.Chosen), states)
+        // Remembered: the next play doesn't search.
+        val searches = engine.searches
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(movie))
+        assertEquals(searches, engine.searches)
+    }
+
+    @Test
+    fun noMatchIsNotFoundAndIsntSearchedAgainAtOnce() = runTest {
+        engine.hits = listOf(hit("Something Else 1968 1080p", "magnet:x"))
+
+        assertEquals(VideoAvailability.NotFound, resolver.resolve(movie))
+        assertEquals(VideoAvailability.NotFound, resolver.known(movie))
+        val searches = engine.searches
+        assertEquals(VideoAvailability.NotFound, resolver.resolve(movie))
+        assertEquals(searches, engine.searches)
+    }
+
+    @Test
+    fun withoutTmdbNothingIsSearchedAndPlayIsNotAvailable() = runTest {
+        catalog.down = true
+        assertEquals(VideoAvailability.NotFound, resolver.resolve(movie))
+        assertEquals(0, engine.searches)
+    }
+
+    @Test
+    fun anEpisodeFromASeasonPackLetsTheNextOnePlayWithNoSearch() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock Holmes S01E02 720p", "magnet:single", seeders = 90),
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(2)))
+        assertEquals(listOf("Sherlock Holmes S01"), engine.queries)
+        assertEquals(Playable.Stream("pack", 1), sources.playable(TmdbIds.episode(20, 1, 2)))
+
+        assertEquals(VideoAvailability.ReadyToStream, resolver.known(episode(3)))
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(3)))
+        assertEquals(Playable.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        assertEquals(1, engine.searches)
+        // The episode's own search list is empty; Choose another version lists the season's.
+        assertEquals(listOf("magnet:pack"), resolver.versions(episode(3)).map { it.link })
+    }
+
+    @Test
+    fun anEpisodeMissingFromThePackSearchesTheSingleEpisode() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(hit("Sherlock.Holmes.S01.720p", "magnet:pack"))
+        engine.byQuery["Sherlock Holmes S01E05"] = listOf(hit("Sherlock Holmes S01E05 1080p", "magnet:e5"))
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:e5"] = TorrentInfo("e5", "Sherlock Holmes S01E05 1080p", listOf(video(0, "Sherlock.Holmes.S01E05.mkv")))
+        resolver.resolve(episode(1))
+        engine.queries.clear()
+
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(5)))
+
+        assertEquals(listOf("Sherlock Holmes S01E05"), engine.queries)
+        assertEquals(Playable.Stream("e5", 0), sources.playable(TmdbIds.episode(20, 1, 5)))
+        assertEquals(Playable.Stream("pack", 0), sources.playable(TmdbIds.episode(20, 1, 1)))
+    }
+
+    @Test
+    fun preResolveLooksForPacksOnlyAndLeavesTheEngineAsItWas() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(hit("Sherlock Holmes S01E02 720p", "magnet:single"))
+        engine.torrentsByLink["magnet:single"] = TorrentInfo("single", "x", listOf(video(0, "Sherlock.Holmes.S01E02.mkv")))
+
+        assertNull(resolver.preResolve(episode(2)))
+        assertEquals(listOf("Sherlock Holmes S01", "Sherlock Holmes Season 1"), engine.queries)
+        assertTrue(engine.added.isEmpty())
+
+        engine.queries.clear()
+        engine.byQuery["Sherlock Holmes S01"] = listOf(hit("Sherlock.Holmes.S01.720p", "magnet:pack"))
+        engine.torrentsByLink["magnet:pack"] = pack
+        clock += 25L * 60 * 60 * 1000
+        assertEquals(VideoAvailability.ReadyToStream, resolver.preResolve(episode(2)))
+        // Found, but not kept open: Play adds it again from its saved link.
+        assertFalse("pack" in engine.added)
+        assertEquals("magnet:pack", library.torrent("pack")?.link)
+
+        allowed.value = false
+        assertNull(resolver.preResolve(movie))
+    }
+
+    @Test
+    fun chooseAnotherVersionMovesTheEpisodeToTheChosenTorrent() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack"),
+            hit("Sherlock Holmes S01E02 1080p", "magnet:single"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:single"] = TorrentInfo("single", "x", listOf(video(0, "Sherlock.Holmes.S01E02.1080p.mkv")))
+        resolver.resolve(episode(2))
+
+        assertNull(resolver.choose(episode(2), "magnet:single"))
+
+        assertEquals(Playable.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertEquals(Playable.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        val chosen = resolver.versions(episode(2)).filter { it.state == CandidateState.Chosen }.map { it.link }
+        assertEquals(listOf("magnet:single"), chosen)
+    }
+
+    @Test
+    fun aStalledEpisodeMovesToAnotherTorrent() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack", seeders = 90),
+            hit("Sherlock Holmes Season 1 720p", "magnet:pack2"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:pack2"] = pack.copy(infoHash = "pack2")
+        resolver.resolve(episode(2))
+
+        assertTrue(resolver.replace(TmdbIds.episode(20, 1, 2), "pack"))
+
+        assertEquals(Playable.Stream("pack2", 1), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertFalse(resolver.replace(MediaId("local:x"), "pack"))
+    }
+
+    @Test
+    fun aFinishedEpisodePlaysFromTheCacheOffline() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(hit("Sherlock.Holmes.S01.720p", "magnet:pack"))
+        engine.torrentsByLink["magnet:pack"] = pack
+        resolver.resolve(episode(1))
+        val id = TmdbIds.episode(20, 1, 1)
+        val item = TmdbIds.episodeItem(20, "Sherlock Holmes", 1, 1, "The Case", 26, null, null)
+        assertEquals(id, item.id)
+        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { clock }), { clock })
+
+        follower.step(VideoState(item, playing = true, positionMs = 5_000))
+        assertEquals(listOf("pack" to 0), engine.played)
+        engine.progress["pack" to 0] = pack.files[0].sizeBytes
+        follower.collect()
+
+        // Offline: no engine at all, and the episode still plays from the cache.
+        val offline = SourceResolver(library, null, files) { clock }
+        val local = offline.playable(id)
+        assertTrue(local is Playable.Local && files.exists(local.path))
+        assertEquals(VideoAvailability.Downloaded, resolver.known(episode(1)))
+    }
+
+    @Test
+    fun evictionKeepsThePlayingEpisodeAndTheNextOne() {
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 1_000)
+        val ids = (1..3).map { TmdbIds.episode(20, 1, it) }
+        for (id in ids) {
+            files.files["/cache/${id.value}"] = 600
+            library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/${id.value}"), 600, pinned = false, addedAtMs = clock++))
+        }
+
+        cache.enforce(playing = ids[0], playingHash = null, keepItems = setOfNotNull(TmdbIds.nextEpisode(ids[0])))
+
+        assertEquals(setOf("/cache/${ids[0].value}", "/cache/${ids[1].value}"), files.files.keys)
+    }
+
+    @Test
+    fun tmdbIdsRoundTrip() {
+        assertEquals(VideoTarget(20, null, 1, 2), TmdbIds.targetOf(TmdbIds.episode(20, 1, 2)))
+        assertEquals(VideoTarget(10, null), TmdbIds.targetOf(TmdbIds.movie(10)))
+        assertEquals(TmdbIds.episode(20, 1, 3), TmdbIds.nextEpisode(TmdbIds.episode(20, 1, 2)))
+        assertNull(TmdbIds.targetOf(TmdbIds.season(20, 1)))
+        assertNull(TmdbIds.nextEpisode(TmdbIds.movie(10)))
+    }
+}

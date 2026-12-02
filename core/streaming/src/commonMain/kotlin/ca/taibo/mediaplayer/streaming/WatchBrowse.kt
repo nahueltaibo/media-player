@@ -106,7 +106,10 @@ class WatchBrowse(
         emit(WatchResults(merge(local, hits, libraryByTmdb())))
     }
 
-    /** This week's most watched, movies and shows in turn; empty without a key. Throws [CatalogException] when both lists fail. */
+    /**
+     * This week's most watched, movies and shows in turn; empty without a key.
+     * Throws [CatalogException] when both lists fail.
+     */
     suspend fun trending(): List<WatchEntry> {
         val tmdb = catalog() ?: return emptyList()
         val lists = VideoKind.entries.map { kind -> runCatching { tmdb.trending(kind) } }

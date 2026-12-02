@@ -114,6 +114,8 @@ private class FakeFinder(private val renderer: FakeRenderer?, device: CastDevice
 private class FakePublisher : MediaPublisher {
     var openedFor: String? = null
     var closes = 0
+    var videos = 0
+    var hasVideo = true
 
     override fun open(deviceHost: String) {
         openedFor = deviceHost
@@ -121,6 +123,13 @@ private class FakePublisher : MediaPublisher {
 
     override fun publish(track: Track) =
         RemoteMedia("http://lan/${track.title}", "audio/mpeg", track.title, track.artistName, track.albumTitle, null, track.durationMs)
+
+    override fun publishVideo(id: MediaId, meta: VideoMeta, subtitles: List<SubtitleSource>): RemoteMedia? {
+        if (!hasVideo) return null
+        videos++
+        val served = subtitles.mapIndexed { i, s -> RemoteSubtitle(i + 1L, s.id, "http://lan/sub$i.vtt", null, s.language, s.label) }
+        return RemoteMedia("http://lan/${meta.title}", "video/mp4", meta.title, null, null, null, meta.durationMs, meta, served)
+    }
 
     override fun close() {
         openedFor = null

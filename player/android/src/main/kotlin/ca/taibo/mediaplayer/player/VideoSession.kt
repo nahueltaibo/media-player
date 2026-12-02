@@ -89,7 +89,7 @@ class VideoSession(
             this@VideoSession.item = item
             error = null
             if (file == null) {
-                _state.value = VideoState(item, error = "This video's file is missing.")
+                _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
                 return@launch
             }
             val media = mediaItem(item, file, subtitles, shown = null)
@@ -99,17 +99,9 @@ class VideoSession(
                 .setSeekBackIncrementMs(item.profile.skipBackMs)
                 .setSeekForwardIncrementMs(item.profile.skipForwardMs)
                 .build()
-            val streamed = !file.startsWith("/") && !file.startsWith("content:")
+            exo.addListener(readyLog(started, file))
             exo.addListener(object : Media3.Listener {
-                private var ready = false
-
-                override fun onEvents(player: Media3, events: Media3.Events) {
-                    if (!ready && player.playbackState == Media3.STATE_READY) {
-                        ready = true
-                        Log.i(TAG, "Ready in ${SystemClock.elapsedRealtime() - started} ms from ${if (streamed) "a stream" else "a file"}")
-                    }
-                    refresh()
-                }
+                override fun onEvents(player: Media3, events: Media3.Events) = refresh()
 
                 override fun onTracksChanged(tracks: Tracks) {
                     this@VideoSession.tracks = tracks
@@ -318,7 +310,6 @@ class VideoSession(
     private fun uriOf(path: String): Uri = if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path)
 
     private companion object {
-        const val TAG = "VideoSession"
         const val TICK_MS = 500L
         const val HANDOFF_WAIT_MS = 3_000L
         val movieAudio: AudioAttributes =
@@ -334,3 +325,15 @@ internal fun trackLabels(tracks: List<Pair<String?, String?>>, unnamed: String):
     tracks.mapIndexed { n, (language, label) ->
         listOfNotNull(language, label?.takeIf { it != language }).joinToString(" · ").ifEmpty { "$unnamed ${n + 1}" }
     }
+
+/** Logs, once, how long [path] took from Play to its first frame being ready. */
+private fun readyLog(started: Long, path: String) = object : Media3.Listener {
+    private var ready = false
+
+    override fun onPlaybackStateChanged(state: Int) {
+        if (ready || state != Media3.STATE_READY) return
+        ready = true
+        val from = if (path.startsWith("http")) "a stream" else "a file"
+        Log.i("VideoSession", "Ready in ${SystemClock.elapsedRealtime() - started} ms from $from")
+    }
+}

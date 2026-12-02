@@ -69,8 +69,7 @@ data class EpisodeEntry(
 )
 
 /**
- * Search and Trending for the Watch tab: the library first, then TMDB. The library answers
- * without a network, so search still finds what is on the device when TMDB can't be reached.
+ * Watch search and Trending: the library first, so search works offline, then TMDB.
  * Calls block on the network, so call them from a background dispatcher.
  */
 class WatchBrowse(
@@ -107,10 +106,7 @@ class WatchBrowse(
         emit(WatchResults(merge(local, hits, libraryByTmdb())))
     }
 
-    /**
-     * This week's most watched, movies and shows taking turns, as library entries where the
-     * library has them. Empty without a key; throws [CatalogException] when TMDB gave neither list.
-     */
+    /** This week's most watched, movies and shows in turn; empty without a key. Throws [CatalogException] when both lists fail. */
     suspend fun trending(): List<WatchEntry> {
         val tmdb = catalog() ?: return emptyList()
         val lists = VideoKind.entries.map { kind -> runCatching { tmdb.trending(kind) } }

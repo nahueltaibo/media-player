@@ -53,6 +53,14 @@ object TmdbIds {
 
     fun isVideo(id: MediaId) = targetOf(id) != null
 
+    /** The id a TMDB movie or episode streams under; null without a TMDB id. */
+    fun idOf(target: VideoTarget): MediaId? {
+        val tmdb = target.tmdbId ?: return null
+        val season = target.season
+        val episode = target.episode
+        return if (season != null && episode != null) episode(tmdb, season, episode) else movie(tmdb)
+    }
+
     /** The movie or episode an id from [movie] or [episode] stands for. */
     fun targetOf(id: MediaId): VideoTarget? {
         val p = id.value.split(':')
@@ -110,8 +118,8 @@ class StreamingVideoResolver(
     private val state = Mutex()
     private val touched = mutableSetOf<String>()
 
-    @Volatile
-    private var background: Job? = null
+    // Every badge check waiting or running: a user call cancels them all, not just the latest.
+    private val backgrounds = mutableSetOf<Job>()
 
     @Volatile
     private var run: BackgroundRun? = null
@@ -136,7 +144,8 @@ class StreamingVideoResolver(
     override suspend fun preResolve(target: VideoTarget): VideoAvailability? {
         known(target)?.let { return it }
         if (target.local != null || !allowed.value || !dueInBackground(target)) return null
-        inBackground { search(target, background = true, fresh = false) }
+        // Rows of one season queue up here; once the first finds the pack, the rest have nothing to do.
+        inBackground { if (known(target) == null && dueInBackground(target)) search(target, background = true, fresh = false) }
         return known(target)
     }
 
@@ -176,12 +185,7 @@ class StreamingVideoResolver(
         }
     }
 
-    private fun idOf(target: VideoTarget): MediaId? {
-        val tmdb = target.tmdbId ?: return null
-        val season = target.season
-        val episode = target.episode
-        return if (season != null && episode != null) TmdbIds.episode(tmdb, season, episode) else TmdbIds.movie(tmdb)
-    }
+    private fun idOf(target: VideoTarget) = TmdbIds.idOf(target)
 
     private fun seasonOf(target: VideoTarget): MediaId? {
         val tmdb = target.tmdbId ?: return null
@@ -203,7 +207,7 @@ class StreamingVideoResolver(
     }
 
     private suspend fun <T> foreground(block: suspend () -> T): T {
-        background?.cancel()
+        state.withLock { backgrounds.toList() }.forEach { it.cancel() }
         return lock.withLock { block() }
     }
 
@@ -221,14 +225,14 @@ class StreamingVideoResolver(
                         }
                     }
                 }
-                background = job
+                state.withLock { backgrounds += job }
                 try {
                     job.await()
                 } catch (e: CancellationException) {
                     // A user call cancelled the job; this caller still answers from what is known.
                     ensureActive()
                 } finally {
-                    if (background === job) background = null
+                    withContext(NonCancellable) { state.withLock { backgrounds -= job } }
                 }
             }
         } finally {

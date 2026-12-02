@@ -72,7 +72,7 @@ class StreamFollower(
                         val item = watching?.item
                         val open = video?.state?.value
                         if (item != null && open != null && open.item?.id == item.id) {
-                            video?.play(item, open.positionMs)
+                            video.play(item, open.positionMs)
                         } else if (item == null) {
                             player.reload()
                         }

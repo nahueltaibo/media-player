@@ -21,11 +21,23 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.text.TextRenderer
+import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
+import ca.taibo.mediaplayer.cast.ReceiverTrack
+import ca.taibo.mediaplayer.cast.RemoteMedia
+import ca.taibo.mediaplayer.cast.RemoteVideoController
+import ca.taibo.mediaplayer.cast.RemoteVideoState
+import ca.taibo.mediaplayer.cast.SubtitleSource
+import ca.taibo.mediaplayer.cast.TrackMap
+import ca.taibo.mediaplayer.cast.VideoCast
+import ca.taibo.mediaplayer.cast.VideoCastListener
+import ca.taibo.mediaplayer.cast.VideoMeta
 import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.MediaTrackOption
@@ -55,6 +67,10 @@ import java.util.Locale
 /**
  * Plays movies and episodes with its own ExoPlayer, apart from the music service. It
  * takes full audio focus, so music pauses and, as on Netflix, stays paused afterwards.
+ *
+ * It can hand the video to a cast device through [castTo]: the ExoPlayer then waits, paused,
+ * while [state] mirrors the device and the controls reach it. When the cast ends, fails or
+ * drops, the ExoPlayer picks up where the device was.
  */
 class VideoSession(
     private val context: Context,
@@ -101,6 +117,22 @@ class VideoSession(
     // The item lists a preferred torrent subtitle, built before the audio's language was known.
     private var preferredUndecided = false
 
+    // Casting. [castGen] voids callbacks from a cast since replaced or dropped.
+    private var castGen = 0
+    private var castDevice: CastDevice? = null
+    private var onDevice = false
+    private var remote: RemoteVideoController? = null
+    private var castMedia: RemoteMedia? = null
+    private var receiverTracks: List<ReceiverTrack> = emptyList()
+    private var trackMap: TrackMap? = null
+    private var lastRemote: RemoteVideoState? = null
+
+    // The tracks picked while casting: a subtitle file's id or a track option's id.
+    private var castText: String? = null
+    private var castAudio: String? = null
+    private var notice: String? = null
+    private var noticeJob: Job? = null
+
     override fun play(item: Playable, startMs: Long) {
         playJob?.cancel()
         subtitleJob?.cancel()
@@ -117,8 +149,11 @@ class VideoSession(
             release()
             this@VideoSession.item = item
             error = null
+            // A video opened while casting, such as the next episode, goes to the same device.
+            val device = castDevice
             if (file == null) {
                 subtitleJob?.cancel()
+                dropCast(endDevice = true)
                 _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
                 return@launch
             }
@@ -138,6 +173,7 @@ class VideoSession(
 
                 override fun onTracksChanged(tracks: Tracks) {
                     this@VideoSession.tracks = tracks
+                    if (onDevice) remap()
                     val pending = pendingSubtitle
                     pending?.let(::selectText)
                     // Kept only until the reloaded item lists its text tracks, so it can't override a later pick.
@@ -164,9 +200,226 @@ class VideoSession(
             })
             exo.setMediaItem(media, startMs)
             exo.prepare()
-            exo.play()
             _player.value = exo
-            refresh()
+            if (device != null) {
+                castText = null
+                castAudio = null
+                lastRemote = RemoteVideoState(startMs, item.durationMs, playing = true, buffering = true, ended = false)
+                if (onDevice) publishCast()
+                startCast(device, startMs, play = true)
+            } else {
+                exo.play()
+                refresh()
+            }
+        }
+    }
+
+    /**
+     * Plays the open video on [device] from where it is, with the shown subtitle. Until the
+     * device takes it, it plays on here; if the device can't, it stays here with a notice.
+     */
+    fun castTo(device: CastDevice) {
+        scope.launch {
+            val exo = _player.value ?: return@launch
+            val here = !onDevice
+            if (here) {
+                castText = shownTextKey()
+                castAudio = options(C.TRACK_TYPE_AUDIO).firstOrNull { it.selected }?.id
+            }
+            val position = if (here) exo.currentPosition else _state.value.positionMs
+            val playing = if (here) exo.playWhenReady else _state.value.playing
+            startCast(device, position, playing)
+        }
+    }
+
+    private fun startCast(device: CastDevice, startMs: Long, play: Boolean) {
+        val cast = casting ?: return
+        val item = item ?: return
+        val gen = ++castGen
+        castDevice = device
+        val subtitles = castSubtitles()
+        val shown = castText?.takeIf { key -> subtitles.any { it.id == key } }
+        cast.castVideo(device, VideoCast(item.id, videoMeta(item), subtitles, startMs, play, shown, listener(gen)))
+    }
+
+    private fun listener(gen: Int) = object : VideoCastListener {
+        override fun onStarted(controller: RemoteVideoController, media: RemoteMedia) = onMain(gen) { castStarted(controller, media) }
+
+        override fun onState(state: RemoteVideoState) = onMain(gen) {
+            lastRemote = state
+            if (onDevice) publishCast()
+        }
+
+        override fun onTracks(tracks: List<ReceiverTrack>) = onMain(gen) {
+            receiverTracks = tracks
+            remap()
+            applyTracks()
+        }
+
+        override fun onMedia(media: RemoteMedia) = onMain(gen) {
+            castMedia = media
+            remap()
+        }
+
+        override fun onReturned(positionMs: Long, playing: Boolean, message: String?) = onMain(gen) { castReturned(positionMs, playing, message) }
+    }
+
+    // Casting calls back on its own threads; the session's state lives on the main thread.
+    private fun onMain(gen: Int, block: () -> Unit) {
+        scope.launch { if (gen == castGen) block() }
+    }
+
+    private fun castStarted(controller: RemoteVideoController, media: RemoteMedia) {
+        remote = controller
+        castMedia = media
+        receiverTracks = emptyList()
+        // Set first: pausing reports to refresh(), which must leave the mirrored state alone.
+        onDevice = true
+        ticker?.cancel()
+        _player.value?.pause()
+        if (lastRemote == null) lastRemote = RemoteVideoState(_state.value.positionMs, _state.value.durationMs, _state.value.playing, false, false)
+        remap()
+        publishCast()
+    }
+
+    private fun castReturned(positionMs: Long, playing: Boolean, message: String?) {
+        val wasOnDevice = onDevice
+        val text = castText
+        val audio = castAudio
+        resetCast()
+        message?.let { showNotice("$it. Playing on this phone.") }
+        val exo = _player.value ?: return
+        if (wasOnDevice) {
+            // The same player picks up where the device was, with the tracks picked there.
+            exo.seekTo(positionMs)
+            audio?.let { a -> find(a, C.TRACK_TYPE_AUDIO)?.let { (group, i) -> overrideTrack(exo, group, i) } }
+            restoreText(text)
+            exo.playWhenReady = playing
+        }
+        refresh()
+    }
+
+    /** Forgets the cast; with [endDevice], stops the video on the device as well. */
+    private fun dropCast(endDevice: Boolean) {
+        if (castDevice == null && !onDevice) return
+        castGen++
+        if (endDevice) casting?.endVideo()
+        resetCast()
+    }
+
+    private fun resetCast() {
+        castDevice = null
+        onDevice = false
+        remote = null
+        castMedia = null
+        receiverTracks = emptyList()
+        trackMap = null
+        lastRemote = null
+        castText = null
+        castAudio = null
+    }
+
+    private fun showNotice(text: String) {
+        notice = text
+        noticeJob?.cancel()
+        noticeJob = scope.launch {
+            delay(NOTICE_MS)
+            notice = null
+            if (onDevice) publishCast() else _state.value = _state.value.copy(notice = null)
+        }
+        if (onDevice) publishCast() else _state.value = _state.value.copy(notice = text)
+    }
+
+    /** The state while the device plays: its position and play state, the tracks as the map has them. */
+    private fun publishCast() {
+        val remote = lastRemote ?: return
+        val map = trackMap
+        val name = castDevice?.name ?: return
+        _state.value = VideoState(
+            item = item,
+            playing = remote.playing,
+            positionMs = remote.positionMs,
+            durationMs = remote.durationMs ?: _player.value?.duration?.takeIf { it != C.TIME_UNSET } ?: item?.durationMs,
+            buffering = remote.buffering,
+            ended = remote.ended,
+            audioTracks = map?.audio.orEmpty().map { e ->
+                e.option.copy(selected = e.key == castAudio, note = if (e.receiverId == null) "$name plays its default audio" else null)
+            },
+            subtitleTracks = map?.text.orEmpty().map { e ->
+                e.option.copy(selected = e.key == castText, note = if (e.receiverId == null) "This subtitle can't be shown on $name" else null)
+            },
+            castingTo = name,
+            notice = notice,
+        )
+    }
+
+    private fun remap() {
+        val media = castMedia ?: return
+        trackMap = TrackMap.build(options(C.TRACK_TYPE_AUDIO), textOptionsWithFiles(), media.subtitles, receiverTracks)
+        if (onDevice) publishCast()
+    }
+
+    // Shows on the device the tracks picked on the phone, now that it lists its own.
+    private fun applyTracks() {
+        val map = trackMap ?: return
+        val text = map.text(castText)?.receiverId
+        val audio = map.audio(castAudio)?.receiverId
+        if (text != null || audio != null) remote?.selectTracks(text, audio)
+    }
+
+    /** The subtitle files a device can be given: sidecars and downloaded ones, then the torrent's. */
+    private fun castSubtitles(): List<SubtitleSource> =
+        subtitleEntries(sidecars, streamed, shown = null, showPreferred = false).map { e ->
+            val torrent = streamed.firstOrNull { it.id == e.id }
+            SubtitleSource(e.id, e.uri, e.language, e.label, e.vtt, loopback = torrent != null)
+        }
+
+    /** The text options, each with the subtitle file it was read from, or null when embedded. */
+    private fun textOptionsWithFiles(): List<Pair<MediaTrackOption, String?>> {
+        val files = castSubtitles().map { it.id }
+        val ids = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { group ->
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { group.getTrackFormat(it).id }
+        }
+        return options(C.TRACK_TYPE_TEXT).mapIndexed { n, option ->
+            option to ids.getOrNull(n)?.let { id -> files.firstOrNull { id == it || id.endsWith(it) } }
+        }
+    }
+
+    // The shown subtitle as a cast keeps it: its file's id, else its option's id.
+    private fun shownTextKey(): String? {
+        val shown = textOptionsWithFiles().firstOrNull { it.first.selected } ?: return null
+        return shown.second ?: shown.first.id
+    }
+
+    // Shows here the subtitle picked while casting, or none.
+    private fun restoreText(key: String?) {
+        val exo = _player.value ?: return
+        if (key == null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            return
+        }
+        val option = textOptionsWithFiles().firstOrNull { (o, file) -> file == key || o.id == key }?.first ?: return
+        find(option.id, C.TRACK_TYPE_TEXT)?.let { (group, i) ->
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
+        }
+    }
+
+    private fun overrideTrack(exo: ExoPlayer, group: Tracks.Group, index: Int) {
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+    }
+
+    private fun videoMeta(item: Playable): VideoMeta {
+        // Only web artwork: a device can't read the phone's files.
+        fun web(vararg urls: String?) = urls.firstOrNull { it != null && it.startsWith("http") }
+        return when (item) {
+            is Movie -> VideoMeta(item.title, item.durationMs, web(item.backdropUrl, item.posterUrl, item.artworkUrl), item.year)
+            is Episode -> VideoMeta(
+                item.title, item.durationMs, web(item.backdropUrl, item.artworkUrl),
+                seriesTitle = item.showTitle, season = item.seasonNumber, episode = item.episodeNumber,
+            )
+            else -> VideoMeta(item.title, item.durationMs, web(item.artworkUrl))
         }
     }
 
@@ -174,6 +427,8 @@ class VideoSession(
     private fun addStreamed(item: Playable, subtitles: List<StreamSubtitle>) {
         if (requested != item) return
         streamed = subtitles
+        // A device that takes subtitles as it plays gets them now; others with the next cast.
+        if (onDevice && this.item == item) remote?.updateSubtitles(castSubtitles())
         val exo = _player.value
         // Before the player is built, play() takes them with the item.
         if (exo == null || this.item != item) return
@@ -229,24 +484,51 @@ class VideoSession(
         if (music.state.value.playing) music.playPause()
     }
 
-    override fun playPause() = withPlayer { if (it.isPlaying) it.pause() else it.play() }
+    override fun playPause() = withPlayer { if (onDevice) remote?.playPause() else if (it.isPlaying) it.pause() else it.play() }
 
-    override fun pause() = withPlayer { it.pause() }
+    override fun pause() = withPlayer { if (onDevice) remote?.pause() else it.pause() }
 
     override fun seekTo(positionMs: Long) = withPlayer {
-        val duration = it.duration.takeIf { d -> d != C.TIME_UNSET } ?: Long.MAX_VALUE
-        it.seekTo(positionMs.coerceIn(0, duration))
+        val known = if (onDevice) _state.value.durationMs else it.duration.takeIf { d -> d != C.TIME_UNSET }
+        val to = positionMs.coerceIn(0, known ?: Long.MAX_VALUE)
+        if (onDevice) {
+            remote?.seekTo(to)
+            lastRemote = lastRemote?.copy(positionMs = to, ended = false)
+            publishCast()
+        } else {
+            it.seekTo(to)
+        }
     }
 
-    override fun setSpeed(speed: Float) = withPlayer { it.setPlaybackSpeed(speed) }
+    // Devices play at their own speed.
+    override fun setSpeed(speed: Float) = withPlayer { if (!onDevice) it.setPlaybackSpeed(speed) }
 
     override fun selectAudio(id: String) = withPlayer { exo ->
+        if (onDevice) return@withPlayer castSelect(audio = id)
         val (group, index) = find(id, C.TRACK_TYPE_AUDIO) ?: return@withPlayer
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+        overrideTrack(exo, group, index)
+    }
+
+    /** Picks a track on the device, or says why it can't; [text] is "" for no subtitle. */
+    private fun castSelect(text: String? = null, audio: String? = null) {
+        val map = trackMap ?: return
+        val name = castDevice?.name ?: return
+        if (audio != null) {
+            val entry = map.audio(audio) ?: return
+            if (entry.receiverId == null) return showNotice("$name plays the video's default audio track.")
+            castAudio = entry.key
+        }
+        if (text != null) {
+            val entry = map.text(text.ifEmpty { null })
+            if (text.isNotEmpty() && entry?.receiverId == null) return showNotice("This subtitle can't be shown on $name.")
+            castText = entry?.key
+        }
+        remote?.selectTracks(map.text(castText)?.receiverId, map.audio(castAudio)?.receiverId)
+        publishCast()
     }
 
     override fun selectSubtitle(id: String?) = withPlayer { exo ->
+        if (onDevice) return@withPlayer castSelect(text = id ?: "")
         pendingSubtitle = null
         val builder = exo.trackSelectionParameters.buildUpon()
         val found = id?.let { find(it, C.TRACK_TYPE_TEXT) }
@@ -269,6 +551,11 @@ class VideoSession(
         sidecars = subtitles
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         reload(exo, current, select = path, shown = path)
+        if (onDevice) {
+            castText = path
+            remote?.updateSubtitles(castSubtitles(), show = path)
+            publishCast()
+        }
         true
     }
 
@@ -278,6 +565,8 @@ class VideoSession(
         requested = null
         scope.launch {
             refresh()
+            // Leaving the video ends its cast; the mirrored position is the one saved.
+            dropCast(endDevice = true)
             release()
             item = null
             file = null
@@ -302,6 +591,8 @@ class VideoSession(
     }
 
     private fun refresh() {
+        // While a device plays, the paused player here must not overwrite what it mirrors.
+        if (onDevice) return
         val exo = _player.value ?: return
         val playing = exo.isPlaying
         _state.value = VideoState(
@@ -315,6 +606,7 @@ class VideoSession(
             speed = exo.playbackParameters.speed,
             audioTracks = options(C.TRACK_TYPE_AUDIO),
             subtitleTracks = options(C.TRACK_TYPE_TEXT),
+            notice = notice,
         )
         if (playing && ticker?.isActive != true) {
             ticker = scope.launch {
@@ -433,6 +725,7 @@ class VideoSession(
     private companion object {
         const val TICK_MS = 500L
         const val HANDOFF_WAIT_MS = 3_000L
+        const val NOTICE_MS = 8_000L
         val movieAudio: AudioAttributes =
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     }

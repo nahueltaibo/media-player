@@ -154,13 +154,19 @@ class RemoteVideoController internal constructor(
         if (!renderer.selectTracks(listOfNotNull(text, audio)) && reload) load(positionMs, playing)
     }
 
-    /** Serves [subtitles], a longer list than at the start, and gives them to the device if it takes them as it plays. */
-    fun updateSubtitles(subtitles: List<SubtitleSource>) = change {
+    /**
+     * Serves [subtitles], a longer list than at the start, and gives them to the device if it takes
+     * them as it plays. [show] is the phone's id of one to show; else the shown one stays.
+     */
+    fun updateSubtitles(subtitles: List<SubtitleSource>, show: String? = null) = change {
         val next = publisher.publishVideo(cast.id, cast.meta, subtitles) ?: return@change
-        val shown = media.subtitles.firstOrNull { it.trackId == activeText }?.id
-        activeText = next.subtitles.firstOrNull { it.id == shown }?.trackId
-        val withActive = next.copy(activeTrackIds = listOfNotNull(activeText, activeAudio))
+        val shown = show ?: media.subtitles.firstOrNull { it.trackId == activeText }?.id
+        val nextText = next.subtitles.firstOrNull { it.id == shown }?.trackId
+        val withActive = next.copy(activeTrackIds = listOfNotNull(nextText, activeAudio))
         if (renderer.updateSubtitles(withActive, positionMs, playing)) {
+            // The device may have loaded it again, passing through idle.
+            loadStarted()
+            activeText = nextText
             media = withActive
             cast.listener.onMedia(withActive)
         }
@@ -194,14 +200,18 @@ class RemoteVideoController internal constructor(
 
     // Runs inside the lane, or under Casting's lock before polling starts.
     private suspend fun load(startMs: Long, play: Boolean) {
-        started = false
-        loaded = false
-        sinceLoadMs = 0
-        last = null
+        loadStarted()
         media = media.copy(activeTrackIds = listOfNotNull(activeText, activeAudio))
         positionMs = startMs
         playing = play
         renderer.load(media, startMs, play)
+    }
+
+    private fun loadStarted() {
+        started = false
+        loaded = false
+        sinceLoadMs = 0
+        last = null
     }
 
     private suspend fun poll() {

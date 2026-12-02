@@ -84,4 +84,28 @@ class VideoProgressTest {
         assertTrue(library.continueWatching().first().isEmpty())
         assertNull(VideoProgress.resumePoint(library.progress(movie.id)))
     }
+
+    @Test
+    fun savesWhatACastDeviceReportsAndResumesThere() {
+        // The session mirrors the device: positions arrive once a second from its polls.
+        fun remote(ms: Long, playing: Boolean = true) =
+            VideoState(movie, playing = playing, positionMs = ms, durationMs = 600_000, castingTo = "Basement TV")
+        progress.onState(at(30_000))
+        val saved = mutableListOf<PlaybackProgress>()
+        var position = 30_000L
+        while (position <= 62_000) {
+            progress.onState(remote(position))?.let(saved::add)
+            position += 1_000
+            clock += 1_000
+        }
+        assertEquals(listOf(40_000L, 50_000L, 60_000L), saved.map { it.positionMs })
+        // Paused on the phone, which pauses the TV.
+        assertEquals(62_500L, progress.onState(remote(62_500, playing = false))?.positionMs)
+        progress.onState(remote(90_000))
+        clock += 3_000
+        progress.onState(remote(93_000))
+        // Leaving the video ends the cast; the TV's last position is what reopening offers.
+        progress.onState(VideoState())
+        assertEquals(93_000L, VideoProgress.resumePoint(library.progress(movie.id)))
+    }
 }

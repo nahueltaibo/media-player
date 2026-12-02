@@ -3,8 +3,11 @@ package ca.taibo.mediaplayer.playback
 import ca.taibo.mediaplayer.model.Playable
 import kotlinx.coroutines.flow.StateFlow
 
-/** An audio or subtitle track the user can pick. [language] is a code such as `en`, if known. */
-data class MediaTrackOption(val id: String, val label: String, val language: String?, val selected: Boolean)
+/**
+ * An audio or subtitle track the user can pick. [language] is a code such as `en`, if known.
+ * [note] says why picking it does nothing now, as for a subtitle a cast device can't show.
+ */
+data class MediaTrackOption(val id: String, val label: String, val language: String?, val selected: Boolean, val note: String? = null)
 
 /**
  * A subtitle file from the video's torrent, served at a loopback [url] that holds a secret token.
@@ -23,7 +26,11 @@ data class StreamSubtitle(
     override fun toString() = "StreamSubtitle($id, $language, $label)"
 }
 
-/** What the video player is doing. [item] is a movie or an episode, or null when closed. */
+/**
+ * What the video player is doing. [item] is a movie or an episode, or null when closed. While
+ * it plays on a cast device, [castingTo] names the device and the rest mirrors what it reports.
+ * [notice] is a passing message, such as why a cast ended.
+ */
 data class VideoState(
     val item: Playable? = null,
     val playing: Boolean = false,
@@ -35,11 +42,14 @@ data class VideoState(
     val speed: Float = 1f,
     val audioTracks: List<MediaTrackOption> = emptyList(),
     val subtitleTracks: List<MediaTrackOption> = emptyList(),
+    val castingTo: String? = null,
+    val notice: String? = null,
 )
 
 /**
- * Plays one movie or episode full screen. It is separate from the music [Player], whose queue,
- * casting and Android Auto support are for tracks only.
+ * Plays one movie or episode full screen. It is separate from the music [Player], whose queue
+ * and Android Auto support are for tracks only. It may hand the video to a cast device, and then
+ * its controls reach the device.
  */
 interface VideoPlayback {
     val state: StateFlow<VideoState>

@@ -13,12 +13,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::network::{NetworkHealth, NetworkSetup};
+use crate::torrent_subtitles::{
+    MAX_SUBTITLE_BYTES, SubtitleStream, SubtitleText, TorrentSubtitle, player_text, video_subtitles,
+};
 
 use torrentplayer_search::{
     CombinedProvider, EmberglowProvider, InternetArchiveProvider, Query, SearchProvider,
     SearchResponse,
 };
-use torrentplayer_stream::{ServerConfig, StreamServer};
+use torrentplayer_stream::{ServerConfig, StreamId, StreamServer};
 use torrentplayer_torrent::{
     EngineError, FileKind, Playback, StreamEngine, StreamEngineConfig, TorrentId, TorrentInfo,
     TorrentSource, TorrentState,
@@ -201,6 +204,7 @@ pub struct Streamer {
     search: CombinedProvider,
     swarm_dir: PathBuf,
     published: Mutex<HashMap<(String, usize), String>>,
+    subtitles: Mutex<HashMap<(String, usize), (StreamId, SubtitleStream)>>,
     current: Mutex<Option<Current>>,
     rules: Mutex<NetworkRules>,
     network: torrentplayer_net::Network,
@@ -325,6 +329,7 @@ impl Streamer {
             search,
             swarm_dir: root.join("torrentplayer-swarm"),
             published: Mutex::new(HashMap::new()),
+            subtitles: Mutex::new(HashMap::new()),
             current: Mutex::new(None),
             rules: Mutex::new(NetworkRules::default()),
             network,
@@ -385,6 +390,91 @@ impl Streamer {
         let url = self.server.publish(source).url;
         self.published().insert(key, url.clone());
         Ok(url)
+    }
+
+    /// The subtitle files that belong to video `file`, with their language and flags.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn subtitles(
+        &self,
+        info_hash: String,
+        file: u32,
+    ) -> Result<Vec<TorrentSubtitle>, StreamError> {
+        let (_, info) = self.lookup(&info_hash)?;
+        file_of(&info, file)?;
+        let files = summary(&info).files;
+        let video = files
+            .iter()
+            .find(|f| f.index == file)
+            .ok_or_else(|| failed("bad file index"))?;
+        Ok(video_subtitles(video, &files))
+    }
+
+    /// A loopback URL serving subtitle `file` as SRT or VTT. Downloads the file first,
+    /// behind the playhead, waiting up to `timeout_secs`. The URL holds a secret token.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file,
+    /// [`StreamError::TimedOut`] if it didn't download in time, [`StreamError::Refused`] if it
+    /// is too large or holds nothing to show.
+    pub fn subtitle_url(
+        &self,
+        info_hash: String,
+        file: u32,
+        timeout_secs: u32,
+    ) -> Result<SubtitleStream, StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let key = (info.info_hash.to_ascii_lowercase(), file);
+        if let Some((_, stream)) = self.served_subtitles().get(&key) {
+            return Ok(stream.clone());
+        }
+        let refused = |reason: &str| StreamError::Refused {
+            reason: reason.to_owned(),
+        };
+        let bytes = self
+            .runtime
+            .block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(timeout_secs.into()),
+                    self.engine.read_small_file(id, file, MAX_SUBTITLE_BYTES),
+                )
+                .await
+            })
+            .map_err(|_| StreamError::TimedOut {
+                reason: "The subtitle file didn't download in time.".to_owned(),
+            })?
+            .map_err(|e| match e {
+                EngineError::Unsupported(_) => refused("The subtitle file is too large."),
+                e => e.into(),
+            })?;
+        let path = &info
+            .files
+            .iter()
+            .find(|f| f.index == file)
+            .ok_or_else(|| failed("bad file index"))?
+            .path;
+        let (text, vtt) = player_text(path, &bytes)
+            .ok_or_else(|| refused("The subtitle file has no lines to show."))?;
+        let published = self.server.publish(Arc::new(SubtitleText {
+            bytes: Arc::new(text.into_bytes()),
+            vtt,
+        }));
+        let stream = SubtitleStream {
+            url: published.url,
+            vtt,
+        };
+        let mut served = self.served_subtitles();
+        // Another call may have served it meanwhile; one copy is enough.
+        if let Some((_, first)) = served.get(&key) {
+            self.server.unpublish(published.id);
+            return Ok(first.clone());
+        }
+        served.insert(key, (published.id, stream.clone()));
+        Ok(stream)
     }
 
     /// Makes `file` the one being played: its pieces at the playhead come first. Replaces the
@@ -567,6 +657,12 @@ impl Streamer {
             *self.current() = None;
         }
         self.published().retain(|(h, _), _| *h != hash);
+        self.served_subtitles().retain(|(h, _), (id, _)| {
+            if *h == hash {
+                self.server.unpublish(*id);
+            }
+            *h != hash
+        });
         if let Some(id) = self.engine.torrent_with_hash(&hash) {
             self.runtime.block_on(self.engine.remove(id))?;
         }
@@ -746,6 +842,14 @@ impl Streamer {
 
     fn published(&self) -> std::sync::MutexGuard<'_, HashMap<(String, usize), String>> {
         self.published
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn served_subtitles(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<(String, usize), (StreamId, SubtitleStream)>> {
+        self.subtitles
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }

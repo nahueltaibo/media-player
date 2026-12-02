@@ -15,12 +15,14 @@ name = "mediaplayer_ffi"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+futures-util.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # io-util drives the engine's async file reader from the desktop decoder thread.
 tokio = { workspace = true, features = ["io-util"] }
+torrentplayer-media.workspace = true
 torrentplayer-net.workspace = true
 torrentplayer-prioritize.workspace = true
 torrentplayer-search.workspace = true

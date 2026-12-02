@@ -17,6 +17,7 @@ mod listenbrainz;
 mod network;
 mod stream;
 mod subtitles;
+mod torrent_subtitles;
 mod video_catalog;
 mod web_catalog;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
@@ -32,6 +33,7 @@ pub use stream::{
 pub use subtitles::{
     OpenSubtitles, SubtitleDownload, SubtitleError, SubtitleHit, SubtitleQuery, opensubtitles_hash,
 };
+pub use torrent_subtitles::{SubtitleStream, TorrentSubtitle};
 pub use video_catalog::{
     CastMember, EpisodeDetail, ExternalIds, MovieDetail, SeasonDetail, SeasonSummary, ShowDetail,
     TmdbCatalog, VideoHit, VideoKind,

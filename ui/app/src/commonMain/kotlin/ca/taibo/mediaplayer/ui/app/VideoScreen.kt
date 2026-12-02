@@ -59,6 +59,8 @@ import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.episodeAfter
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
+import ca.taibo.mediaplayer.streaming.TmdbIds
+import ca.taibo.mediaplayer.streaming.VideoAvailability
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException
@@ -84,7 +86,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     var next by remember(item) { mutableStateOf<Episode?>(null) }
     LaunchedEffect(item) {
         if (item is Episode) {
-            next = withContext(Dispatchers.Default) { episodeAfter(services.library.episodesOf(item.showId).first(), item) }
+            next = withContext(Dispatchers.IO) { episodeAfter(services.library.episodesOf(item.showId).first(), item) ?: streamedAfter(item, services) }
         }
     }
 
@@ -358,3 +360,13 @@ private const val HIDE_AFTER_MS = 3_500L
 
 // Next episode shows in a local episode's last 30 s; F32 adds the countdown.
 private const val NEXT_EPISODE_MS = 30_000L
+
+/** A streamed episode's next one, when its season pack or cache already has it: playing it needs no search. */
+private fun streamedAfter(item: Episode, services: AppServices): Episode? {
+    val id = TmdbIds.nextEpisode(item.id) ?: return null
+    val target = TmdbIds.targetOf(id) ?: return null
+    val known = services.videoResolver?.known(target)
+    if (known != VideoAvailability.ReadyToStream && known != VideoAvailability.Downloaded) return null
+    val number = item.episodeNumber + 1
+    return Episode(id, "Episode $number", item.showId, item.seasonNumber, number, showTitle = item.showTitle)
+}

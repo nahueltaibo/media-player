@@ -124,7 +124,13 @@ internal fun VersionSheet(
 }
 
 @Composable
-private fun VersionRow(version: TorrentCandidate, working: Boolean, enabled: Boolean, onPick: () -> Unit) {
+internal fun VersionRow(
+    version: TorrentCandidate,
+    working: Boolean,
+    enabled: Boolean,
+    describe: (TorrentCandidate) -> String = ::describe,
+    onPick: () -> Unit,
+) {
     val c = AppTheme.colors
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onPick).padding(vertical = Space.s),

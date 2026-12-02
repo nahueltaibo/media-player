@@ -12,6 +12,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -30,6 +32,7 @@ class StreamFollower(
     private val cache: MediaCache,
     private val now: () -> Long,
     private val fallback: StreamFallback? = null,
+    private val log: (String) -> Unit = {},
 ) {
     private data class Pending(val id: MediaId, val stream: Playable.Stream)
 
@@ -42,6 +45,8 @@ class StreamFollower(
     private val failedAt = mutableMapOf<MediaId, Long>()
     private var waitingSince: Long? = null
     private val stallsHandled = mutableSetOf<Pair<MediaId, String>>()
+    private val unsaved = mutableSetOf<MediaId>()
+    private val deciles = mutableMapOf<MediaId, Int>()
     private val _isStreaming = MutableStateFlow(false)
 
     /** True while a streamed track is playing, so background checks keep off the network. */
@@ -54,6 +59,14 @@ class StreamFollower(
 
     /** Runs until [scope] ends. */
     fun follow(player: Player, scope: CoroutineScope, video: VideoPlayback? = null) {
+        // A video opening is followed at once, not on the next tick: the engine then fetches its head and index first.
+        if (video != null) {
+            scope.launch(Dispatchers.Default) {
+                video.state.map { it.item?.id }.distinctUntilChanged().collect { id ->
+                    if (id != null) runCatching { step(video.state.value) }
+                }
+            }
+        }
         scope.launch(Dispatchers.Default) {
             var ticks = 0
             while (isActive) {
@@ -185,13 +198,25 @@ class StreamFollower(
             }
             val size = info.files.firstOrNull { it.index == p.stream.file }?.sizeBytes ?: continue
             val have = streaming.stats(p.stream.infoHash).fileBytes.getOrNull(p.stream.file) ?: continue
+            val decile = if (size > 0) (have * 10 / size).toInt() else 10
+            if (TmdbIds.isVideo(id) && decile > (deciles[id] ?: -1)) {
+                deciles[id] = decile
+                log("Downloading $id: ${decile * 10}% of ${size / (1024 * 1024)} MB")
+            }
             if (have < size) continue
-            val saved = streaming.savedFile(p.stream.infoHash, p.stream.file) ?: continue
-            cache.admit(id, saved)
+            val saved = streaming.savedFile(p.stream.infoHash, p.stream.file)
+            if (saved == null) {
+                if (unsaved.add(id)) log("Downloaded $id; waiting for the engine to save it")
+                continue
+            }
+            unsaved -= id
+            admitted = cache.admit(id, saved) || admitted
             done += id
-            admitted = true
         }
-        done.forEach(pending::remove)
+        done.forEach {
+            pending.remove(it)
+            deciles.remove(it)
+        }
         if (admitted) {
             // A show's next episode stays too: watching on is the likeliest next play.
             val next = current?.let(TmdbIds::nextEpisode)

@@ -14,6 +14,7 @@ import androidx.media3.common.Player as Media3
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -98,6 +99,7 @@ class VideoSession(
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(item.profile.skipBackMs)
                 .setSeekForwardIncrementMs(item.profile.skipForwardMs)
+                .apply { if (file.startsWith("http")) setLoadControl(streamLoadControl()) }
                 .build()
             exo.addListener(readyLog(started, file))
             exo.addListener(object : Media3.Listener {
@@ -337,3 +339,8 @@ private fun readyLog(started: Long, path: String) = object : Media3.Listener {
         Log.i("VideoSession", "Ready in ${SystemClock.elapsedRealtime() - started} ms from $from")
     }
 }
+
+// The engine already holds the playhead's pieces first, so a stream starts on a second of media, not 2.5.
+private fun streamLoadControl() = DefaultLoadControl.Builder()
+    .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_000, 2_000)
+    .build()

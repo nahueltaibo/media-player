@@ -147,13 +147,15 @@ class MediaPlayerApp : Application(), LibraryHost {
         player = casting.player
         video = VideoSession(this, library, player, casting, streamUri = sources::uri)
         if (engine != null) {
-            val cache = MediaCache(library, engine, files, System::currentTimeMillis)
+            val cache = MediaCache(library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) })
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
             lateinit var videos: StreamingVideoResolver
             // A stall moves a TMDB video to its next torrent, a track to its album's.
-            val follower = StreamFollower(engine, sources, cache, System::currentTimeMillis) { id, hash ->
-                if (TmdbIds.isVideo(id)) videos.replace(id, hash) else resolver.replace(id, hash)
-            }
+            val follower = StreamFollower(
+                engine, sources, cache, System::currentTimeMillis,
+                fallback = { id, hash -> if (TmdbIds.isVideo(id)) videos.replace(id, hash) else resolver.replace(id, hash) },
+                log = { Log.i("StreamFollower", it) },
+            )
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
             val unmetered = UnmeteredWatcher(this).unmetered
             val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)

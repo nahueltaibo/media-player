@@ -398,6 +398,22 @@ class VideoStreamsTest {
     }
 
     @Test
+    fun aFileOverTheCacheLimitKeepsStreaming() {
+        val logged = mutableListOf<String>()
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 1_000, log = { logged += it })
+        files.files["/engine/big.mkv"] = 6_000
+        files.files["/engine/ep.mkv"] = 800
+
+        assertFalse(cache.admit(TmdbIds.movie(10), "/engine/big.mkv"))
+        assertTrue(cache.admit(TmdbIds.episode(20, 1, 1), "/engine/ep.mkv"))
+
+        assertTrue(sources.playable(TmdbIds.movie(10)) == null)
+        assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is Playable.Local)
+        assertEquals(2, logged.size)
+        assertTrue(logged[0].startsWith("Not caching tmdb:movie:10"))
+    }
+
+    @Test
     fun tmdbIdsRoundTrip() {
         assertEquals(VideoTarget(20, null, 1, 2), TmdbIds.targetOf(TmdbIds.episode(20, 1, 2)))
         assertEquals(VideoTarget(10, null), TmdbIds.targetOf(TmdbIds.movie(10)))

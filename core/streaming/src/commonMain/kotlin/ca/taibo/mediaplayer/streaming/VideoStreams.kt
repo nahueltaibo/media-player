@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -94,10 +95,8 @@ object TmdbIds {
 }
 
 /**
- * Finds torrents for TMDB movies and episodes. A movie searches "title year"; an episode tries
- * the season pack first, then the single episode. A chosen pack gives every episode in it a
- * source at once, so the next episode plays with no search. Every result considered is kept, for
- * Choose another version and for moving off a stream that stalls.
+ * Finds torrents for TMDB movies and episodes, season packs before single episodes. A chosen pack
+ * gives each episode it holds a source, so the next one needs no search.
  */
 class StreamingVideoResolver(
     private val library: MediaLibrary,
@@ -177,10 +176,14 @@ class StreamingVideoResolver(
     override suspend fun replace(track: MediaId, stalledHash: String): Boolean {
         val target = TmdbIds.targetOf(track) ?: return false
         return foreground {
-            val key = listOfNotNull(track, seasonOf(target)).firstOrNull { library.candidates(it).isNotEmpty() } ?: return@foreground false
-            val all = library.candidates(key)
-            all.filter { it.infoHash == stalledHash }.forEach { library.saveCandidate(key, it.copy(state = CandidateState.Stalled)) }
-            val others = all.filter { it.infoHash != stalledHash && (it.state == CandidateState.Untried || it.state == CandidateState.Fits) }
+            val lists = listOfNotNull(track, seasonOf(target)).filter { library.candidates(it).isNotEmpty() }
+            val key = lists.firstOrNull() ?: return@foreground false
+            // On the season's list too, so the next episode doesn't pick the stalled pack again.
+            for (list in lists) {
+                library.candidates(list).filter { it.infoHash == stalledHash }
+                    .forEach { library.saveCandidate(list, it.copy(state = CandidateState.Stalled)) }
+            }
+            val others = library.candidates(key).filter { it.state == CandidateState.Untried || it.state == CandidateState.Fits }
             tryCandidates(key, target, others)
         }
     }
@@ -215,7 +218,7 @@ class StreamingVideoResolver(
         val run = BackgroundRun(::release)
         try {
             coroutineScope {
-                val job = async {
+                val job = async(start = CoroutineStart.LAZY) {
                     lock.withLock {
                         this@StreamingVideoResolver.run = run
                         try {
@@ -226,10 +229,11 @@ class StreamingVideoResolver(
                     }
                 }
                 state.withLock { backgrounds += job }
+                job.start()
                 try {
                     job.await()
                 } catch (e: CancellationException) {
-                    // A user call cancelled the job; this caller still answers from what is known.
+                    // Play cancelled it; this caller still answers from what is known.
                     ensureActive()
                 } finally {
                     withContext(NonCancellable) { state.withLock { backgrounds -= job } }
@@ -242,8 +246,17 @@ class StreamingVideoResolver(
 
     // Takes a background torrent out of the engine; its link stays, so Play adds it again.
     private suspend fun release(hash: String) {
-        if (state.withLock { hash in touched } || hash in runCatching { busy() }.getOrDefault(emptySet())) return
+        if (state.withLock { hash in touched } || inUse(hash)) return
         runCatching { streaming.remove(hash) }
+    }
+
+    // A failed check counts as in use: removing a playing torrent is the worse mistake.
+    private suspend fun inUse(hash: String): Boolean = try {
+        hash in busy()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        true
     }
 
     private suspend fun search(target: VideoTarget, background: Boolean, fresh: Boolean) {
@@ -255,6 +268,10 @@ class StreamingVideoResolver(
             if (season == null || episode == null) searchMovie(tmdb, show) else searchEpisode(tmdb, show, season, episode, background, fresh)
         } catch (e: CatalogException) {
             log("TMDB didn't answer: ${e.message}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("Search failed: $e")
         }
     }
 
@@ -290,8 +307,10 @@ class StreamingVideoResolver(
         val target = VideoTarget(show, null, season, episode)
         val d = blocking { tmdb.show(show) }
         val s = "S" + season.toString().padStart(2, '0')
-        // A pack already chosen for this season lacks this episode: only the single one can help.
-        val packKnown = !fresh && library.finding(seasonKey)?.found == true
+        // A pack chosen already lacks this episode, or a recent search found none: only the single one can help.
+        val seasonFinding = library.finding(seasonKey)
+        val packKnown = !fresh && seasonFinding != null &&
+            (seasonFinding.found || (!seasonFinding.searchFailed && now() - seasonFinding.checkedAtMs <= RETRY_MISSING_MS))
         val hits = mutableListOf<TorrentHit>()
         var answered = false
         fun ranked() = VideoReleases.episodes(hits.distinctBy { it.link }, d.title, d.year, season, episode)
@@ -342,65 +361,77 @@ class StreamingVideoResolver(
         val show = target.tmdbId ?: return emptyMap()
         val season = target.season
         val episode = target.episode
-        if (season == null || episode == null) return VideoReleases.movieFile(info)?.let { mapOf(TmdbIds.movie(show) to it) }.orEmpty()
+        if (season == null || episode == null) {
+            // Cached by the catalog after the search; without it, an anthology can't be told apart.
+            val d = runCatching { catalog()?.movie(show) }.getOrNull()
+            return VideoReleases.movieFile(info, d?.title, d?.year)?.let { mapOf(TmdbIds.movie(show) to it) }.orEmpty()
+        }
         val pack = VideoReleases.episodeFiles(info, season)
         if (pack.size > 1) return pack.mapKeys { TmdbIds.episode(show, season, it.key) }
         return VideoReleases.episodeFile(info, season, episode)?.let { mapOf(TmdbIds.episode(show, season, episode) to it) }.orEmpty()
     }
 
+    private fun stalledFor(target: VideoTarget): Set<String> = seasonOf(target)?.let(library::candidates).orEmpty()
+        .filter { it.state == CandidateState.Stalled }.mapNotNull { it.infoHash }.toSet()
+
     private class Fit(val candidate: TorrentCandidate, val info: TorrentInfo, val files: Map<MediaId, Int>)
 
-    /**
-     * Opens up to [MAX_TRIES] of [candidates], [PARALLEL_OPENS] at a time, and uses the first
-     * that answers and holds [target]: on a healthy swarm that answer comes in seconds.
-     */
+    /** Uses the first of [candidates] to answer and hold [target], skipping torrents stalled for the season. */
     private suspend fun tryCandidates(key: MediaId, target: VideoTarget, candidates: List<TorrentCandidate>): Boolean {
         val wanted = idOf(target) ?: return false
-        for (batch in candidates.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
-            val fit = firstFit(batch) { c, info ->
-                if (info == null) {
-                    library.saveCandidate(key, c.copy(state = CandidateState.Unreachable))
-                    return@firstFit null
-                }
-                val found = filesFor(target, info)
-                if (wanted !in found) {
-                    library.saveCandidate(key, c.copy(state = CandidateState.Unfit, infoHash = info.infoHash, matched = found.size))
-                    drop(info.infoHash)
-                    return@firstFit null
-                }
-                Fit(c, info, found)
-            } ?: continue
-            save(key, target, fit)
-            log("Chose \"${fit.candidate.title}\" for $wanted")
-            return true
-        }
-        return false
+        val stalled = stalledFor(target)
+        val tries = candidates.filter { it.infoHash == null || it.infoHash !in stalled }.take(MAX_TRIES)
+        val fit = firstFit(tries) { c, info ->
+            if (info == null) {
+                library.saveCandidate(key, c.copy(state = CandidateState.Unreachable))
+                return@firstFit null
+            }
+            val found = filesFor(target, info)
+            if (wanted !in found || info.infoHash in stalled) {
+                val state = if (info.infoHash in stalled) CandidateState.Stalled else CandidateState.Unfit
+                library.saveCandidate(key, c.copy(state = state, infoHash = info.infoHash, matched = found.size))
+                drop(info.infoHash)
+                return@firstFit null
+            }
+            Fit(c, info, found)
+        } ?: return false
+        save(key, target, fit)
+        log("Chose \"${fit.candidate.title}\" for $wanted")
+        return true
     }
 
-    private suspend fun firstFit(batch: List<TorrentCandidate>, judge: suspend (TorrentCandidate, TorrentInfo?) -> Fit?): Fit? {
+    // Opens [PARALLEL_OPENS] at a time; each that fails frees its slot for the next at once.
+    private suspend fun firstFit(list: List<TorrentCandidate>, judge: suspend (TorrentCandidate, TorrentInfo?) -> Fit?): Fit? {
         // Without a dispatcher, as in tests, torrents open one at a time.
         if (opening[ContinuationInterceptor] == null) {
-            for (c in batch) judge(c, openNow(c.link, run))?.let { return it }
+            for (c in list) judge(c, openNow(c.link, run))?.let { return it }
             return null
         }
         val results = Channel<Pair<TorrentCandidate, TorrentInfo?>>(Channel.UNLIMITED)
         val run = run
-        batch.forEach { c -> detached.launch { results.send(c to openNow(c.link, run)) } }
-        var left = batch.size
+        var next = 0
+        var running = 0
+        fun launchNext() {
+            val c = list[next++]
+            running++
+            detached.launch { results.send(c to runCatching { openNow(c.link, run) }.getOrNull()) }
+        }
+        repeat(minOf(PARALLEL_OPENS, list.size)) { launchNext() }
         var kept: String? = null
         try {
-            while (left > 0) {
+            while (running > 0) {
                 val (c, info) = results.receive()
-                left--
+                running--
                 judge(c, info)?.let { fit ->
                     kept = fit.info.infoHash
                     return fit
                 }
+                if (next < list.size) launchNext()
             }
             return null
         } finally {
-            // The slower ones still open after a fit, and only waste the engine's time if kept.
-            val rest = left
+            // Opens still running after a fit only waste the engine's time if kept.
+            val rest = running
             val keep = kept
             if (rest > 0) {
                 detached.launch {
@@ -433,7 +464,7 @@ class StreamingVideoResolver(
 
     /** Removes a torrent nothing streams from: one that doesn't fit, or that lost the race to open. */
     private suspend fun drop(hash: String) {
-        if (library.hasTorrentSources(hash) || hash in runCatching { busy() }.getOrDefault(emptySet())) return
+        if (library.hasTorrentSources(hash) || inUse(hash)) return
         runCatching { streaming.remove(hash) }
         library.forgetTorrent(hash)
     }
@@ -442,6 +473,8 @@ class StreamingVideoResolver(
         val at = now()
         val hash = fit.info.infoHash
         val pack = seasonOf(target)?.takeIf { fit.files.size > 1 }
+        val wanted = idOf(target)
+        val stalled = stalledFor(target)
         library.batch {
             // A pack shows as in use on every episode's list, as the season's list is theirs.
             for (list in listOfNotNull(key, pack).distinct()) {
@@ -452,8 +485,10 @@ class StreamingVideoResolver(
                 library.saveCandidate(list, mine.copy(state = CandidateState.Chosen, infoHash = hash, matched = fit.files.size))
             }
             for ((item, file) in fit.files) {
-                library.sources(item).map { it.source }.filterIsInstance<MediaSource.TorrentFile>()
-                    .forEach { library.removeSource(item, it) }
+                val old = library.sources(item).map { it.source }.filterIsInstance<MediaSource.TorrentFile>()
+                // A pack leaves other episodes on another torrent, as one picked by hand, unless it stalled.
+                if (item != wanted && old.any { it.infoHash != hash && it.infoHash !in stalled }) continue
+                old.forEach { library.removeSource(item, it) }
                 val size = fit.info.files.firstOrNull { it.index == file }?.sizeBytes
                 library.addSource(item, StoredSource(MediaSource.TorrentFile(hash, file), size, false, at))
                 library.saveFinding(item, Finding(true, hash, at))

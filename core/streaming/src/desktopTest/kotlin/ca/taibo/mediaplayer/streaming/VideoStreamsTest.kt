@@ -17,7 +17,17 @@ import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.VideoState
+import ca.taibo.mediaplayer.playback.UnavailablePlayer
+import ca.taibo.mediaplayer.playback.VideoPlayback
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -58,6 +68,7 @@ class VideoStreamsTest {
     private val library = openMediaLibrary(null)
     private val engine = FakeStreaming()
     private val files = FakeFiles()
+    @Volatile
     private var clock = 1_000L
     private val sources = SourceResolver(library, engine, files) { clock }
     private val catalog = Catalog()
@@ -247,6 +258,113 @@ class VideoStreamsTest {
     }
 
     @Test
+    fun playSkipsThePackSearchesABadgeCheckJustRan() = runTest {
+        engine.byQuery["Sherlock Holmes S01E02"] = listOf(hit("Sherlock Holmes S01E02 720p", "magnet:single"))
+        engine.torrentsByLink["magnet:single"] = TorrentInfo("single", "x", listOf(video(0, "Sherlock.Holmes.S01E02.mkv")))
+        assertNull(resolver.preResolve(episode(2)))
+        engine.queries.clear()
+
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(2)))
+
+        assertEquals(listOf("Sherlock Holmes S01E02"), engine.queries)
+    }
+
+    @Test
+    fun aStalledPackIsMarkedForTheWholeSeason() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack", seeders = 90),
+            hit("Sherlock Holmes Season 1 720p", "magnet:pack2"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:pack2"] = pack.copy(infoHash = "pack2")
+        resolver.resolve(episode(2))
+
+        resolver.replace(TmdbIds.episode(20, 1, 2), "pack")
+
+        val season = library.candidates(TmdbIds.season(20, 1)).associate { it.link to it.state }
+        assertEquals(CandidateState.Stalled, season["magnet:pack"])
+        // The other episodes leave the stalled pack too.
+        assertEquals(Playable.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+    }
+
+    @Test
+    fun aPackLeavesAnEpisodeChosenByHand() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack", seeders = 90),
+            hit("Sherlock Holmes Season 1 720p", "magnet:pack2"),
+            hit("Sherlock Holmes S01E02 1080p", "magnet:single"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:pack2"] = pack.copy(infoHash = "pack2")
+        engine.torrentsByLink["magnet:single"] = TorrentInfo("single", "x", listOf(video(0, "Sherlock.Holmes.S01E02.1080p.mkv")))
+        resolver.resolve(episode(2))
+        assertNull(resolver.choose(episode(2), "magnet:single"))
+
+        assertTrue(resolver.choose(episode(3), "magnet:pack2") == null)
+
+        assertEquals(Playable.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertEquals(Playable.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+    }
+
+    @Test
+    fun theFollowerKeepsTheVideoItCachedAndEvictsAroundIt() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(hit("Sherlock.Holmes.S01.720p", "magnet:pack"))
+        engine.torrentsByLink["magnet:pack"] = pack
+        resolver.resolve(episode(1))
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 250)
+        for (n in listOf(2, 3)) {
+            val id = TmdbIds.episode(20, 1, n)
+            files.files["/cache/${id.value}"] = 100
+            library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/${id.value}"), 100, pinned = false, addedAtMs = clock++))
+        }
+        val follower = StreamFollower(engine, sources, cache, { clock })
+        val state = VideoState(TmdbIds.episodeItem(20, "Sherlock Holmes", 1, 1, "The Case", 26, null, null), playing = true, positionMs = 5_000)
+
+        follower.step(state)
+        engine.progress["pack" to 0] = pack.files[0].sizeBytes
+        follower.collect()
+        follower.step(state)
+
+        // Episode 1 plays on through the engine, episode 2 is next; episode 3 made room.
+        assertEquals(0, engine.stopped)
+        assertTrue("pack" in follower.busyHashes())
+        assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is Playable.Local)
+        assertTrue(sources.playable(TmdbIds.episode(20, 1, 2)) is Playable.Local)
+        assertEquals(Playable.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+    }
+
+    @Test
+    fun aStalledVideoMovesTorrentAndReopensWhereItWas() = runBlocking {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(
+            hit("Sherlock.Holmes.S01.720p", "magnet:pack", seeders = 90),
+            hit("Sherlock Holmes Season 1 720p", "magnet:pack2"),
+        )
+        engine.torrentsByLink["magnet:pack"] = pack
+        engine.torrentsByLink["magnet:pack2"] = pack.copy(infoHash = "pack2")
+        resolver.resolve(episode(2))
+        val item = TmdbIds.episodeItem(20, "Sherlock Holmes", 1, 2, "Ghost", 26, null, null)
+        val video = FakeVideo(VideoState(item, positionMs = 60_000, buffering = true))
+        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { clock }), { clock }, resolver)
+        val scope = CoroutineScope(Job())
+        try {
+            follower.follow(UnavailablePlayer(), scope, video)
+            withTimeout<Unit>(5_000) { while (engine.played.isEmpty()) delay(50) }
+            // Time passes faster than the follower's ticks, so its next check sees a long wait.
+            withTimeout<Unit>(5_000) {
+                while (video.plays.isEmpty()) {
+                    clock += 21_000
+                    delay(200)
+                }
+            }
+        } finally {
+            scope.cancel()
+        }
+
+        assertEquals(listOf(item.id to 60_000L), video.plays.map { it.first.id to it.second })
+        assertEquals(Playable.Stream("pack2", 1), sources.playable(item.id))
+    }
+
+    @Test
     fun tmdbIdsRoundTrip() {
         assertEquals(VideoTarget(20, null, 1, 2), TmdbIds.targetOf(TmdbIds.episode(20, 1, 2)))
         assertEquals(VideoTarget(10, null), TmdbIds.targetOf(TmdbIds.movie(10)))
@@ -254,4 +372,29 @@ class VideoStreamsTest {
         assertNull(TmdbIds.targetOf(TmdbIds.season(20, 1)))
         assertNull(TmdbIds.nextEpisode(TmdbIds.movie(10)))
     }
+}
+
+private class FakeVideo(initial: VideoState) : VideoPlayback {
+    override val state = MutableStateFlow(initial)
+    val plays = CopyOnWriteArrayList<Pair<ca.taibo.mediaplayer.model.Playable, Long>>()
+
+    override fun play(item: ca.taibo.mediaplayer.model.Playable, startMs: Long) {
+        plays += item to startMs
+    }
+
+    override fun playPause() = Unit
+
+    override fun pause() = Unit
+
+    override fun seekTo(positionMs: Long) = Unit
+
+    override fun setSpeed(speed: Float) = Unit
+
+    override fun selectAudio(id: String) = Unit
+
+    override fun selectSubtitle(id: String?) = Unit
+
+    override suspend fun showSubtitle(path: String) = false
+
+    override fun close() = Unit
 }

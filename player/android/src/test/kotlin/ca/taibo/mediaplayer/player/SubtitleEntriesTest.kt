@@ -4,7 +4,9 @@ import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SubtitleEntriesTest {
     private val downloaded = MediaSource.Subtitle("/data/subtitles/ep.en.srt", "en", online = true)
@@ -13,7 +15,7 @@ class SubtitleEntriesTest {
 
     @Test
     fun aReloadListsDownloadedAndTorrentSubtitlesTogether() {
-        val entries = subtitleEntries(listOf(downloaded), listOf(english, forced), shown = null)
+        val entries = subtitleEntries(listOf(downloaded), listOf(english, forced), shown = null, showPreferred = true)
 
         assertEquals(listOf(downloaded.path, english.id, forced.id), entries.map { it.id })
         assertEquals(listOf("Online", "Torrent", "Forced"), entries.map { it.label })
@@ -25,9 +27,28 @@ class SubtitleEntriesTest {
 
     @Test
     fun aSubtitleJustDownloadedShowsInsteadOfThePreferredOne() {
-        val entries = subtitleEntries(listOf(downloaded), listOf(english), shown = downloaded.path)
+        val entries = subtitleEntries(listOf(downloaded), listOf(english), shown = downloaded.path, showPreferred = true)
 
         assertEquals(listOf(true, false), entries.map { it.shown })
+    }
+
+    @Test
+    fun thePreferredOneIsNotFlaggedWhenTheRuleSaysNo() {
+        val entries = subtitleEntries(emptyList(), listOf(english, forced), shown = null, showPreferred = false)
+
+        assertEquals(listOf(false, false), entries.map { it.shown })
+        assertEquals(listOf(false, true), entries.map { it.forced })
+    }
+
+    @Test
+    fun thePreferredSubtitleShowsOnlyOverAudioInAnotherLanguage() {
+        assertFalse(showsPreferred("en", "en"))
+        assertFalse(showsPreferred("eng", "en"))
+        assertFalse(showsPreferred("pt-BR", "pt"))
+        assertTrue(showsPreferred("ja", "en"))
+        assertTrue(showsPreferred(null, "en"))
+        assertTrue(showsPreferred("und", "en"))
+        assertTrue(showsPreferred("fra", "en"))
     }
 
     @Test

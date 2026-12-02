@@ -2041,6 +2041,7 @@ dependencies = [
  "tokio",
  "tokio-socks",
  "tokio-stream",
+ "tokio-util",
  "tracing",
  "url",
  "urlencoding",
@@ -2352,6 +2353,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "futures-util",
+ "librqbit",
  "reqwest",
  "rodio",
  "serde",

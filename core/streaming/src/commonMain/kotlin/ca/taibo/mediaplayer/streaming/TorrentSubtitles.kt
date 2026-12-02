@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 /**
  * Serves the subtitle files a video's torrent holds for it, such as `Subs/2_English.srt`, so the
@@ -40,11 +41,20 @@ class TorrentSubtitles(
             log("No subtitle list for $id: ${e.message}")
             return@withContext emptyList()
         }
+        val request = Random.nextLong()
+        try {
+            coroutineScope { fetch(torrent.infoHash, files, timeoutSecs, request) }
+        } finally {
+            streaming.cancelSubtitles(request)
+        }
+    }
+
+    private suspend fun fetch(hash: String, files: List<TorrentSubtitle>, timeoutSecs: Int, request: Long) =
         coroutineScope {
             files.map { s ->
                 async {
                     try {
-                        val served = streaming.subtitleUrl(torrent.infoHash, s.index, timeoutSecs)
+                        val served = streaming.subtitleUrl(hash, s.index, timeoutSecs, request)
                         streamSubtitle(s, served.url, served.vtt)
                     } catch (e: CancellationException) {
                         throw e
@@ -55,7 +65,6 @@ class TorrentSubtitles(
                 }
             }.awaitAll().filterNotNull()
         }
-    }
 
     companion object {
         /** Subtitle files are small, but they queue behind the playhead's pieces. */

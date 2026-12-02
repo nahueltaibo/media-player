@@ -19,7 +19,9 @@ import ca.taibo.mediaplayer.engine.ffi.SubtitleQuery as FfiSubtitleQuery
 import ca.taibo.mediaplayer.engine.ffi.opensubtitlesHash
 import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.engine.ffi.checkWireguard as ffiCheckWireguard
+import ca.taibo.mediaplayer.engine.ffi.SubtitleStream as FfiSubtitleStream
 import ca.taibo.mediaplayer.engine.ffi.TorrentFile
+import ca.taibo.mediaplayer.engine.ffi.TorrentSubtitle as FfiTorrentSubtitle
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
 import ca.taibo.mediaplayer.engine.ffi.UploadPolicy as FfiUploadPolicy
 import ca.taibo.mediaplayer.engine.ffi.WebCatalog
@@ -35,14 +37,13 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
 
     override fun play(infoHash: String, file: Int) = call { streamer.play(infoHash, file.toUInt()) }
 
-    override fun subtitles(infoHash: String, file: Int) = call {
-        streamer.subtitles(infoHash, file.toUInt()).map { TorrentSubtitle(it.index.toInt(), it.path, it.language, it.forced, it.sdh) }
+    override fun subtitles(infoHash: String, file: Int) = call { streamer.subtitles(infoHash, file.toUInt()).map { it.toSubtitle() } }
+
+    override fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int, request: Long) = call {
+        streamer.subtitleUrl(infoHash, file.toUInt(), secondsArg(timeoutSecs), request.toULong()).toStream()
     }
 
-    override fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int) = call {
-        val served = streamer.subtitleUrl(infoHash, file.toUInt(), timeoutSecs.coerceAtLeast(0).toUInt())
-        SubtitleStream(served.url, served.vtt)
-    }
+    override fun cancelSubtitles(request: Long) = streamer.cancelSubtitles(request.toULong())
 
     override fun reportPosition(positionMs: Long, durationMs: Long?) =
         streamer.reportPosition(positionMs.coerceAtLeast(0).toULong(), durationMs?.coerceAtLeast(0)?.toULong())
@@ -117,6 +118,13 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
         files.map { TorrentFileInfo(it.index.toInt(), it.path, it.sizeBytes.toLong(), it.audio, it.video) },
     )
 }
+
+internal fun FfiTorrentSubtitle.toSubtitle() = TorrentSubtitle(index.toInt(), path, language, forced, sdh)
+
+internal fun FfiSubtitleStream.toStream() = SubtitleStream(url, vtt)
+
+/** A wait in seconds as the engine takes it; a negative one means no wait. */
+internal fun secondsArg(secs: Int): UInt = secs.coerceAtLeast(0).toUInt()
 
 private class NativeCatalog(private val catalog: Catalog) : MusicCatalog {
     override fun searchArtists(query: String) = catalogCall { catalog.searchArtists(query).map { it.toArtist() } }

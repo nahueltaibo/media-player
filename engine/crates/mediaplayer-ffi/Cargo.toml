@@ -23,6 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 # io-util drives the engine's async file reader from the desktop decoder thread.
 tokio = { workspace = true, features = ["io-util"] }
+tokio-util.workspace = true
 torrentplayer-media.workspace = true
 torrentplayer-net.workspace = true
 torrentplayer-prioritize.workspace = true
@@ -38,6 +39,8 @@ url.workspace = true
 rodio = { workspace = true }
 
 [dev-dependencies]
+# Seeds a torrent on loopback for the subtitle tests.
+librqbit.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 tempfile.workspace = true
 

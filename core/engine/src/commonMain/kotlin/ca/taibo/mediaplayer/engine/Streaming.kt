@@ -98,9 +98,15 @@ interface Streaming {
     /** The subtitle files that belong to video [file], with their language and flags. */
     fun subtitles(infoHash: String, file: Int): List<TorrentSubtitle> = emptyList()
 
-    /** Downloads subtitle [file] behind the playhead, waiting up to [timeoutSecs], and serves it as text. */
-    fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int): SubtitleStream =
+    /**
+     * Downloads subtitle [file] behind the playhead, waiting up to [timeoutSecs], and serves it
+     * as text. Calls sharing [request] stop together at [cancelSubtitles].
+     */
+    fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int, request: Long): SubtitleStream =
         throw StreamException("This engine serves no subtitles.", notFound = true)
+
+    /** Stops [request]'s subtitle downloads and forgets it; call it once they are done too. */
+    fun cancelSubtitles(request: Long) {}
 
     fun reportPosition(positionMs: Long, durationMs: Long?)
 

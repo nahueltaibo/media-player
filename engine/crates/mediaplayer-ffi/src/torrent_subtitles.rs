@@ -13,6 +13,16 @@ use crate::stream::TorrentFile;
 /// Largest subtitle file read; a whole season's worth of text is far smaller.
 pub(crate) const MAX_SUBTITLE_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Subtitle files read at once; more would slow the video they belong to.
+pub(crate) const SUBTITLE_DOWNLOADS: usize = 3;
+
+/// Whether the file has an extension of a subtitle format the player can show.
+pub(crate) fn is_subtitle_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        torrentplayer_media::SUBTITLE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+    })
+}
+
 /// A subtitle file of a torrent that belongs to one of its videos.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TorrentSubtitle {
@@ -360,6 +370,15 @@ mod tests {
         assert_eq!(player_text("a.srt", b"\xFF\xFEh\0i\0").unwrap().0, "hi");
         assert_eq!(player_text("a.srt", b"h\0i\0!\0\n\0").unwrap().0, "hi!\n");
         assert_eq!(player_text("a.srt", b"\0h\0i\0!\0\n").unwrap().0, "hi!\n");
+    }
+
+    #[test]
+    fn subtitle_paths_are_known_formats_only() {
+        assert!(is_subtitle_path("Subs/2_English.SRT"));
+        assert!(is_subtitle_path("a.ass"));
+        assert!(!is_subtitle_path("Show.mkv"));
+        assert!(!is_subtitle_path("movie.sub"));
+        assert!(!is_subtitle_path("srt"));
     }
 
     #[test]

@@ -137,10 +137,19 @@ internal class FakeStreaming : Streaming {
     /** Subtitle files that never finish downloading. */
     val stalledSubtitles = mutableSetOf<Int>()
 
+    /** Subtitle downloads asked for, and requests cancelled. */
+    val subtitleCalls = mutableListOf<Int>()
+    val cancelledRequests = mutableListOf<Long>()
+
     override fun subtitles(infoHash: String, file: Int) =
         if (infoHash in added) subtitleFiles[infoHash to file].orEmpty() else throw StreamException("not added", notFound = true)
 
-    override fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int): SubtitleStream {
+    override fun cancelSubtitles(request: Long) {
+        cancelledRequests += request
+    }
+
+    override fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int, request: Long): SubtitleStream {
+        subtitleCalls += file
         if (file in stalledSubtitles) throw StreamException("didn't download in time", timedOut = true)
         val path = subtitleFiles.values.flatten().first { it.index == file }.path
         return SubtitleStream("http://127.0.0.1:1/s/$infoHash/$file", vtt = path.endsWith(".vtt"))

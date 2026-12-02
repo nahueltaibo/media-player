@@ -1,6 +1,8 @@
 package ca.taibo.mediaplayer.library
 
+import ca.taibo.mediaplayer.db.AddFolderResult
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
@@ -40,6 +42,9 @@ class LibraryScannerTest {
     }
     private val scanner = LibraryScanner(library, folders, tags, artwork) { 1000 }
 
+    private fun addFolder(uri: String, kind: FolderKind) =
+        assertEquals(AddFolderResult.Added, library.addFolder(uri, kind, 1, ::foldersOverlap))
+
     private fun add(uri: String, tags: AudioTags, size: Long = 10, cover: String? = null) {
         files.removeAll { it.uri == uri }
         files += AudioFile(uri, uri.substringAfterLast('/'), size, 1, cover)
@@ -48,8 +53,8 @@ class LibraryScannerTest {
 
     @Test
     fun aFolderThatCantBeListedIsCounted() = runTest {
-        library.addFolder("/music", 1)
-        library.addFolder("/sdcard", 1)
+        addFolder("/music", FolderKind.Music)
+        addFolder("/sdcard", FolderKind.Music)
         assertEquals(0, scanner.scan().unreachable)
         unmounted += "/sdcard"
         assertEquals(1, scanner.scan().unreachable)
@@ -57,7 +62,7 @@ class LibraryScannerTest {
 
     @Test
     fun buildsArtistsAlbumsAndTracksWithCovers() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         val abbey = AudioTags(artist = "The Beatles", album = "Abbey Road", year = 1969)
         add("/music/ar/1.mp3", abbey.copy(title = "Come Together", trackNumber = 1), cover = "/music/ar/cover.jpg")
         add("/music/ar/2.mp3", abbey.copy(title = "Something", trackNumber = 2), cover = "/music/ar/cover.jpg")
@@ -74,7 +79,7 @@ class LibraryScannerTest {
 
     @Test
     fun rescansReadOnlyChangedFilesAndDropRemovedOnes() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         add("/music/a.mp3", AudioTags(title = "A", artist = "X", album = "One"))
         add("/music/b.mp3", AudioTags(title = "B", artist = "Y", album = "Two"))
         scanner.scan()
@@ -93,7 +98,7 @@ class LibraryScannerTest {
 
     @Test
     fun missingTagsFallBackToTheFileName() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         add("/music/Track 07.flac", AudioTags())
         scanner.scan()
         val track = library.tracks().first().single()
@@ -104,7 +109,7 @@ class LibraryScannerTest {
 
     @Test
     fun unreadableFilesAreCountedAndSkipped() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         files += AudioFile("/music/broken.mp3", "broken.mp3", 1, 1)
         val done = scanner.scan()
         assertEquals(1, done.failed)
@@ -113,7 +118,7 @@ class LibraryScannerTest {
 
     @Test
     fun removingAFolderRemovesItsMusic() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         add("/music/a.mp3", AudioTags(title = "A", artist = "X", album = "One"))
         scanner.scan()
         library.removeFolder("/music")
@@ -129,7 +134,7 @@ class LibraryScannerTest {
 
     @Test
     fun videosNeverBecomeTracks() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         add("/music/a.mp3", AudioTags(title = "A", artist = "X", album = "One"))
         addVideo("/music/clip.mkv")
         scanner.scan()
@@ -154,7 +159,7 @@ class LibraryScannerTest {
 
     @Test
     fun videosBecomeMoviesAndShowsWithStills() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/The.Matrix.1999.1080p.BluRay.x264.mkv")
         addVideo("/videos/Breaking Bad/Season 1/Breaking.Bad.S01E02.720p.mkv")
         addVideo("/videos/Breaking Bad/Season 1/1x03.mkv")
@@ -181,7 +186,7 @@ class LibraryScannerTest {
 
     @Test
     fun sameNamedShowsOfDifferentYearsStayApart() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/Doctor Who (1963)/Season 1/Doctor.Who.S01E01.mkv")
         addVideo("/videos/Doctor Who (2005)/Season 1/Doctor.Who.S01E01.mkv")
         videoScanner.scan()
@@ -193,7 +198,7 @@ class LibraryScannerTest {
 
     @Test
     fun anEpisodeNamedWithoutTheYearStaysWithItsShow() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/Show.2019.S01E01.mkv")
         addVideo("/videos/Show.S01E02.mkv")
         videoScanner.scan()
@@ -205,7 +210,7 @@ class LibraryScannerTest {
 
     @Test
     fun renamingAndRemovingVideosFollowsTheFiles() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/Arrival.2016.mkv")
         addVideo("/videos/Fargo/Season 2/01.mkv")
         videoScanner.scan()
@@ -223,7 +228,7 @@ class LibraryScannerTest {
 
     @Test
     fun unchangedSidecarsAreNotRewritten() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/clip.mkv", subtitles = listOf("/videos/clip.en.srt"))
         videoScanner.scan()
         val movie = library.movies().first().single()
@@ -234,7 +239,7 @@ class LibraryScannerTest {
 
     @Test
     fun aPortraitClipIsNamedByItsHeight() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/phone.mp4")
         addVideo("/videos/wide.mkv")
         infos["/videos/phone.mp4"] = VideoInfo(durationMs = 10_000, width = 1080, height = 1920)
@@ -246,7 +251,7 @@ class LibraryScannerTest {
 
     @Test
     fun sidecarsAddedOrDeletedLaterFollowTheScan() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/clip.mkv")
         videoScanner.scan()
         val movie = library.movies().first().single()
@@ -264,7 +269,7 @@ class LibraryScannerTest {
 
     @Test
     fun removingAFolderRemovesItsMoviesShowsAndSeasons() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/Dune (2021)/Dune.mkv", subtitles = listOf("/videos/Dune (2021)/Dune.en.srt"))
         addVideo("/videos/Severance/Season 1/Severance.S01E01.mkv")
         addVideo("/videos/Severance/Season 2/Severance.S02E01.mkv")
@@ -282,7 +287,7 @@ class LibraryScannerTest {
 
     @Test
     fun withoutAVideoReaderVideosAreSkipped() = runTest {
-        library.addFolder("/videos", 1)
+        addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/clip.mkv")
         val done = scanner.scan()
         assertEquals(0, done.added + done.failed)
@@ -291,7 +296,7 @@ class LibraryScannerTest {
 
     @Test
     fun albumArtistGroupsCompilations() = runTest {
-        library.addFolder("/music", 1)
+        addFolder("/music", FolderKind.Music)
         val va = AudioTags(album = "Hits", albumArtist = "Various Artists")
         add("/music/1.mp3", va.copy(title = "One", artist = "A"))
         add("/music/2.mp3", va.copy(title = "Two", artist = "B"))
@@ -300,5 +305,31 @@ class LibraryScannerTest {
         assertEquals("Various Artists", album.artistName)
         val byA = library.tracksBy(LibraryScanner.artistId("A")).first()
         assertEquals(listOf("One"), byA.map(Track::title))
+    }
+
+    private fun mixed() {
+        add("/mixed/song.mp3", AudioTags(title = "Song", artist = "X", album = "One"))
+        addVideo("/mixed/The.Matrix.1999.mkv")
+    }
+
+    @Test
+    fun aMixedFolderAddedAsMusicGivesNoMovies() = runTest {
+        addFolder("/mixed", FolderKind.Music)
+        mixed()
+        videoScanner.scan()
+        assertEquals(listOf("Song"), library.tracks().first().map { it.title })
+        assertTrue(library.movies().first().isEmpty())
+        assertEquals(0, frames)
+    }
+
+    @Test
+    fun aMixedFolderAddedAsWatchGivesNoTracks() = runTest {
+        addFolder("/mixed", FolderKind.Watch)
+        mixed()
+        videoScanner.scan()
+        assertEquals(listOf("The Matrix"), library.movies().first().map { it.title })
+        assertTrue(library.tracks().first().isEmpty())
+        assertTrue(library.artists().first().isEmpty())
+        assertEquals(0, reads)
     }
 }

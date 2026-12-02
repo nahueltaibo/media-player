@@ -54,7 +54,9 @@ object VideoReleases {
         val text = clean(title)
         val name = parseVideoName(text)
         if (name.isEpisode) {
-            val same = name.season == season && (episode == null || name.episode == episode)
+            val first = name.episode
+            val last = DOUBLE.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { first != null && it in first + 1..first + 3 } ?: first
+            val same = name.season == season && (episode == null || (first != null && last != null && episode in first..last))
             val sameYear = name.year.let { y -> y == null || showYear == null || abs(y - showYear) <= 1 }
             return ReleaseKind.Episode.takeIf { same && sameYear && showFits(name.title, show, showYear) }
         }

@@ -100,6 +100,7 @@ class VideoReleasesTest {
         assertEquals(ReleaseKind.Seasons, kind("The Office Complete Series 1080p"))
         assertEquals(ReleaseKind.Episode, kind("The.Office.S03E04.720p"))
         assertEquals(ReleaseKind.Episode, kind("The Office 3x04 Grief Counseling"))
+        assertEquals(ReleaseKind.Episode, VideoReleases.kindOf("The.Office.S03E03E04.720p", "The Office", 2005, 3, 4))
         assertNull(kind("The Office S04 1080p"))
         assertNull(kind("The Office S03E05 720p"))
         assertNull(kind("The Office Seasons 4-9"))

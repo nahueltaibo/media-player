@@ -129,29 +129,32 @@ private fun ShowPage(route: Route.Show, services: AppServices, navigator: Naviga
         LazyColumn(contentPadding = padding) { item { PageBar("", navigator) } }
         return
     }
-    ShowBody(show, detail, services, navigator, padding)
+    ShowBody(show, show.tmdbId, detail, services, navigator, padding)
 }
 
 @Composable
 private fun CatalogShowPage(route: Route.CatalogShow, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val browse = rememberWatchBrowse(services)
     val page = load(route) { browse.show(route.id) }
-    if (page is Load.Done) return ShowBody(page.value.local, page.value.detail, services, navigator, padding)
+    if (page is Load.Done) return ShowBody(page.value.local, route.id, page.value.detail, services, navigator, padding)
     LazyColumn(contentPadding = padding) {
         item { PageBar(route.title, navigator) }
         item { if (page is Load.Failed) Message(page.message) else Spinner() }
     }
 }
 
-/** A show's page from the library's [show], TMDB's [detail], or both; only episodes on the device play. */
+/**
+ * A show's page from the library's [show], TMDB's [detail] for [tmdbId], or both; only episodes on
+ * the device play. [detail] may arrive after the first frame.
+ */
 @Composable
-private fun ShowBody(show: Show?, detail: ShowDetail?, services: AppServices, navigator: Navigator, padding: PaddingValues) {
+private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val library = services.library
     val browse = rememberWatchBrowse(services)
     val seasons by remember(show?.id) { show?.let { library.seasonsOf(it.id) } ?: flowOf(emptyList()) }.collectAsState(emptyList())
     val episodes by remember(show?.id) { show?.let { library.episodesOf(it.id) } ?: flowOf(emptyList()) }.collectAsState(emptyList())
     val progress by remember { library.videoProgress() }.collectAsState(emptyMap())
-    var picked by rememberSaveable(show?.id, detail?.id) { mutableStateOf<Int?>(null) }
+    var picked by rememberSaveable(show?.id, tmdbId) { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
     val c = AppTheme.colors
     val next = nextToWatch(episodes, progress)

@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.MediaSource
@@ -43,6 +44,20 @@ data class StoredSource(val source: MediaSource, val sizeBytes: Long?, val pinne
 data class Genre(val name: String, val tracks: Long)
 
 data class PlaylistSummary(val id: Long, val name: String, val items: Long)
+
+/** A folder the user picked, and the kind of media read from it. */
+data class LibraryFolder(val uri: String, val kind: FolderKind)
+
+sealed interface AddFolderResult {
+    data object Added : AddFolderResult
+
+    /** Nothing was saved: the folder is, contains or sits inside [existingUri], a [existingKind] folder. */
+    data class Overlaps(val existingUri: String, val existingKind: FolderKind) : AddFolderResult
+}
+
+private val FolderKind.column get() = name.lowercase()
+
+private fun Folder.toFolder() = LibraryFolder(uri, FolderKind.entries.first { it.column == kind })
 
 /** A file the scanner read, and the track it became. */
 data class ScannedFile(val uri: String, val sizeBytes: Long, val modifiedAtMs: Long, val trackId: MediaId)
@@ -455,12 +470,26 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     // Folders and what the scanner saw in them.
 
-    fun folders(): Flow<List<String>> = collection.folders().asFlow().mapToList(Dispatchers.Default)
-        .map { rows -> rows.map { it.uri } }
+    fun folders(): Flow<List<LibraryFolder>> = collection.folders().asFlow().mapToList(Dispatchers.Default)
+        .map { rows -> rows.map { it.toFolder() } }
 
-    fun folderList(): List<String> = collection.folders().executeAsList().map { it.uri }
+    fun folderList(): List<LibraryFolder> = collection.folders().executeAsList().map { it.toFolder() }
 
-    fun addFolder(uri: String, nowMs: Long) = collection.addFolder(uri, nowMs)
+    /**
+     * Saves [uri] as a [kind] folder unless it is, contains or sits inside a folder already added,
+     * in any kind. [overlaps] tells whether two folder uris share files; equal uris always do.
+     */
+    fun addFolder(uri: String, kind: FolderKind, nowMs: Long, overlaps: (String, String) -> Boolean): AddFolderResult =
+        db.transactionWithResult {
+            val clash = collection.folders().executeAsList().firstOrNull { it.uri == uri || overlaps(it.uri, uri) }
+            if (clash != null) {
+                val existing = clash.toFolder()
+                AddFolderResult.Overlaps(existing.uri, existing.kind)
+            } else {
+                collection.addFolder(uri, kind.column, nowMs)
+                AddFolderResult.Added
+            }
+        }
 
     /** Forgets [uri] and everything scanned from it, then drops albums and artists left empty. */
     fun removeFolder(uri: String) = db.transaction {

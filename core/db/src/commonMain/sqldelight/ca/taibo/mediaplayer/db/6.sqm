@@ -1,0 +1,23 @@
+-- Schema 6 to 7: each folder belongs to one kind, music or watch. Folders picked before had none, so
+-- they are dropped with everything scanned from them, and the library starts empty.
+DROP TABLE folder;
+
+CREATE TABLE folder (
+    uri TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('music', 'watch')),
+    added_at INTEGER NOT NULL
+);
+
+DELETE FROM scanned_file;
+
+DELETE FROM source WHERE item_id LIKE 'local:%';
+DELETE FROM progress WHERE item_id LIKE 'local:%';
+DELETE FROM play WHERE item_id LIKE 'local:%';
+DELETE FROM playlist_item WHERE item_id LIKE 'local:%';
+DELETE FROM liked WHERE item_id LIKE 'local:%';
+DELETE FROM kept WHERE collection LIKE 'local:%';
+DELETE FROM saved_queue WHERE item_id LIKE 'local:%';
+DELETE FROM resolution WHERE item_id LIKE 'local:%';
+DELETE FROM candidate WHERE album_id LIKE 'local:%';
+DELETE FROM artist_link WHERE artist_id LIKE 'local:%';
+DELETE FROM item WHERE id LIKE 'local:%';

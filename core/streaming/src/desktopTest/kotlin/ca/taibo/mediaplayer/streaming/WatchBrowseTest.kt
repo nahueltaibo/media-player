@@ -255,7 +255,7 @@ class WatchBrowseTest {
     @Test
     fun aSeasonListsTmdbEpisodesWithTheLibrarysFiles() = runBlocking<Unit> {
         val showId = MediaId("local:show:bb")
-        val two = Episode(MediaId("local:ep:2"), "Cat's in the Bag", showId, 1, 2)
+        val two = Episode(MediaId("local:ep:2"), "Cat's in the Bag", showId, 1, 2, overview = "From the file's match")
         val nine = Episode(MediaId("local:ep:9"), "Bonus", showId, 1, 9, durationMs = 600_000)
 
         val rows = WatchBrowse.seasonEntries(listOf(nine, two), browse.season(1396, 1))
@@ -263,7 +263,10 @@ class WatchBrowseTest {
         assertEquals(listOf(1, 2, 3, 9), rows.map { it.number })
         assertEquals(listOf(null, two, null, nine), rows.map { it.local })
         assertEquals("Episode 2", rows[1].title)
+        assertEquals("https://s/2.jpg", rows[1].stillUrl)
         assertEquals(10, rows[3].runtimeMin)
+        // TMDB's season has no plots here, so the library's fills in.
+        assertEquals("From the file's match", rows[1].overview)
         val copy = Episode(MediaId("local:ep:2b"), "Cat's in the Bag", showId, 1, 2)
         assertEquals(2, WatchBrowse.seasonEntries(listOf(two, copy), browse.season(1396, 1)).count { it.local != null })
         // Without TMDB the library's episodes still list.

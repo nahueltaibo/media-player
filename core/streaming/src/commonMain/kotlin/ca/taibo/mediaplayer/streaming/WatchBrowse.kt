@@ -200,7 +200,8 @@ class WatchBrowse(
         }
 
         private fun entryOf(d: EpisodeDetail, local: Episode?) = EpisodeEntry(
-            d.number, d.title, d.overview, d.stillUrl ?: local?.backdropUrl ?: local?.artworkUrl, d.runtimeMin, local,
+            d.number, d.title.ifBlank { local?.title.orEmpty() }, d.overview ?: local?.overview,
+            d.stillUrl ?: local?.backdropUrl ?: local?.artworkUrl, d.runtimeMin ?: local?.durationMs?.let { (it / 60_000).toInt() }, local,
         )
 
         /** Season numbers from the library and TMDB together, specials last. */

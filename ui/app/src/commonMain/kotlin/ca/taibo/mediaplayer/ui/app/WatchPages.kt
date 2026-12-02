@@ -226,7 +226,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
             val target = VideoTarget(detail?.id ?: show?.tmdbId, row.local, season, row.number)
             val local = row.local
             if (local != null) {
-                EpisodeRow(local, progress[local.id], target, services, navigator)
+                EpisodeRow(local, row, progress[local.id], target, services, navigator)
             } else {
                 CatalogEpisodeRow(row, target, services)
             }
@@ -344,7 +344,7 @@ private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 /** Frame, number and title, length, a progress bar, and a check when watched. Long-press toggles watched. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, target: VideoTarget, services: AppServices, navigator: Navigator) {
+private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgress?, target: VideoTarget, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
     val availability = availabilityOf(target, rememberVideoResolver(services))
     val scope = rememberCoroutineScope()
@@ -357,7 +357,7 @@ private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, target: Video
         horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
-            Artwork(wideArtwork(episode), Modifier.fillMaxSize(), fallback = episode.artworkUrl)
+            Artwork(row.stillUrl ?: wideArtwork(episode), Modifier.fillMaxSize(), fallback = episode.artworkUrl)
             fractionOf(saved, episode.durationMs)?.let { fraction ->
                 LinearProgressIndicator(
                     progress = { fraction },
@@ -368,11 +368,12 @@ private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, target: Video
         }
         Column(Modifier.weight(1f)) {
             Text(
-                "${episode.episodeNumber}. ${episode.title}", style = AppTheme.type.title, color = c.text,
+                "${episode.episodeNumber}. ${row.title}", style = AppTheme.type.title, color = c.text,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             val facts = listOfNotNull(episode.durationMs?.let(::runtime), episode.quality?.resolution).joinToString(" · ")
             if (facts.isNotEmpty()) Text(facts, style = AppTheme.type.caption, color = c.muted)
+            row.overview?.let { Overview(it) }
             AvailabilityBadge(availability)
         }
         if (saved?.played == true) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
@@ -393,9 +394,15 @@ private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, services: 
         Column(Modifier.weight(1f)) {
             Text("${row.number}. ${row.title}", style = AppTheme.type.title, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             row.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.caption, color = c.muted) }
+            row.overview?.let { Overview(it) }
             AvailabilityBadge(availability)
         }
     }
+}
+
+@Composable
+private fun Overview(text: String) {
+    Text(text, style = AppTheme.type.caption, color = AppTheme.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

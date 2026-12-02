@@ -27,8 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings › Playback: whether an ending episode counts down into the next one, where videos
- * play, and the languages "Search online…" looks subtitles up in, in order.
+ * Settings › Playback: whether an ending episode counts down into the next one, and the
+ * languages "Search online…" looks subtitles up in, in order.
  */
 @Composable
 internal fun PlaybackSection(autoplay: AutoplayNext?, languages: SubtitleLanguages?) {

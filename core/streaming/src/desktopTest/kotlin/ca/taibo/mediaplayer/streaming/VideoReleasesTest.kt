@@ -33,12 +33,13 @@ class VideoReleasesTest {
     )
 
     @Test
-    fun moviesFitTitleAndYearAndPrefer1080pThenSeeders() {
+    fun moviesFitTitleAndYearAndWeighQualitySeedersAndSize() {
         val ranked = VideoReleases.movies(movieSearch, "Night of the Living Dead", null, 1968).map { it.hit.title }
+        // The 8 GB 1080p would fill most of the cache; the small, well-seeded 720p goes first.
         assertEquals(
             listOf(
-                "Night.of.the.Living.Dead.1968.1080p.BluRay.x264-AMIABLE",
                 "Night of the Living Dead (1968) [720p] [BluRay] [YTS.MX]",
+                "Night.of.the.Living.Dead.1968.1080p.BluRay.x264-AMIABLE",
                 "Night of the Living Dead 1968 2160p UHD BluRay REMUX HDR HEVC",
                 "Night of the Living Dead 1968 1080p WEB-DL",
             ),
@@ -52,6 +53,14 @@ class VideoReleasesTest {
             listOf(hit("Arrival 2016 1080p WEB", 2), hit("Arrival 2016 720p BluRay", 500)), "Arrival", null, 2016,
         )
         assertEquals("Arrival 2016 720p BluRay", ranked.first().hit.title)
+    }
+
+    @Test
+    fun aReasonablySized1080pBeatsAHugeOne() {
+        val ranked = VideoReleases.movies(
+            listOf(hit("Arrival 2016 1080p BluRay x264", 60, 9.5), hit("Arrival 2016 1080p WEBRip x264", 50, 2.1)), "Arrival", null, 2016,
+        )
+        assertEquals("Arrival 2016 1080p WEBRip x264", ranked.first().hit.title)
     }
 
     @Test

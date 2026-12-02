@@ -144,7 +144,15 @@ object VideoReleases {
             ReleaseKind.Seasons -> 200.0
             else -> 20.0
         }
-        return if (gb > limit) -6.0 else 0.0
+        if (gb > limit) return -6.0
+        // One file must fit the 5 GB default cache to play offline later; a 2 GB 1080p also starts sooner.
+        val roomy = if (kind == ReleaseKind.Episode) 3.0 else 4.0
+        return when {
+            kind == ReleaseKind.Season || kind == ReleaseKind.Seasons -> 0.0
+            gb > 2 * roomy -> -4.0
+            gb > roomy -> -2.0
+            else -> 0.0
+        }
     }
 
     /** 2 when the titles are the same, ignoring case and punctuation; 1 when one holds the other; else 0. */

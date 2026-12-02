@@ -99,3 +99,6 @@ VALUES (:id, 0, (SELECT duration_ms FROM item WHERE id = :id), :played, :now);
 
 removeSourcesOfKind:
 DELETE FROM source WHERE item_id = ? AND kind = ?;
+
+locationsOfKind:
+SELECT location FROM source WHERE kind = ?;

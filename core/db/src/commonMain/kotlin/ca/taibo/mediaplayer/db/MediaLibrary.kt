@@ -193,6 +193,7 @@ class MediaLibrary(private val db: MediaDatabase) {
     fun remove(id: MediaId) = db.transaction {
         media.deleteItem(id.value)
         media.deleteChapters(id.value)
+        playback.removeSourcesOf(id.value)
     }
 
     /**
@@ -328,6 +329,9 @@ class MediaLibrary(private val db: MediaDatabase) {
         val (kind, location) = source.columns()
         playback.removeSource(id.value, kind, location)
     }
+
+    /** Paths of every downloaded subtitle a video still lists. */
+    fun downloadedSubtitles(): Set<String> = playback.locationsOfKind(ONLINE_SUBTITLE_SOURCE).executeAsList().toSet()
 
     /** Replaces [id]'s sidecar subtitle sources with [paths]; downloaded ones stay. */
     fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long) = db.transaction {

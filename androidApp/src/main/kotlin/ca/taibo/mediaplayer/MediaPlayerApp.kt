@@ -45,6 +45,7 @@ import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.streaming.TmdbAccess
 import ca.taibo.mediaplayer.streaming.VideoMatcher
+import ca.taibo.mediaplayer.streaming.pruneSubtitleFiles
 import ca.taibo.mediaplayer.streaming.sampleChannel
 import ca.taibo.mediaplayer.streaming.sampleFile
 import ca.taibo.mediaplayer.ui.app.StreamingServices
@@ -109,10 +110,11 @@ class MediaPlayerApp : Application(), LibraryHost {
         tmdb = TmdbAccess(secrets, BuildConfig.TMDB_API_KEY) { openVideoCatalog(it, catalogDir) }
         val locale = Locale.getDefault()
         subtitleLanguages = SubtitleLanguages(library, SubtitleLanguages.defaultsFor(locale.language, locale.country))
+        val subtitleDir = File(noBackupFilesDir, "subtitles")
         subtitles = OnlineSubtitles(
             library, BuildConfig.OPENSUBTITLES_API_KEY, ::openSubtitleSearch, subtitleLanguages, tmdb::catalog,
             sample = ::sampleVideo, hash = { subtitleHash(it.size, it.head, it.tail) },
-            dir = File(noBackupFilesDir, "subtitles").absolutePath, now = System::currentTimeMillis,
+            dir = subtitleDir.absolutePath, now = System::currentTimeMillis,
             // QA runs `adb shell run-as ca.taibo.mediaplayer touch files/subtitles-quota-out` on a debug build.
             forceQuotaOut = { BuildConfig.DEBUG && File(filesDir, "subtitles-quota-out").exists() },
         )
@@ -167,7 +169,10 @@ class MediaPlayerApp : Application(), LibraryHost {
         video = VideoSession(this, library, player, casting)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         // Catches files added or changed while the app was closed; only those get read.
-        scope.launch(Dispatchers.Default) { scanner.scan() }
+        scope.launch(Dispatchers.Default) {
+            scanner.scan()
+            pruneSubtitleFiles(library, subtitleDir, System.currentTimeMillis())
+        }
     }
 
     // Folders the user picks are document URIs; the file hash needs both ends of the file.

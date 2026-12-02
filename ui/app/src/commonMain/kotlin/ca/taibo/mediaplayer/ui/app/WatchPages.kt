@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
@@ -55,10 +57,19 @@ import ca.taibo.mediaplayer.model.VideoQuality
 import ca.taibo.mediaplayer.playback.missingEpisodes
 import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.runtime
+import ca.taibo.mediaplayer.streaming.EpisodeEntry
+import ca.taibo.mediaplayer.streaming.LibraryVideoResolver
+import ca.taibo.mediaplayer.streaming.VideoAvailability
+import ca.taibo.mediaplayer.streaming.VideoResolver
+import ca.taibo.mediaplayer.streaming.VideoTarget
+import ca.taibo.mediaplayer.streaming.WatchBrowse
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A movie's or a show's page. */
 @Composable
@@ -66,6 +77,8 @@ fun WatchPage(route: Route, services: AppServices, navigator: Navigator, padding
     when (route) {
         is Route.Movie -> MoviePage(route, services, navigator, padding)
         is Route.Show -> ShowPage(route, services, navigator, padding)
+        is Route.CatalogMovie -> CatalogMoviePage(route, services, navigator, padding)
+        is Route.CatalogShow -> CatalogShowPage(route, services, navigator, padding)
         else -> Unit
     }
 }
@@ -78,11 +91,12 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
     val progress by remember { library.videoProgress() }.collectAsState(emptyMap())
     val scope = rememberCoroutineScope()
     val c = AppTheme.colors
+    val availability = movie?.let { availabilityOf(VideoTarget(it.tmdbId, it), rememberVideoResolver(services)) }
     LazyColumn(contentPadding = padding) {
         item { PageBar(movie?.title.orEmpty(), navigator) }
         if (movie == null) return@LazyColumn
         val saved = progress[movie.id]
-        item { Picture(movie) }
+        item { Picture(movie.posterUrl, wideArtwork(movie), movie.artworkUrl) }
         item {
             Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(movie.year?.let { "${movie.title} ($it)" } ?: movie.title, style = AppTheme.type.display, color = c.text)
@@ -90,6 +104,7 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
                 if (facts.isNotEmpty()) Text(facts, style = AppTheme.type.body, color = c.muted)
                 About(movie)
                 Badges(movie.quality)
+                AvailabilityBadge(availability)
                 subtitleLine(sources)?.let { Text(it, style = AppTheme.type.caption, color = c.muted) }
                 PlayButtons(
                     resumeMs = saved?.takeIf { !it.played && it.positionMs > 0 }?.positionMs,
@@ -106,30 +121,70 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
 
 @Composable
 private fun ShowPage(route: Route.Show, services: AppServices, navigator: Navigator, padding: PaddingValues) {
+    val show = remember(route) { services.library.item(route.id) as? Show }
+    val browse = rememberWatchBrowse(services)
+    // The library's seasons show alone until TMDB's load, and stay alone offline.
+    val detail = show?.tmdbId?.let { id -> (load(id) { browse.show(id).detail } as? Load.Done)?.value }
+    if (show == null) {
+        LazyColumn(contentPadding = padding) { item { PageBar("", navigator) } }
+        return
+    }
+    ShowBody(show, detail, services, navigator, padding)
+}
+
+@Composable
+private fun CatalogShowPage(route: Route.CatalogShow, services: AppServices, navigator: Navigator, padding: PaddingValues) {
+    val browse = rememberWatchBrowse(services)
+    val page = load(route) { browse.show(route.id) }
+    if (page is Load.Done) return ShowBody(page.value.local, page.value.detail, services, navigator, padding)
+    LazyColumn(contentPadding = padding) {
+        item { PageBar(route.title, navigator) }
+        item { if (page is Load.Failed) Message(page.message) else Spinner() }
+    }
+}
+
+/** A show's page from the library's [show], TMDB's [detail], or both; only episodes on the device play. */
+@Composable
+private fun ShowBody(show: Show?, detail: ShowDetail?, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val library = services.library
-    val show = remember(route) { library.item(route.id) as? Show }
-    val seasons by remember(route) { library.seasonsOf(route.id) }.collectAsState(emptyList())
-    val episodes by remember(route) { library.episodesOf(route.id) }.collectAsState(emptyList())
+    val browse = rememberWatchBrowse(services)
+    val seasons by remember(show?.id) { show?.let { library.seasonsOf(it.id) } ?: flowOf(emptyList()) }.collectAsState(emptyList())
+    val episodes by remember(show?.id) { show?.let { library.episodesOf(it.id) } ?: flowOf(emptyList()) }.collectAsState(emptyList())
     val progress by remember { library.videoProgress() }.collectAsState(emptyMap())
-    var picked by rememberSaveable(route) { mutableStateOf<Int?>(null) }
+    var picked by rememberSaveable(show?.id, detail?.id) { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
     val c = AppTheme.colors
     val next = nextToWatch(episodes, progress)
+    val numbers = WatchBrowse.seasonNumbers(seasons.map { it.number } + episodes.map { it.seasonNumber }, detail)
     // Opens on the season of the episode Play would start.
-    val season = picked ?: next?.episode?.seasonNumber ?: (seasons.firstOrNull { it.number > 0 } ?: seasons.firstOrNull())?.number
+    val season = picked ?: next?.episode?.seasonNumber ?: (numbers.firstOrNull { it > 0 } ?: numbers.firstOrNull())
     val inSeason = episodes.filter { it.seasonNumber == season }
+    val seasonDetail = if (detail != null && season != null && detail.seasons.any { it.number == season }) {
+        (load(detail.id to season) { browse.season(detail.id, season) } as? Load.Done)?.value
+    } else {
+        null
+    }
+    val rows = WatchBrowse.seasonEntries(inSeason, seasonDetail)
+    val title = show?.title ?: detail?.title.orEmpty()
+    val year = show?.year ?: detail?.year
     LazyColumn(contentPadding = padding) {
-        item { PageBar(show?.title.orEmpty(), navigator) }
-        if (show == null) return@LazyColumn
-        item { Picture(show) }
+        item { PageBar(title, navigator) }
+        item { Picture(show?.posterUrl ?: detail?.posterUrl, show?.let(::wideArtwork) ?: detail?.backdropUrl, show?.artworkUrl) }
         item {
             Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text(show.year?.let { "${show.title} ($it)" } ?: show.title, style = AppTheme.type.display, color = c.text)
-                Text(
-                    "${plural(seasons.size, "season")} · ${plural(episodes.size, "episode")}",
-                    style = AppTheme.type.body, color = c.muted,
+                Text(year?.let { "$title ($it)" } ?: title, style = AppTheme.type.display, color = c.text)
+                val total = detail?.seasons?.filter { it.number > 0 }?.sumOf { it.episodeCount } ?: episodes.size
+                val counts = listOfNotNull(
+                    plural(numbers.count { it > 0 }.takeIf { it > 0 } ?: numbers.size, "season"),
+                    plural(total, "episode"),
+                    "${episodes.size} on this device".takeIf { detail != null && episodes.isNotEmpty() },
                 )
-                About(show)
+                Text(counts.joinToString(" · "), style = AppTheme.type.body, color = c.muted)
+                About(
+                    show?.overview ?: detail?.overview,
+                    show?.cast?.ifEmpty { null } ?: detail?.cast?.map { it.name }.orEmpty(),
+                    detail?.genres.orEmpty(),
+                )
                 if (next != null) {
                     Button(onClick = { navigator.playVideo(next.episode, next.startMs) }) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -141,37 +196,79 @@ private fun ShowPage(route: Route.Show, services: AppServices, navigator: Naviga
         if (season != null) {
             item {
                 SeasonBar(
-                    seasons.map { it.number }, season, inSeason,
+                    numbers, season, rows.size,
+                    gaps = if (seasonDetail == null) missingEpisodes(inSeason.map { it.episodeNumber }) else emptyList(),
                     allWatched = inSeason.isNotEmpty() && inSeason.all { progress[it.id]?.played == true },
                     onPick = { picked = it },
-                    onMarkAll = { watched ->
-                        scope.launch(Dispatchers.Default) { inSeason.forEach { library.setPlayed(it.id, watched, services.now()) } }
+                    onMarkAll = if (inSeason.isEmpty()) {
+                        null
+                    } else {
+                        { watched -> scope.launch(Dispatchers.Default) { inSeason.forEach { library.setPlayed(it.id, watched, services.now()) } } }
                     },
                 )
             }
         }
-        items(inSeason, key = { it.id.value }) { EpisodeRow(it, progress[it.id], services, navigator) }
+        items(rows, key = { "${season}:${it.number}:${it.local?.id?.value}" }) { row ->
+            val target = VideoTarget(detail?.id ?: show?.tmdbId, row.local, season, row.number)
+            val local = row.local
+            if (local != null) {
+                EpisodeRow(local, progress[local.id], target, services, navigator)
+            } else {
+                CatalogEpisodeRow(row, target, services)
+            }
+        }
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }
 }
 
-// TMDB's poster beside its backdrop when matched; the grabbed frame alone otherwise.
 @Composable
-private fun Picture(item: VideoItem) {
+private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, navigator: Navigator, padding: PaddingValues) {
+    val browse = rememberWatchBrowse(services)
+    val page = load(route) { browse.movie(route.id) }
+    val local = (page as? Load.Done)?.value?.local
+    if (local != null) return MoviePage(Route.Movie(local.id), services, navigator, padding)
+    val availability = availabilityOf(VideoTarget(route.id, null), rememberVideoResolver(services))
+    val c = AppTheme.colors
+    LazyColumn(contentPadding = padding) {
+        item { PageBar(route.title, navigator) }
+        when (page) {
+            Load.Loading -> item { Spinner() }
+            is Load.Failed -> item { Message(page.message) }
+            is Load.Done -> {
+                val d = page.value.detail
+                item { Picture(d.posterUrl, d.backdropUrl, null) }
+                item {
+                    Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Text(d.year?.let { "${d.title} ($it)" } ?: d.title, style = AppTheme.type.display, color = c.text)
+                        d.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.body, color = c.muted) }
+                        About(d.overview, d.cast.map { it.name }, d.genres)
+                        AvailabilityBadge(availability)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// TMDB's poster beside its backdrop when known; the grabbed frame alone otherwise.
+@Composable
+private fun Picture(posterUrl: String?, wideUrl: String?, frameUrl: String?) {
     Row(Modifier.padding(horizontal = Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        item.posterUrl?.let { Artwork(it, Modifier.width(96.dp).aspectRatio(2f / 3f), RoundedCornerShape(8.dp), fallback = item.artworkUrl) }
-        Artwork(
-            wideArtwork(item), Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)), fallback = item.artworkUrl,
-        )
+        posterUrl?.let { Artwork(it, Modifier.width(96.dp).aspectRatio(2f / 3f), RoundedCornerShape(8.dp), fallback = frameUrl) }
+        Artwork(wideUrl, Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)), fallback = frameUrl)
     }
 }
 
 @Composable
-private fun About(item: VideoItem) {
+private fun About(item: VideoItem) = About(item.overview, item.cast, emptyList())
+
+@Composable
+private fun About(overview: String?, cast: List<String>, genres: List<String>) {
     val c = AppTheme.colors
-    item.overview?.let { Text(it, style = AppTheme.type.body, color = c.text) }
-    if (item.cast.isNotEmpty()) {
-        Text("With ${item.cast.take(5).joinToString(", ")}", style = AppTheme.type.caption, color = c.muted)
+    if (genres.isNotEmpty()) Text(genres.joinToString(" · "), style = AppTheme.type.caption, color = c.muted)
+    overview?.let { Text(it, style = AppTheme.type.body, color = c.text) }
+    if (cast.isNotEmpty()) {
+        Text("With ${cast.take(5).joinToString(", ")}", style = AppTheme.type.caption, color = c.muted)
     }
 }
 
@@ -180,10 +277,11 @@ private fun About(item: VideoItem) {
 private fun SeasonBar(
     seasons: List<Int>,
     season: Int,
-    episodes: List<Episode>,
+    count: Int,
+    gaps: List<String>,
     allWatched: Boolean,
     onPick: (Int) -> Unit,
-    onMarkAll: (Boolean) -> Unit,
+    onMarkAll: ((Boolean) -> Unit)?,
 ) {
     val c = AppTheme.colors
     var open by remember { mutableStateOf(false) }
@@ -207,11 +305,12 @@ private fun SeasonBar(
                 }
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { onMarkAll(!allWatched) }) { Text(if (allWatched) "Mark unwatched" else "Mark season watched") }
+            if (onMarkAll != null) {
+                TextButton(onClick = { onMarkAll(!allWatched) }) { Text(if (allWatched) "Mark unwatched" else "Mark season watched") }
+            }
         }
-        val gaps = missingEpisodes(episodes.map { it.episodeNumber })
         Text(
-            (listOf(plural(episodes.size, "episode")) + gaps.map { "Missing $it" }).joinToString(" · "),
+            (listOf(plural(count, "episode")) + gaps.map { "Missing $it" }).joinToString(" · "),
             style = AppTheme.type.caption, color = c.muted, modifier = Modifier.padding(vertical = Space.xs),
         )
     }
@@ -224,8 +323,9 @@ private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 /** Frame, number and title, length, a progress bar, and a check when watched. Long-press toggles watched. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, services: AppServices, navigator: Navigator) {
+private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, target: VideoTarget, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
+    val availability = availabilityOf(target, rememberVideoResolver(services))
     val scope = rememberCoroutineScope()
     Row(
         Modifier.fillMaxWidth().combinedClickable(
@@ -252,9 +352,56 @@ private fun EpisodeRow(episode: Episode, saved: PlaybackProgress?, services: App
             )
             val facts = listOfNotNull(episode.durationMs?.let(::runtime), episode.quality?.resolution).joinToString(" · ")
             if (facts.isNotEmpty()) Text(facts, style = AppTheme.type.caption, color = c.muted)
+            AvailabilityBadge(availability)
         }
         if (saved?.played == true) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
     }
+}
+
+/** An episode only TMDB has: no Play until a source can be found for it. */
+@Composable
+private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, services: AppServices) {
+    val c = AppTheme.colors
+    val availability = availabilityOf(target, rememberVideoResolver(services))
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        Artwork(row.stillUrl, Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)))
+        Column(Modifier.weight(1f)) {
+            Text("${row.number}. ${row.title}", style = AppTheme.type.title, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            row.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.caption, color = c.muted) }
+            AvailabilityBadge(availability)
+        }
+    }
+}
+
+@Composable
+internal fun rememberVideoResolver(services: AppServices): VideoResolver =
+    services.videoResolver ?: remember(services) { LibraryVideoResolver(services.library) }
+
+/** What the resolver knows of [target], then what its pre-resolve finds. */
+@Composable
+private fun availabilityOf(target: VideoTarget, resolver: VideoResolver): VideoAvailability? {
+    var state by remember(target) { mutableStateOf<VideoAvailability?>(null) }
+    LaunchedEffect(target) {
+        state = withContext(Dispatchers.IO) { resolver.known(target) }
+        withContext(Dispatchers.IO) { resolver.preResolve(target) }?.let { state = it }
+    }
+    return state
+}
+
+/** The availability badge; nothing while unknown. */
+@Composable
+private fun AvailabilityBadge(availability: VideoAvailability?) {
+    val label = when (availability) {
+        VideoAvailability.Downloaded -> "Downloaded"
+        VideoAvailability.ReadyToStream -> "Ready to stream"
+        VideoAvailability.NotFound -> "Not found"
+        null -> return
+    }
+    Text(label, style = AppTheme.type.caption, color = AppTheme.colors.accentInk)
 }
 
 /** Play from the start, or Resume with Start over beside it. [onPlay] gets the start position. */

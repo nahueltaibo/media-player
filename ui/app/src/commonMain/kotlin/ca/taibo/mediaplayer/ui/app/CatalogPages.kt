@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A catalog call's outcome, for pages that load one thing. */
-private sealed interface Load<out T> {
+internal sealed interface Load<out T> {
     data object Loading : Load<Nothing>
 
     data class Done<T>(val value: T) : Load<T>
@@ -71,7 +71,7 @@ private sealed interface Load<out T> {
 }
 
 @Composable
-private fun <T> load(key: Any, block: () -> T): Load<T> {
+internal fun <T> load(key: Any, block: suspend () -> T): Load<T> {
     var state by remember(key) { mutableStateOf<Load<T>>(Load.Loading) }
     LaunchedEffect(key) {
         state = withContext(Dispatchers.IO) {
@@ -299,11 +299,11 @@ private fun badge(track: TrackAvailability?, album: AlbumAvailability): String? 
 }
 
 @Composable
-private fun Spinner() {
+internal fun Spinner() {
     Row(Modifier.fillMaxWidth().padding(Space.xl), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() }
 }
 
 @Composable
-private fun Message(text: String) {
+internal fun Message(text: String) {
     Text(text, style = AppTheme.type.body, color = AppTheme.colors.muted, modifier = Modifier.padding(Space.screen))
 }

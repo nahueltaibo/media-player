@@ -37,6 +37,7 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
+import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.streaming.TmdbAccess
 import ca.taibo.mediaplayer.streaming.VideoMatcher
 import ca.taibo.mediaplayer.ui.app.StreamingServices
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 /** Holds what outlives an activity: the library, the scanner and the player. */
 class MediaPlayerApp : Application(), LibraryHost {
@@ -77,6 +79,8 @@ class MediaPlayerApp : Application(), LibraryHost {
     /** The video catalog's key and catalog; matching runs whenever it has a key. */
     lateinit var tmdb: TmdbAccess
         private set
+    lateinit var subtitleLanguages: SubtitleLanguages
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +96,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         val privacy = PrivacySettings(library, secrets)
         val catalogDir = File(noBackupFilesDir, "catalog").absolutePath
         tmdb = TmdbAccess(secrets, BuildConfig.TMDB_API_KEY) { openVideoCatalog(it, catalogDir) }
+        val locale = Locale.getDefault()
+        subtitleLanguages = SubtitleLanguages(library, SubtitleLanguages.defaultsFor(locale.language, locale.country))
         VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }

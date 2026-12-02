@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
             videoSurface = { VideoSurface(app.video) },
             licences = { withContext(Dispatchers.IO) { readLicences() } },
             tmdb = app.tmdb,
+            subtitleLanguages = app.subtitleLanguages,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

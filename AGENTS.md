@@ -23,3 +23,10 @@ Pick the first device that works, in this order:
 Don't skip screenshots on the emulator. The UI still needs checking.
 
 The Galaxy S5 runs SDK 23, below the app's `minSdk` 26, so it can't run the app.
+
+## AI issue pipeline
+
+Issues labeled `ai` go to Claude through [ai-issue.yml](.github/workflows/ai-issue.yml). How it routes: [ai-tools setup](https://github.com/nahueltaibo/ai-tools/blob/main/docs/setup.md).
+
+- [ai-setup](.github/actions/ai-setup/action.yml) installs the toolchain for its build and fix jobs. When CI's toolchain changes (Java, NDK, Rust, FFmpeg cache), change it there too.
+- On the runner, no phone or emulator is reachable yet. QA screenshots the desktop app under Xvfb and says in the PR which Android criteria still need a check on the Poco F1.

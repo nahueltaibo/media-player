@@ -1,0 +1,27 @@
+# Hands issues labeled `ai` to Claude. Setup and routing: https://github.com/nahueltaibo/ai-tools/blob/main/docs/setup.md
+name: AI issue pipeline
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  ai:
+    uses: nahueltaibo/ai-tools/.github/workflows/ai-issue.yml@main
+    with:
+      runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Named, not inherit, so the repo's other secrets never reach the pipeline.
+    secrets:
+      AI_APP_ID: ${{ secrets.AI_APP_ID }}
+      AI_APP_PRIVATE_KEY: ${{ secrets.AI_APP_PRIVATE_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}

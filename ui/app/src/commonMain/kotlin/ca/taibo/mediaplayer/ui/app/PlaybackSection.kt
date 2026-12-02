@@ -1,10 +1,13 @@
 package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,7 +16,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import ca.taibo.mediaplayer.playback.AutoplayNext
 import ca.taibo.mediaplayer.streaming.SubtitleLanguages
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
@@ -21,16 +26,49 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Settings › Playback: the languages "Search online…" looks subtitles up in, in order. */
+/**
+ * Settings › Playback: whether an ending episode counts down into the next one, where videos
+ * play, and the languages "Search online…" looks subtitles up in, in order.
+ */
+@Composable
+internal fun PlaybackSection(autoplay: AutoplayNext?, languages: SubtitleLanguages?) {
+    val c = AppTheme.colors
+    Text("Playback", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
+    autoplay?.let { AutoplaySetting(it) }
+    languages?.let { SubtitleLanguageChoice(it) }
+}
+
+@Composable
+private fun AutoplaySetting(autoplay: AutoplayNext) {
+    val c = AppTheme.colors
+    var on by remember { mutableStateOf<Boolean?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { on = withContext(Dispatchers.IO) { autoplay.get() } }
+    val checked = on ?: return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Autoplay next episode", style = AppTheme.type.body, color = c.text)
+            Text(
+                "In an episode's last 30 seconds, a card counts down 10 seconds, then the next episode plays.",
+                style = AppTheme.type.caption,
+                color = c.muted,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = {
+            on = it
+            scope.launch(Dispatchers.IO) { autoplay.set(it) }
+        })
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PlaybackSection(languages: SubtitleLanguages) {
+private fun SubtitleLanguageChoice(languages: SubtitleLanguages) {
     val c = AppTheme.colors
     var chosen by remember { mutableStateOf<List<String>?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { chosen = withContext(Dispatchers.Default) { languages.get() } }
 
-    Text("Playback", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
     val list = chosen ?: return
     Text(
         "Subtitles found online are in " + list.joinToString(", ") { languageName(it) } + ", first ones first.",

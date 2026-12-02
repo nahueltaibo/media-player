@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.playback.AutoplayNext
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.Playable
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -169,7 +170,9 @@ internal fun SettingsSheet(
                 it.discovery?.let { d -> DiscoverySetting(d) }
                 PrivacySection(services, it)
             }
-            services.subtitleLanguages?.let { PlaybackSection(it) }
+            // Autoplay matters only where videos play.
+            val autoplay = remember(services) { services.video?.let { AutoplayNext(services.library) } }
+            if (autoplay != null || services.subtitleLanguages != null) PlaybackSection(autoplay, services.subtitleLanguages)
             services.tmdb?.let { TmdbSection(it) }
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))

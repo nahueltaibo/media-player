@@ -21,12 +21,15 @@ import ca.taibo.mediaplayer.player.VideoSession
 
 /**
  * The video's picture. Controls are drawn by the shared video screen, so the view shows none.
- * While it's on screen the activity turns landscape, hides the system bars and keeps the screen on.
+ * While it's on screen the activity turns landscape, hides the system bars and keeps the screen
+ * on, except while a cast device plays the video: then it shows no picture and the screen may sleep.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun VideoSurface(session: VideoSession) {
     val player by session.player.collectAsState()
+    val state by session.state.collectAsState()
+    val casting = state.castingTo != null
     val activity = LocalContext.current as Activity
     DisposableEffect(activity) {
         val window = activity.window
@@ -35,13 +38,18 @@ fun VideoSurface(session: VideoSession) {
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             bars.show(WindowInsetsCompat.Type.systemBars())
             activity.requestedOrientation = orientation
         }
     }
+    DisposableEffect(activity, casting) {
+        val window = activity.window
+        if (!casting) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    // The video screen draws "Playing on" over black instead.
+    if (casting) return
     AndroidView(
         factory = { context ->
             PlayerView(context).apply {

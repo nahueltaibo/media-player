@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
@@ -51,12 +52,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.cast.VideoCastState
 import ca.taibo.mediaplayer.engine.SubtitleHit
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.Playable
@@ -174,9 +177,32 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         },
     ) {
         services.videoSurface?.invoke(video)
-        if (state.buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        val castState = services.casting?.videoCast?.collectAsState()?.value
+        val castingTo = state.castingTo
+        val connecting = (castState as? VideoCastState.Connecting)?.device?.name
+        if (castingTo != null || connecting != null) {
+            // The picture is on the TV; here only where it plays.
+            Column(
+                Modifier.align(Alignment.Center).padding(Space.l),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                Icon(Icons.Filled.CastConnected, contentDescription = null, tint = Color.White, modifier = Modifier.size(56.dp))
+                Text(
+                    if (castingTo != null) "Playing on $castingTo" else "Connecting to $connecting…",
+                    color = Color.White, style = AppTheme.type.section, textAlign = TextAlign.Center,
+                )
+                if (castingTo != null && state.buffering) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
+            }
+        } else if (state.buffering) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        }
+        val castVideo = services.castVideo
+        val castButton: (@Composable () -> Unit)? = services.casting?.takeIf { castVideo != null }?.let { casting ->
+            { CastButton(casting, onPick = castVideo, tint = Color.White) }
+        }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, onTouch = { lastTouch++ }, onMenu = {
+            Controls(item, video, navigator, castButton, onTouch = { lastTouch++ }, onMenu = {
                 menu = true
                 lastTouch++
             })
@@ -217,6 +243,14 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             Text(
                 it, color = Color.White, style = AppTheme.type.body,
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f)).padding(Space.l),
+            )
+        }
+        // Passing messages, such as why a cast came back to the phone.
+        state.notice?.let {
+            Text(
+                it, color = Color.White, style = AppTheme.type.body, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 64.dp, start = Space.l, end = Space.l)
+                    .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.8f)).padding(Space.m),
             )
         }
     }
@@ -268,7 +302,14 @@ private fun NextEpisodeCard(
 }
 
 @Composable
-private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator, onTouch: () -> Unit, onMenu: () -> Unit) {
+private fun Controls(
+    item: Playable,
+    video: VideoPlayback,
+    navigator: Navigator,
+    castButton: (@Composable () -> Unit)?,
+    onTouch: () -> Unit,
+    onMenu: () -> Unit,
+) {
     val state by video.state.collectAsState()
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.durationMs ?: item.durationMs
@@ -281,6 +322,7 @@ private fun Controls(item: Playable, video: VideoPlayback, navigator: Navigator,
                 videoTitle(item), color = Color.White, style = AppTheme.type.section, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
+            castButton?.invoke()
             IconButton(onClick = onMenu) {
                 Icon(Icons.Filled.Subtitles, contentDescription = "Audio, subtitles and speed", tint = Color.White)
             }
@@ -344,13 +386,19 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
         }
         MenuSection("Audio")
         if (state.audioTracks.isEmpty()) MenuOption("Default", selected = true) {}
-        state.audioTracks.forEach { t -> MenuOption(t.label, t.selected) { video.selectAudio(t.id) } }
+        state.audioTracks.forEach { t -> MenuOption(t.label, t.selected, t.note) { video.selectAudio(t.id) } }
         MenuSection("Subtitles")
         MenuOption("Off", state.subtitleTracks.none { it.selected }) { video.selectSubtitle(null) }
-        state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected) { video.selectSubtitle(t.id) } }
+        state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected, t.note) { video.selectSubtitle(t.id) } }
         online?.let { SearchOnline(item, it, video) }
         MenuSection("Speed")
-        item.profile.speedChoices.forEach { s -> MenuOption(speedLabel(s), state.speed == s) { video.setSpeed(s) } }
+        val castingTo = state.castingTo
+        if (castingTo != null) {
+            // Cast devices play at normal speed only.
+            MenuOption(speedLabel(1f), selected = true, note = "$castingTo plays at normal speed", enabled = false) {}
+        } else {
+            item.profile.speedChoices.forEach { s -> MenuOption(speedLabel(s), state.speed == s) { video.setSpeed(s) } }
+        }
     }
 }
 
@@ -452,16 +500,20 @@ private fun MenuSection(title: String) {
     Text(title, color = Color.White.copy(alpha = 0.7f), style = AppTheme.type.label, modifier = Modifier.padding(top = Space.l, bottom = Space.xs))
 }
 
+/** One choice in the track menu; [note] says why it does nothing now, as while casting. */
 @Composable
-private fun MenuOption(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun MenuOption(label: String, selected: Boolean, note: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.s),
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(28.dp)) {
             if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = AppTheme.colors.accent)
         }
-        Text(label, color = Color.White, style = AppTheme.type.body)
+        Column {
+            Text(label, color = if (note == null) Color.White else Color.White.copy(alpha = 0.6f), style = AppTheme.type.body)
+            note?.let { Text(it, color = Color.White.copy(alpha = 0.6f), style = AppTheme.type.caption) }
+        }
     }
 }
 

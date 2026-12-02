@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,23 +39,28 @@ import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.cast.DeviceKind
+import ca.taibo.mediaplayer.cast.VideoCastState
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 
-/** Opens the device picker; shows when playback is on another device. */
+/**
+ * Opens the device picker; shows when playback is on another device. With [onPick] it picks for
+ * the open video, whose cast is apart from the music's; [tint] colours it over a picture.
+ */
 @Composable
-internal fun CastButton(casting: Casting) {
+internal fun CastButton(casting: Casting, onPick: ((CastDevice) -> Unit)? = null, tint: Color? = null) {
     val session by casting.session.collectAsState()
+    val video by casting.videoCast.collectAsState()
     var open by remember { mutableStateOf(false) }
-    val connected = session is CastSession.Connected
+    val connected = if (onPick != null) video is VideoCastState.Casting else session is CastSession.Connected
     IconButton(onClick = { open = true }) {
         Icon(
             if (connected) Icons.Filled.CastConnected else Icons.Filled.Cast,
             contentDescription = "Play on another device",
-            tint = if (connected) AppTheme.colors.accentInk else AppTheme.colors.text,
+            tint = if (connected) AppTheme.colors.accentInk else tint ?: AppTheme.colors.text,
         )
     }
-    if (open) CastSheet(casting, onDismiss = { open = false })
+    if (open) CastSheet(casting, onPick, onDismiss = { open = false })
 }
 
 /** The device playing now, for a caption under the track; null while playing here. */
@@ -68,13 +74,18 @@ internal fun castTarget(casting: Casting?): String? {
     }
 }
 
+/** The picker for music, or for the open video when [onPick] is given. One cast runs at a time. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CastSheet(casting: Casting, onDismiss: () -> Unit) {
+private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismiss: () -> Unit) {
     val c = AppTheme.colors
     val devices by casting.devices.collectAsState()
     val session by casting.session.collectAsState()
+    val video by casting.videoCast.collectAsState()
     val volume by casting.volume.collectAsState()
+    val forVideo = onPick != null
+    // A video on a device keeps music from casting until it stops.
+    val videoDevice = (video as? VideoCastState.Casting)?.device ?: (video as? VideoCastState.Connecting)?.device
     // Searching floods the network with discovery packets, so only while the picker is open.
     DisposableEffect(casting) {
         casting.startSearch()
@@ -86,16 +97,37 @@ private fun CastSheet(casting: Casting, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Text("Play on", style = AppTheme.type.section, color = c.text)
-            val here = session is CastSession.Local || session is CastSession.Lost
-            DeviceRow(Icons.Filled.PhoneAndroid, "This device", null, selected = here, busy = false) {
-                if (!here) casting.disconnect()
+            val here = if (forVideo) {
+                video is VideoCastState.Local || video is VideoCastState.Lost
+            } else {
+                session is CastSession.Local || session is CastSession.Lost
             }
+            DeviceRow(Icons.Filled.PhoneAndroid, "This device", null, selected = here, busy = false) {
+                if (here) return@DeviceRow
+                if (forVideo) casting.endVideo() else casting.disconnect()
+            }
+            val blocked = !forVideo && videoDevice != null
             devices.forEach { device ->
-                val selected = (session as? CastSession.Connected)?.device == device
-                val busy = (session as? CastSession.Connecting)?.device == device
-                DeviceRow(iconOf(device), device.name, describe(device), selected, busy) {
-                    if (!selected && !busy) casting.connect(device)
+                val selected = if (forVideo) {
+                    (video as? VideoCastState.Casting)?.device == device
+                } else {
+                    (session as? CastSession.Connected)?.device == device
                 }
+                val busy = if (forVideo) {
+                    (video as? VideoCastState.Connecting)?.device == device
+                } else {
+                    (session as? CastSession.Connecting)?.device == device
+                }
+                DeviceRow(iconOf(device), device.name, describe(device), selected, busy, enabled = !blocked) {
+                    if (selected || busy) return@DeviceRow
+                    if (onPick != null) onPick(device) else casting.connect(device)
+                }
+            }
+            if (blocked) {
+                Text(
+                    "A video is playing on ${videoDevice?.name}. Stop it from the video player to cast music.",
+                    style = AppTheme.type.caption, color = c.accentInk,
+                )
             }
             if (devices.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -103,11 +135,18 @@ private fun CastSheet(casting: Casting, onDismiss: () -> Unit) {
                     Text("Looking for devices on your network…", style = AppTheme.type.caption, color = c.muted)
                 }
             }
-            (session as? CastSession.Lost)?.let {
-                Text("Couldn't keep playing on ${it.device.name}: ${it.message}", style = AppTheme.type.caption, color = c.accentInk)
+            if (forVideo) {
+                (video as? VideoCastState.Lost)?.let {
+                    Text("Couldn't keep playing on ${it.device.name}: ${it.message}", style = AppTheme.type.caption, color = c.accentInk)
+                }
+            } else {
+                (session as? CastSession.Lost)?.let {
+                    Text("Couldn't keep playing on ${it.device.name}: ${it.message}", style = AppTheme.type.caption, color = c.accentInk)
+                }
             }
             val v = volume
-            if (session is CastSession.Connected && v != null) {
+            // The volume follows the music's device only; a video's is the TV remote's.
+            if (!forVideo && session is CastSession.Connected && v != null) {
                 // Sent once on release: every step of a drag would be a network call.
                 var dragging by remember { mutableStateOf<Float?>(null) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -125,7 +164,11 @@ private fun CastSheet(casting: Casting, onDismiss: () -> Unit) {
                 }
             }
             Text(
-                "While casting, this app serves your music to the device you pick over your local network.",
+                if (forVideo) {
+                    "While casting, this phone serves the video to the device you pick over your local network, so keep it on the same Wi-Fi."
+                } else {
+                    "While casting, this app serves your music to the device you pick over your local network."
+                },
                 style = AppTheme.type.caption,
                 color = c.muted,
             )
@@ -134,15 +177,28 @@ private fun CastSheet(casting: Casting, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun DeviceRow(icon: ImageVector, name: String, detail: String?, selected: Boolean, busy: Boolean, onClick: () -> Unit) {
+private fun DeviceRow(
+    icon: ImageVector,
+    name: String,
+    detail: String?,
+    selected: Boolean,
+    busy: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val c = AppTheme.colors
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.s),
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (selected) c.accentInk else c.text)
+        val ink = when {
+            selected -> c.accentInk
+            enabled -> c.text
+            else -> c.muted
+        }
+        Icon(icon, contentDescription = null, tint = ink)
         Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
-            Text(name, style = AppTheme.type.title, color = if (selected) c.accentInk else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = AppTheme.type.title, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             detail?.let { Text(it, style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         when {

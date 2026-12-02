@@ -83,6 +83,23 @@ class UpNextTest {
     }
 
     @Test
+    fun cancellingOrLeavingTheWindowStartsANewGeneration() {
+        val countdown = armed()
+        val first = countdown.generation
+        run(countdown, 80_000, 1_000)
+        assertEquals(first, countdown.generation)
+        countdown.cancel()
+        val cancelled = countdown.generation
+        assertTrue(cancelled != first)
+        // Seeking back out and into the window again: a Due captured before is void.
+        countdown.update(e1, true, true, at(10_000), clock)
+        assertTrue(countdown.generation != cancelled)
+        val again = countdown.generation
+        assertEquals(UpNext.Counting(10), countdown.update(e1, true, true, at(80_000), clock))
+        assertEquals(again, countdown.generation)
+    }
+
+    @Test
     fun withAutoplayOffTheButtonShowsInstead() {
         assertEquals(UpNext.Button, run(UpNextCountdown(), 75_000, 20_000, autoplay = false))
     }

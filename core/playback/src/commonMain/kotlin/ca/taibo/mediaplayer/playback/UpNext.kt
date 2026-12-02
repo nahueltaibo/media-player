@@ -47,6 +47,11 @@ class UpNextCountdown(
     private var countedMs = 0L
     private var lastAtMs: Long? = null
     private var armed = false
+    private var inWindow = false
+
+    /** Changes on [cancel] and on leaving the last 30 s: a [UpNext.Due] from an older generation is void. */
+    var generation = 0
+        private set
 
     /** True once [cancel] stopped this countdown; it then never says [UpNext.Due]. */
     var cancelled = false
@@ -55,6 +60,7 @@ class UpNextCountdown(
     /** Stops the countdown: the episode plays to its last frame and stays there. */
     fun cancel() {
         cancelled = true
+        generation++
     }
 
     /** Where things stand at [nowMs] for [item], [state] being the player's. */
@@ -63,6 +69,8 @@ class UpNextCountdown(
         val duration = state.durationMs ?: item.durationMs
         val nearEnd = state.ended || (duration != null && state.positionMs > 0 && duration - state.positionMs <= windowMs)
         if (!nearEnd) {
+            if (inWindow) generation++
+            inWindow = false
             // Position 0 is the player before it has seeked to where a resume starts.
             if (state.positionMs > 0) armed = true
             countedMs = 0
@@ -70,6 +78,7 @@ class UpNextCountdown(
             cancelled = false
             return UpNext.Hidden
         }
+        inWindow = true
         if (!autoplay || cancelled || !armed) return UpNext.Button
         // A pause holds the countdown.
         val last = lastAtMs

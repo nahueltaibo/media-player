@@ -100,7 +100,9 @@ class StreamFollower(
     private fun stepLocked(id: MediaId?, positionMs: Long, durationMs: Long?) {
         current = id
         // Looked up each time: a fallback or a finished download changes the source mid-track.
-        val now = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
+        val found = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
+        // Once its file is cached the player still reads the item through the engine, so its torrent stays.
+        val now = found ?: playing?.takeIf { it.id == id }
         if (now != playing) {
             if (now == null) {
                 streaming.stopPlayback()

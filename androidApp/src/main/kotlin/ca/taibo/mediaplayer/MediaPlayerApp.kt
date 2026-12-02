@@ -59,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -146,10 +147,12 @@ class MediaPlayerApp : Application(), LibraryHost {
         val publisher = TrackPublisher(sources, engine, { contentMedia(this, it) })
         casting = Casting(local, listOf(GoogleCastFinder(this, castScope), DlnaFinder(castScope)), publisher, castScope)
         player = casting.player
-        val torrentSubtitles = engine?.let { TorrentSubtitles(library, it, sources, log = { m -> Log.i("TorrentSubtitles", m) }) }
+        val torrentSubtitles = engine?.let {
+            TorrentSubtitles(library, it, sources, subtitleLanguages::get, log = { m -> Log.i("TorrentSubtitles", m) })
+        }
         video = VideoSession(
             this, library, player, casting, streamUri = sources::uri,
-            torrentSubtitles = { torrentSubtitles?.forVideo(it).orEmpty() },
+            torrentSubtitles = { torrentSubtitles?.forVideo(it) ?: emptyFlow() },
         )
         if (engine != null) {
             val cache = MediaCache(library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) })

@@ -8,10 +8,10 @@ import ca.taibo.mediaplayer.engine.TorrentInfo
 import ca.taibo.mediaplayer.engine.TorrentSubtitle
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.StreamSubtitle
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TorrentSubtitlesTest {
@@ -19,65 +19,119 @@ class TorrentSubtitlesTest {
     private val engine = FakeStreaming()
     private val files = FakeFiles()
     private val sources = SourceResolver(library, engine, files) { 1_000L }
-    private val subtitles = TorrentSubtitles(library, engine, sources)
+    private var languages = listOf("en")
+    private val subtitles = TorrentSubtitles(library, engine, sources, { languages })
     private val episode = TmdbIds.episode(1396, 1, 2)
     private val torrent = TorrentInfo(
         "hash1", "Show.S01E02.1080p",
-        listOf(
-            TorrentFileInfo(0, "Show.S01E02.1080p/Show.S01E02.1080p.mkv", 1_000_000_000, audio = false, video = true),
-            TorrentFileInfo(1, "Show.S01E02.1080p/Subs/2_English.srt", 50_000, audio = false, video = false),
-            TorrentFileInfo(2, "Show.S01E02.1080p/Subs/3_English.forced.srt", 2_000, audio = false, video = false),
-        ),
+        listOf(TorrentFileInfo(0, "Show.S01E02.1080p/Show.S01E02.1080p.mkv", 1_000_000_000, audio = false, video = true)),
     )
-    private val english = TorrentSubtitle(1, "Show.S01E02.1080p/Subs/2_English.srt", "en", forced = false, sdh = false)
-    private val forced = TorrentSubtitle(2, "Show.S01E02.1080p/Subs/3_English.forced.srt", "en", forced = true, sdh = false)
 
-    private fun streamed() {
+    private fun sub(index: Int, name: String, language: String?, forced: Boolean = false, sdh: Boolean = false) =
+        TorrentSubtitle(index, "Show.S01E02.1080p/Subs/$name", language, forced, sdh)
+
+    private val english = sub(1, "2_English.srt", "en")
+    private val forced = sub(2, "3_English.forced.srt", "en", forced = true)
+    private val french = sub(3, "4_French.srt", "fr")
+
+    private fun streamed(vararg files: TorrentSubtitle) {
         engine.torrentsByLink["magnet:show"] = torrent
-        engine.subtitleFiles["hash1" to 0] = listOf(english, forced)
+        engine.subtitleFiles["hash1" to 0] = files.toList()
         library.saveTorrent(StoredTorrent("hash1", "magnet:show", torrent.name), 1)
         library.addSource(episode, StoredSource(MediaSource.TorrentFile("hash1", 0), 1_000_000_000, pinned = false, addedAtMs = 1))
     }
 
     @Test
     fun aStreamedEpisodeGetsItsTorrentsSubtitlesLabelledByLanguageAndForced() = runTest {
-        streamed()
+        streamed(english, forced)
 
-        val got = subtitles.forVideo(episode)
+        val got = subtitles.forVideo(episode).toList()
 
         assertEquals(
             listOf(
-                StreamSubtitle("http://127.0.0.1:1/s/hash1/1", "torrent:${english.path}", "en", "Torrent", forced = false, vtt = false),
-                StreamSubtitle("http://127.0.0.1:1/s/hash1/2", "torrent:${forced.path}", "en", "Forced", forced = true, vtt = false),
+                listOf(
+                    StreamSubtitle("http://127.0.0.1:1/s/hash1/1", "torrent:${english.path}", "en", "Torrent", false, false, preferred = true),
+                    StreamSubtitle("http://127.0.0.1:1/s/hash1/2", "torrent:${forced.path}", "en", "Forced", true, false),
+                ),
             ),
             got,
         )
         assertTrue("hash1" in engine.added, "the torrent is added to fetch them")
+        assertEquals(1, engine.cancelledRequests.size, "the request is let go once done")
+    }
+
+    @Test
+    fun preferredLanguagesArriveBeforeTheRest() = runTest {
+        languages = listOf("fr", "en")
+        streamed(english, french)
+
+        val got = subtitles.forVideo(episode).toList().map { list -> list.map { it.language } }
+
+        assertEquals(listOf(listOf("fr", "en")), got, "both are preferred, French first")
+    }
+
+    @Test
+    fun withNoPreferredLanguageTheyAllComeTogetherAndNoneShows() = runTest {
+        languages = listOf("es")
+        streamed(english, french)
+
+        val got = subtitles.forVideo(episode).toList()
+
+        assertEquals(listOf(listOf("en", "fr")), got.map { l -> l.map { it.language } })
+        assertTrue(got.single().none { it.preferred })
     }
 
     @Test
     fun aSubtitleThatNeverDownloadsIsLeftOut() = runTest {
-        streamed()
+        streamed(english, forced)
         engine.stalledSubtitles += 1
 
-        assertEquals(listOf("Forced"), subtitles.forVideo(episode).map { it.label })
+        assertEquals(listOf(listOf("Forced")), subtitles.forVideo(episode).toList().map { l -> l.map { it.label } })
     }
 
     @Test
-    fun aVideoInTheUsersFoldersOrACachedOneWithoutItsTorrentGetsNone() = runTest {
-        streamed()
+    fun aStuckOtherLanguageDoesNotHoldBackThePreferredOne() = runTest {
+        streamed(english, french)
+        engine.stalledSubtitles += 3
+
+        assertEquals(listOf(listOf("en")), subtitles.forVideo(episode).toList().map { l -> l.map { it.language } })
+    }
+
+    @Test
+    fun aCachedVideoDoesNotAddItsTorrentBackForSubtitles() = runTest {
+        streamed(english)
         files.files["/cache/ep.mkv"] = 1
         library.addSource(episode, StoredSource(MediaSource.CachedFile("/cache/ep.mkv"), 1, pinned = false, addedAtMs = 2))
-        assertTrue(subtitles.forVideo(episode).isEmpty())
-        assertTrue(engine.added.isEmpty(), "a cached video doesn't add its torrent back for subtitles")
-        engine.open("magnet:show", 1)
-        assertEquals(2, subtitles.forVideo(episode).size)
 
+        assertTrue(subtitles.forVideo(episode).toList().isEmpty())
+        assertTrue(engine.added.isEmpty())
+
+        engine.open("magnet:show", 1)
+        assertEquals(1, subtitles.forVideo(episode).toList().single().size)
+    }
+
+    @Test
+    fun aVideoInTheUsersFoldersGetsNone() = runTest {
+        streamed(english)
         val local = TmdbIds.movie(603)
         library.addSource(local, StoredSource(MediaSource.UserFile("/videos/matrix.mkv"), 1, pinned = false, addedAtMs = 1))
         library.addSource(local, StoredSource(MediaSource.TorrentFile("hash1", 0), 1, pinned = false, addedAtMs = 1))
-        assertTrue(subtitles.forVideo(local).isEmpty())
-        assertFalse(subtitles.forVideo(TmdbIds.movie(1)).isNotEmpty())
+
+        assertTrue(subtitles.forVideo(local).toList().isEmpty())
+    }
+
+    @Test
+    fun aVideoWithNoTorrentGetsNone() = runTest {
+        assertTrue(subtitles.forVideo(TmdbIds.movie(1)).toList().isEmpty())
+    }
+
+    @Test
+    fun atMostEightAreFetched() = runTest {
+        streamed(*Array(20) { sub(it + 1, "$it.srt", "fr") })
+
+        subtitles.forVideo(episode).toList()
+
+        assertEquals(TorrentSubtitles.MAX_FILES, engine.subtitleCalls.size)
     }
 
     @Test
@@ -85,6 +139,23 @@ class TorrentSubtitlesTest {
         assertEquals("SDH", torrentSubtitleLabel(english.copy(sdh = true)))
         assertEquals("Forced, SDH", torrentSubtitleLabel(forced.copy(sdh = true)))
         assertEquals("commentary", torrentSubtitleLabel(english.copy(path = "Extras/commentary.srt", language = null)))
-        assertEquals("vtt", streamSubtitle(english, "u", vtt = true).let { if (it.vtt) "vtt" else "srt" })
+    }
+
+    @Test
+    fun sameLanguageFilesAreNumbered() {
+        val picked = pickSubtitles(listOf(english, sub(5, "5_English.srt", "en"), forced), listOf("en"))
+
+        assertEquals(listOf("Torrent 1", "Torrent 2", "Forced"), picked.map { it.label })
+        assertEquals(listOf(true, false, false), picked.map { it.preferred })
+    }
+
+    @Test
+    fun forcedAndPreferredComeBeforeOtherLanguages() {
+        val spanishForced = sub(6, "6_Spanish.forced.srt", "es", forced = true)
+        val sdh = sub(7, "7_English.SDH.srt", "en", sdh = true)
+        val picked = pickSubtitles(listOf(french, spanishForced, sdh, english), listOf("pt-br", "en"))
+
+        assertEquals(listOf(english, sdh, spanishForced, french), picked.map { it.file })
+        assertEquals(listOf(true, true, true, false), picked.map { it.wanted })
     }
 }

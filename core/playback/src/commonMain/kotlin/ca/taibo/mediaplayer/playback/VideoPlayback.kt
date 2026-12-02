@@ -8,9 +8,18 @@ data class MediaTrackOption(val id: String, val label: String, val language: Str
 
 /**
  * A subtitle file from the video's torrent, served at a loopback [url] that holds a secret token.
- * [id] names it apart from the URL; [language] is a code such as `en`; [label] shows in the track menu.
+ * [id] names it apart from the URL; [language] is a code such as `en`; [label] shows in the track
+ * menu. The [preferred] one, in the user's first subtitle language, shows unless they pick another.
  */
-data class StreamSubtitle(val url: String, val id: String, val language: String?, val label: String, val forced: Boolean, val vtt: Boolean) {
+data class StreamSubtitle(
+    val url: String,
+    val id: String,
+    val language: String?,
+    val label: String,
+    val forced: Boolean,
+    val vtt: Boolean,
+    val preferred: Boolean = false,
+) {
     override fun toString() = "StreamSubtitle($id, $language, $label)"
 }
 

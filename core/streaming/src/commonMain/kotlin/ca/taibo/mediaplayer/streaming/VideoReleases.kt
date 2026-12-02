@@ -39,10 +39,7 @@ object VideoReleases {
         Ranked(hit, null, quality + yearScore + seeds(hit) + size(hit.sizeBytes))
     }.let(::order)
 
-    /**
-     * The results holding episode [episode] of [season] of [show]: season packs first, then
-     * packs of several seasons, then the single episode; best first within each.
-     */
+    /** Results holding the episode: season packs, then multi-season packs, then the episode alone. */
     fun episodes(hits: List<TorrentHit>, show: String, showYear: Int?, season: Int, episode: Int): List<Ranked> =
         hits.mapNotNull { hit ->
             val text = clean(hit.title)
@@ -78,29 +75,46 @@ object VideoReleases {
         return null
     }
 
-    /**
-     * The file of each of [season]'s episodes in [info], by number. Handles `S01E02`, `1x02`
-     * and `Season 1/02.mkv` names; with two files for one episode, the larger plays.
-     */
+    /** Each of [season]'s episodes in [info] by number, from `S01E02`, `1x02` or `Season 1/02.mkv` names. */
     fun episodeFiles(info: TorrentInfo, season: Int): Map<Int, Int> {
         val found = mutableMapOf<Int, TorrentFileInfo>()
         for (file in videoFiles(info)) {
             // The torrent's name is the top folder: a pack named "Show.S01" numbers bare files.
             val name = parseVideoName("${info.name}/${file.path}")
-            val number = name.episode ?: continue
+            val first = name.episode ?: continue
             if (name.season != season) continue
-            val have = found[number]
-            if (have == null || file.sizeBytes > have.sizeBytes) found[number] = file
+            // A double episode such as S01E01E02 plays both numbers from the start of one file.
+            val second = DOUBLE.find(file.path.substringAfterLast('/'))?.groupValues?.get(1)?.toIntOrNull()
+            val last = second?.takeIf { it in first + 1..first + 3 } ?: first
+            for (number in first..last) {
+                val have = found[number]
+                if (have == null || file.sizeBytes > have.sizeBytes) found[number] = file
+            }
         }
         return found.mapValues { it.value.index }
     }
 
-    /** The movie in [info]: its largest video file. */
-    fun movieFile(info: TorrentInfo): Int? = videoFiles(info).maxByOrNull { it.sizeBytes }?.index
+    /** The largest file named as [title], else the largest if the rest are extras; null for an anthology. */
+    fun movieFile(info: TorrentInfo, title: String? = null, year: Int? = null): Int? {
+        val files = videoFiles(info).sortedByDescending { it.sizeBytes }
+        if (files.size <= 1 || title == null) return files.firstOrNull()?.index
+        val named = files.map { f ->
+            val name = parseVideoName(clean(f.path.substringAfterLast('/').substringBeforeLast('.')))
+            val found = name.year
+            f to if (year == null || found == null || abs(found - year) <= 1) fit(title, name.title) else 0
+        }.filter { it.second > 0 }.maxByOrNull { it.second }
+        if (named != null) return named.first.index
+        // Extras run far shorter than the feature; similar sizes mean an anthology.
+        return files[0].index.takeIf { files[0].sizeBytes >= 2 * files[1].sizeBytes }
+    }
 
-    /** The file of one episode in a torrent sold as that episode: by name, else the largest. */
-    fun episodeFile(info: TorrentInfo, season: Int, episode: Int): Int? =
-        episodeFiles(info, season)[episode] ?: movieFile(info)?.takeIf { videoFiles(info).size == 1 }
+    /** One episode in a torrent sold as that episode: by name, else a lone file named as no other episode. */
+    fun episodeFile(info: TorrentInfo, season: Int, episode: Int): Int? {
+        episodeFiles(info, season)[episode]?.let { return it }
+        val lone = videoFiles(info).singleOrNull() ?: return null
+        val name = parseVideoName(lone.path)
+        return lone.index.takeIf { name.season == null && name.episode == null }
+    }
 
     private fun videoFiles(info: TorrentInfo) = info.files.filter { f -> f.video && SAMPLE.find(f.path) == null }
 
@@ -171,6 +185,7 @@ object VideoReleases {
     private val SEASON = Regex("(?i)(?<![a-z0-9])(?:s(\\d{1,2})|season ?(\\d{1,2}))(?![0-9]|e\\d)")
     private val COMPLETE = Regex("(?i)(?<![a-z0-9])complete(?: series)?(?![a-z0-9])")
     private val BAD = Regex("(?i)(?<![a-z0-9])(cam|camrip|hdcam|ts|hdts|telesync|tc|telecine|scr|screener|dvdscr|trailer)(?![a-z0-9])")
+    private val DOUBLE = Regex("(?i)s\\d{1,2}[ ._-]?e\\d{1,3}[ ._-]?-?[ ._-]?e(\\d{1,3})(?![0-9])")
     private val SAMPLE = Regex("(?i)(?<![a-z0-9])sample(?![a-z0-9])")
     private val BRACKETED = Regex("[\\[(][^\\])]*[\\])]")
     private val YEAR_AT_END = Regex("(19|20)\\d\\d$")

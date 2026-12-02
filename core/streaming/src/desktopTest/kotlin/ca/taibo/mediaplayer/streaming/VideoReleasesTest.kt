@@ -138,6 +138,34 @@ class VideoReleasesTest {
     }
 
     @Test
+    fun aLoneFileNamedForAnotherEpisodeDoesntPlayThisOne() {
+        val wrong = info("Sherlock.Holmes.S01.720p", "Sherlock.Holmes.S01E05.mkv" to 400)
+        assertNull(VideoReleases.episodeFile(wrong, 1, 2))
+        assertEquals(0, VideoReleases.episodeFile(wrong, 1, 5))
+        assertEquals(0, VideoReleases.episodeFile(info("Sherlock Holmes S01E02", "video.mkv" to 400), 1, 2))
+    }
+
+    @Test
+    fun aDoubleEpisodeFileHoldsBothNumbers() {
+        val pack = info("Show.S01", "Show.S01E01E02.mkv" to 800, "Show.S01E03-E04.mkv" to 800, "Show.S01E05.mkv" to 400)
+        assertEquals(mapOf(1 to 0, 2 to 0, 3 to 1, 4 to 1, 5 to 2), VideoReleases.episodeFiles(pack, 1))
+    }
+
+    @Test
+    fun anAnthologyPlaysTheFileNamedForTheMovie() {
+        val box = info(
+            "Romero Collection",
+            "Martin (1978).mkv" to 1_500,
+            "Night of the Living Dead (1968).mkv" to 1_400,
+            "Dawn of the Dead (1978).mkv" to 1_450,
+        )
+        assertEquals(1, VideoReleases.movieFile(box, "Night of the Living Dead", 1968))
+        assertNull(VideoReleases.movieFile(box, "Day of the Dead", 1985))
+        val extras = info("Arrival", "feature.mkv" to 2_000, "Extras/Featurette.mkv" to 300)
+        assertEquals(0, VideoReleases.movieFile(extras, "Arrival", 2016))
+    }
+
+    @Test
     fun aMoviePlaysItsLargestVideoFileNotTheSample() {
         val movie = info("Arrival.2016.1080p", "Sample/arrival.sample.mkv" to 30, "Arrival.2016.1080p.mkv" to 2_000, "Extras/Featurette.mkv" to 300)
         assertEquals(1, VideoReleases.movieFile(movie))

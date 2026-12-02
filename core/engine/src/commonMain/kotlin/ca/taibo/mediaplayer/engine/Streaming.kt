@@ -103,6 +103,9 @@ interface Streaming {
 
     fun download(infoHash: String, file: Int)
 
+    /** Downloads the start and end of a file behind the one playing, so it starts at once when it plays next. */
+    fun prefetch(infoHash: String, file: Int)
+
     fun remove(infoHash: String)
 
     fun torrents(): List<String>

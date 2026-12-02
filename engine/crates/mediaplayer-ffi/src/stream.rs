@@ -555,6 +555,20 @@ impl Streamer {
         Ok(self.runtime.block_on(self.engine.download_file(id, file))?)
     }
 
+    /// Downloads the start and end of a file at background priority, so it starts at once when
+    /// it plays next. The file being played keeps priority.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn prefetch(&self, info_hash: String, file: u32) -> Result<(), StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        self.runtime
+            .block_on(self.engine.prefetch_file(id, Some(file)))?;
+        Ok(())
+    }
+
     /// Removes a torrent and deletes its downloaded pieces. Saved files the app moved away
     /// are kept.
     ///

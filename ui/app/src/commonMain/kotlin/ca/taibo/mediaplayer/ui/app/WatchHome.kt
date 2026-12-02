@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +56,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
+import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.CatalogItem
@@ -79,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -116,7 +120,18 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         if (query.isNotBlank()) delay(400)
         submitted = query.trim()
     }
-    val results = if (submitted.isNotEmpty()) load(submitted) { browse.search(submitted) } else null
+    val results by produceState<Load<WatchResults>?>(null, submitted) {
+        value = if (submitted.isEmpty()) null else Load.Loading
+        if (submitted.isEmpty()) return@produceState
+        try {
+            browse.search(submitted).flowOn(Dispatchers.IO).collect { value = Load.Done(it) }
+        } catch (_: CatalogSupersededException) {
+            // A newer search is already on its way; until it answers, the library's results stand.
+            (value as? Load.Done)?.let { value = Load.Done(it.value.copy(pending = false)) }
+        } catch (e: CatalogException) {
+            value = Load.Failed(e.message ?: "Something went wrong.")
+        }
+    }
     var trending by remember { mutableStateOf<List<WatchEntry>>(emptyList()) }
     LaunchedEffect(Unit) {
         trending = withContext(Dispatchers.IO) { runCatching { browse.trending() }.getOrDefault(emptyList()) }
@@ -125,8 +140,8 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     LazyColumn(contentPadding = padding) {
         item { ScreenHeader("Watch", onSettings) }
         item { SearchBox(query, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
-        if (results != null) {
-            searchResults(results, navigator)
+        results?.let {
+            searchResults(it, navigator)
             return@LazyColumn
         }
         if (scan is ScanState.Scanning) item { ScanProgress(scan as ScanState.Scanning) }
@@ -350,8 +365,9 @@ private fun LazyListScope.searchResults(results: Load<WatchResults>, navigator: 
         is Load.Failed -> item { Message(results.message) }
         is Load.Done -> {
             val found = results.value
-            if (found.entries.isEmpty()) item { Message("No movie or show by that name.") }
+            if (found.entries.isEmpty() && !found.pending) item { Message("No movie or show by that name.") }
             items(found.entries, key = { entryKey(it) }) { ResultRow(it, navigator) }
+            if (found.pending) item { Spinner() }
             found.catalogError?.let { item { Message("Showing your library only. $it") } }
         }
     }

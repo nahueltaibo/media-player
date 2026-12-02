@@ -19,7 +19,14 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Show
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -33,6 +40,7 @@ private fun hit(id: Long, kind: VideoKind, title: String, year: Int? = null) =
 private class Tmdb : VideoCatalog {
     var down = false
     var superseded = false
+    var hang: CountDownLatch? = null
     var trendingDown = mutableSetOf<VideoKind>()
     val results = mutableListOf<VideoHit>()
     val trends = mutableMapOf<VideoKind, List<VideoHit>>()
@@ -43,6 +51,7 @@ private class Tmdb : VideoCatalog {
     }
 
     override fun searchVideos(query: String): List<VideoHit> {
+        hang?.await()
         call()
         return results
     }
@@ -82,6 +91,9 @@ private class Tmdb : VideoCatalog {
     override fun externalIds(kind: VideoKind, id: Long) = ExternalIds(null, null)
 }
 
+/** The final results of a search. */
+private suspend fun WatchBrowse.searched(query: String) = search(query).last()
+
 class WatchBrowseTest {
     private val library = openMediaLibrary(null)
     private val tmdb = Tmdb()
@@ -112,7 +124,7 @@ class WatchBrowseTest {
             hit(1396, VideoKind.Movie, "Some Movie"),
         )
 
-        val results = browse.search("breaking bad")
+        val results = browse.searched("breaking bad")
 
         assertNull(results.catalogError)
         assertEquals(3, results.entries.size)
@@ -129,7 +141,7 @@ class WatchBrowseTest {
         localMovie("local:movie:x", "El Camino", 559969)
         tmdb.results += listOf(hit(1, VideoKind.Show, "Other"), hit(559969, VideoKind.Movie, "El Camino: A Breaking Bad Movie"))
 
-        val entries = browse.search("breaking bad").entries
+        val entries = browse.searched("breaking bad").entries
 
         assertEquals(MediaId("local:movie:x"), (entries[0] as WatchEntry.Local).item.id)
         assertIs<WatchEntry.Catalog>(entries[1])
@@ -141,15 +153,34 @@ class WatchBrowseTest {
         localMovie("local:movie:other", "Heat", null)
         tmdb.down = true
 
-        val offline = browse.search("breaking")
+        val offline = browse.searched("breaking")
 
         assertEquals(listOf("Breaking Bad"), offline.entries.map { it.title })
         assertTrue(offline.catalogError!!.contains("connection"))
 
         hasKey = false
-        val noKey = browse.search("breaking")
+        val noKey = browse.searched("breaking")
         assertEquals(listOf("Breaking Bad"), noKey.entries.map { it.title })
         assertNull(noKey.catalogError)
+    }
+
+    @Test
+    fun libraryResultsShowWhileTmdbHangs() = runBlocking<Unit> {
+        localShow("local:show:bb", "Breaking Bad", null)
+        tmdb.results += hit(1396, VideoKind.Show, "Breaking Bad", 2008)
+        tmdb.hang = CountDownLatch(1)
+        val seen = Channel<WatchResults>(Channel.UNLIMITED)
+        val search = launch(Dispatchers.IO) { browse.search("breaking").collect { seen.send(it) } }
+
+        val first = withTimeout(5_000) { seen.receive() }
+        assertTrue(first.pending)
+        assertEquals(listOf("Breaking Bad"), first.entries.map { it.title })
+
+        tmdb.hang!!.countDown()
+        val last = withTimeout(5_000) { seen.receive() }
+        assertEquals(false, last.pending)
+        assertIs<WatchEntry.Catalog>(last.entries.last())
+        search.join()
     }
 
     @Test
@@ -158,13 +189,13 @@ class WatchBrowseTest {
         library.upsert(Episode(MediaId("local:ep:1"), "Pilot", show.id, 1, 1, showTitle = "Breaking Bad"), 1)
         hasKey = false
 
-        assertEquals(listOf(show.id), browse.search("pilot").entries.map { (it as WatchEntry.Local).item.id })
+        assertEquals(listOf(show.id), browse.searched("pilot").entries.map { (it as WatchEntry.Local).item.id })
     }
 
     @Test
     fun aSupersededSearchIsNotAnError() {
         tmdb.superseded = true
-        assertFailsWith<CatalogSupersededException> { runBlocking { browse.search("breaking") } }
+        assertFailsWith<CatalogSupersededException> { runBlocking { browse.searched("breaking") } }
     }
 
     @Test

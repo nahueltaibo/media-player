@@ -17,7 +17,9 @@ import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.VideoItem
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 
 /** A movie or show in Watch search or Trending. */
 sealed interface WatchEntry {
@@ -40,8 +42,11 @@ sealed interface WatchEntry {
     }
 }
 
-/** Search results; [catalogError] says why TMDB's are missing, null when it answered or wasn't asked. */
-data class WatchResults(val entries: List<WatchEntry>, val catalogError: String? = null)
+/**
+ * Search results. [pending] while TMDB hasn't answered yet; [catalogError] says why its results
+ * are missing, null when it answered or wasn't asked.
+ */
+data class WatchResults(val entries: List<WatchEntry>, val catalogError: String? = null, val pending: Boolean = false)
 
 /** A catalog movie's page, with the library's copy when it has one. */
 data class CatalogMoviePage(val detail: MovieDetail, val local: Movie?)
@@ -73,12 +78,17 @@ class WatchBrowse(
     private val catalog: () -> VideoCatalog?,
 ) {
     /**
-     * Library movies and shows matching [query], then TMDB's that aren't in the library.
-     * Throws [CatalogSupersededException] when a newer search replaced this one.
+     * Library movies and shows matching [query] at once, then with TMDB's added once it answers.
+     * Fails with [CatalogSupersededException] when a newer search replaced this one.
      */
-    suspend fun search(query: String): WatchResults {
+    fun search(query: String): Flow<WatchResults> = flow {
         val local = localMatches(query)
-        val tmdb = catalog() ?: return WatchResults(local)
+        val tmdb = catalog()
+        if (tmdb == null) {
+            emit(WatchResults(local))
+            return@flow
+        }
+        emit(WatchResults(local, pending = true))
         val hits = try {
             tmdb.searchVideos(query)
         } catch (e: CatalogSupersededException) {
@@ -86,9 +96,10 @@ class WatchBrowse(
         } catch (_: CatalogRefusedException) {
             emptyList()
         } catch (e: CatalogException) {
-            return WatchResults(local, e.message ?: "TMDB can't be reached.")
+            emit(WatchResults(local, e.message ?: "TMDB can't be reached."))
+            return@flow
         }
-        return WatchResults(merge(local, hits, libraryByTmdb()))
+        emit(WatchResults(merge(local, hits, libraryByTmdb())))
     }
 
     /**

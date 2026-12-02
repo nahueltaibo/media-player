@@ -172,15 +172,17 @@ class WatchBrowseTest {
     fun libraryResultsShowWhileTmdbHangs() = runBlocking<Unit> {
         localShow("local:show:bb", "Breaking Bad", null)
         tmdb.results += hit(1396, VideoKind.Show, "Breaking Bad", 2008)
-        tmdb.hang = CountDownLatch(1)
+        val hang = CountDownLatch(1)
+        tmdb.hang = hang
         val seen = Channel<WatchResults>(Channel.UNLIMITED)
         val search = launch(Dispatchers.IO) { browse.search("breaking").collect { seen.send(it) } }
-
-        val first = withTimeout(5_000) { seen.receive() }
-        assertTrue(first.pending)
-        assertEquals(listOf("Breaking Bad"), first.entries.map { it.title })
-
-        tmdb.hang!!.countDown()
+        try {
+            val first = withTimeout(5_000) { seen.receive() }
+            assertTrue(first.pending)
+            assertEquals(listOf("Breaking Bad"), first.entries.map { it.title })
+        } finally {
+            hang.countDown()
+        }
         val last = withTimeout(5_000) { seen.receive() }
         assertEquals(false, last.pending)
         assertIs<WatchEntry.Catalog>(last.entries.last())

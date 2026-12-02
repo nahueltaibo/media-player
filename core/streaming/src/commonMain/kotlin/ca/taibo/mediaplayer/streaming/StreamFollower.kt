@@ -6,8 +6,10 @@ import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 
 /**
@@ -40,6 +43,9 @@ class StreamFollower(
     private val lock = Mutex()
     private var playing: Pending? = null
     private var prefetched: Pending? = null
+
+    // What played when [prefetched] was asked for: anything else opening ends the prefetch.
+    private var prefetchedFor: MediaId? = null
 
     // What plays, streamed or from a file: eviction must never delete it mid-play.
     @Volatile
@@ -119,6 +125,10 @@ class StreamFollower(
 
     private fun stepLocked(id: MediaId?, positionMs: Long, durationMs: Long?) {
         current = id
+        prefetched?.let { p ->
+            // Playing it takes over: its full download follows below.
+            if (p.id == id) clearPrefetch(stop = false) else if (id != prefetchedFor) clearPrefetch(stop = true)
+        }
         // Looked up each time: a fallback or a finished download changes the source mid-track.
         val found = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
         // Once its file is cached the player still reads the item through the engine, so its torrent stays.
@@ -190,21 +200,48 @@ class StreamFollower(
 
     /**
      * Downloads the start and end of [id]'s file behind what plays, so it starts at once when it
-     * plays next; its torrent stays meanwhile. False when it doesn't stream or the engine refused.
+     * plays next. Its torrent stays until [id] plays, something else opens or [releasePrefetch].
+     * False when it doesn't stream or the engine refused.
      */
     suspend fun prefetch(id: MediaId): Boolean {
-        val stream = sources.playable(id) as? Playable.Stream ?: return false
-        val started = runCatching {
+        val stream = try {
+            val stream = sources.playable(id) as? Playable.Stream ?: return false
             sources.ensureAdded(stream.infoHash)
             streaming.prefetch(stream.infoHash, stream.file)
-        }.isSuccess
-        if (started) lock.withLock { prefetched = Pending(id, stream) }
-        log(if (started) "Prefetching the start of $id" else "Couldn't prefetch $id")
-        return started
+            stream
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("Couldn't prefetch $id: ${e.message}")
+            return false
+        }
+        // The engine has started: forgetting it now would leave its torrent unprotected.
+        withContext(NonCancellable) {
+            lock.withLock {
+                if (prefetched?.id != id) clearPrefetch(stop = true)
+                prefetched = Pending(id, stream)
+                prefetchedFor = current
+            }
+        }
+        log("Prefetching the start of $id")
+        return true
+    }
+
+    /** Ends a [prefetch], as when the player closes before the next item plays. */
+    suspend fun releasePrefetch() = lock.withLock { clearPrefetch(stop = true) }
+
+    private fun clearPrefetch(stop: Boolean) {
+        val p = prefetched ?: return
+        prefetched = null
+        prefetchedFor = null
+        // A full download of the same file must go on.
+        if (stop && p.id !in pending) runCatching { streaming.stopPrefetch(p.stream.infoHash, p.stream.file) }
     }
 
     /** Moves every streamed file that has finished into the cache. */
     suspend fun collect() = lock.withLock {
+        // Cached or moved to another torrent: nothing is left to prefetch.
+        prefetched?.let { p -> if (sources.playable(p.id) != p.stream) clearPrefetch(stop = true) }
         val done = mutableListOf<MediaId>()
         var admitted = false
         for ((id, p) in pending) {

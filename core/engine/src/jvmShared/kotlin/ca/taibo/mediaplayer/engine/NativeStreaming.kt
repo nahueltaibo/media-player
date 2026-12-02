@@ -35,6 +35,15 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
 
     override fun play(infoHash: String, file: Int) = call { streamer.play(infoHash, file.toUInt()) }
 
+    override fun subtitles(infoHash: String, file: Int) = call {
+        streamer.subtitles(infoHash, file.toUInt()).map { TorrentSubtitle(it.index.toInt(), it.path, it.language, it.forced, it.sdh) }
+    }
+
+    override fun subtitleUrl(infoHash: String, file: Int, timeoutSecs: Int) = call {
+        val served = streamer.subtitleUrl(infoHash, file.toUInt(), timeoutSecs.coerceAtLeast(0).toUInt())
+        SubtitleStream(served.url, served.vtt)
+    }
+
     override fun reportPosition(positionMs: Long, durationMs: Long?) =
         streamer.reportPosition(positionMs.coerceAtLeast(0).toULong(), durationMs?.coerceAtLeast(0)?.toULong())
 

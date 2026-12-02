@@ -6,6 +6,14 @@ import kotlinx.coroutines.flow.StateFlow
 /** An audio or subtitle track the user can pick. [language] is a code such as `en`, if known. */
 data class MediaTrackOption(val id: String, val label: String, val language: String?, val selected: Boolean)
 
+/**
+ * A subtitle file from the video's torrent, served at a loopback [url] that holds a secret token.
+ * [id] names it apart from the URL; [language] is a code such as `en`; [label] shows in the track menu.
+ */
+data class StreamSubtitle(val url: String, val id: String, val language: String?, val label: String, val forced: Boolean, val vtt: Boolean) {
+    override fun toString() = "StreamSubtitle($id, $language, $label)"
+}
+
 /** What the video player is doing. [item] is a movie or an episode, or null when closed. */
 data class VideoState(
     val item: Playable? = null,

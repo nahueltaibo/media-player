@@ -30,12 +30,14 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +61,8 @@ class VideoSession(
     private val casting: Casting?,
     /** Where a video with no file of the user's plays from: a cached file or a stream URL. Blocks. */
     private val streamUri: (MediaId) -> String? = { null },
+    /** The subtitle files the video's torrent holds for it; suspends while they download. */
+    private val torrentSubtitles: suspend (MediaId) -> List<StreamSubtitle> = { emptyList() },
 ) : VideoPlayback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(VideoState())
@@ -80,19 +84,24 @@ class VideoSession(
     // A subtitle file to select once the reloaded item lists its track.
     private var pendingSubtitle: String? = null
 
+    private var streamed: List<StreamSubtitle> = emptyList()
+
     override fun play(item: Playable, startMs: Long) {
         playJob?.cancel()
         playJob = scope.launch {
             stopMusic()
             val started = SystemClock.elapsedRealtime()
+            val fromTorrent = async { runCatching { torrentSubtitles(item.id) }.getOrDefault(emptyList()) }
             val (file, subtitles) = playableSources(item)
             release()
             this@VideoSession.item = item
             error = null
             if (file == null) {
+                fromTorrent.cancel()
                 _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
                 return@launch
             }
+            if (fromTorrent.isCompleted) streamed = fromTorrent.await()
             val media = mediaItem(item, file, subtitles, shown = null)
             val exo = playerBuilder()
                 .setAudioAttributes(movieAudio, true)
@@ -120,6 +129,15 @@ class VideoSession(
             exo.play()
             _player.value = exo
             refresh()
+            if (streamed.isEmpty()) {
+                val later = fromTorrent.await()
+                // Media3 takes subtitle files only with the item, so it reloads where it is.
+                if (later.isNotEmpty() && _player.value === exo) {
+                    streamed = later
+                    exo.setMediaItem(mediaItem(item, file, subtitles, shown = pendingSubtitle), exo.currentPosition)
+                    exo.prepare()
+                }
+            }
         }
     }
 
@@ -191,6 +209,7 @@ class VideoSession(
 
     private fun release() {
         pendingSubtitle = null
+        streamed = emptyList()
         ticker?.cancel()
         _player.value?.release()
         _player.value = null
@@ -263,8 +282,18 @@ class VideoSession(
 
     private fun mediaItem(item: Playable, file: String, subtitles: List<MediaSource.Subtitle>, shown: String?): MediaItem {
         return MediaItem.Builder().setUri(uriOf(file)).setMediaId(item.id.value)
-            .setSubtitleConfigurations(subtitles.map { subtitleOf(it, it.path == shown) }).build()
+            .setSubtitleConfigurations(subtitles.map { subtitleOf(it, it.path == shown) } + streamed.map(::subtitleOf)).build()
     }
+
+    private fun subtitleOf(s: StreamSubtitle): MediaItem.SubtitleConfiguration =
+        MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
+            .setId(s.id)
+            .setMimeType(if (s.vtt) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage(s.language)
+            .setLabel(s.label)
+            // Media3 then shows a forced track on its own when its language matches the audio's.
+            .setSelectionFlags(if (s.forced) C.SELECTION_FLAG_FORCED else 0)
+            .build()
 
     private fun subtitleOf(s: MediaSource.Subtitle, shown: Boolean): MediaItem.SubtitleConfiguration =
         MediaItem.SubtitleConfiguration.Builder(uriOf(s.path))

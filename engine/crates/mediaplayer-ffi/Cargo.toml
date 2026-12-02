@@ -15,6 +15,7 @@ name = "mediaplayer_ffi"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+encoding_rs.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
 serde.workspace = true

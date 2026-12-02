@@ -79,60 +79,84 @@ pub(crate) fn player_text(path: &str, bytes: &[u8]) -> Option<(String, bool)> {
     }
 }
 
-/// UTF-8 or UTF-16 with a byte order mark, else UTF-8, else Latin-1, as older subtitle files are.
+/// UTF-8 or UTF-16, with or without a byte order mark, else Windows-1252, as older subtitle
+/// files are.
 fn decode(bytes: &[u8]) -> String {
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        return String::from_utf8_lossy(rest).into_owned();
+    if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
+        return encoding
+            .decode_without_bom_handling(&bytes[bom..])
+            .0
+            .into_owned();
     }
-    let utf16 = |rest: &[u8], le: bool| {
-        let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|c| {
-                if le {
-                    u16::from_le_bytes([c[0], c[1]])
-                } else {
-                    u16::from_be_bytes([c[0], c[1]])
-                }
-            })
-            .collect();
-        String::from_utf16_lossy(&units)
-    };
-    if let Some(rest) = bytes.strip_prefix(b"\xFF\xFE") {
-        return utf16(rest, true);
-    }
-    if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
-        return utf16(rest, false);
+    if let Some(encoding) = bomless_utf16(bytes) {
+        return encoding.decode_without_bom_handling(bytes).0.into_owned();
     }
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
-        Err(_) => bytes.iter().map(|b| char::from(*b)).collect(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
     }
 }
 
+/// UTF-16 without a byte order mark: text in Latin script leaves every other byte zero.
+fn bomless_utf16(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let sample = &bytes[..bytes.len().min(4096) & !1];
+    if sample.len() < 4 {
+        return None;
+    }
+    let pairs = sample.len() / 2;
+    let zeros = |offset: usize| {
+        sample
+            .iter()
+            .skip(offset)
+            .step_by(2)
+            .filter(|b| **b == 0)
+            .count()
+    };
+    let (even, odd) = (zeros(0), zeros(1));
+    if odd * 10 >= pairs * 4 && even * 10 < pairs {
+        Some(encoding_rs::UTF_16LE)
+    } else if even * 10 >= pairs * 4 && odd * 10 < pairs {
+        Some(encoding_rs::UTF_16BE)
+    } else {
+        None
+    }
+}
+
+/// The event fields of ASS and SSA files that leave out their `Format:` line.
+const DEFAULT_FORMAT: &str =
+    "Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text";
+
 /// The dialogue of an `.ass` or `.ssa` file as SRT, sorted by start time, without styling.
 fn ass_to_srt(text: &str) -> Option<String> {
-    let mut in_events = false;
-    let mut format: Option<Vec<String>> = None;
+    let fields = |line: &str| -> Vec<String> {
+        line.split(',')
+            .map(|f| f.trim().to_ascii_lowercase())
+            .collect()
+    };
+    let mut section = String::new();
+    let mut wrap_style = 0;
+    let mut format = fields(DEFAULT_FORMAT);
     let mut cues: Vec<(u64, u64, String)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            in_events = line.eq_ignore_ascii_case("[events]");
+            section = line.to_ascii_lowercase();
             continue;
         }
-        if !in_events {
+        if section == "[script info]" {
+            if let Some(style) = line.strip_prefix("WrapStyle:") {
+                wrap_style = style.trim().parse().unwrap_or(0);
+            }
             continue;
         }
-        if let Some(fields) = line.strip_prefix("Format:") {
-            format = Some(
-                fields
-                    .split(',')
-                    .map(|f| f.trim().to_ascii_lowercase())
-                    .collect(),
-            );
+        if section != "[events]" {
             continue;
         }
-        let (Some(dialogue), Some(format)) = (line.strip_prefix("Dialogue:"), &format) else {
+        if let Some(names) = line.strip_prefix("Format:") {
+            format = fields(names);
+            continue;
+        }
+        let Some(dialogue) = line.strip_prefix("Dialogue:") else {
             continue;
         };
         let values: Vec<&str> = dialogue.splitn(format.len(), ',').collect();
@@ -150,7 +174,7 @@ fn ass_to_srt(text: &str) -> Option<String> {
         ) else {
             continue;
         };
-        if let Some(cue) = ass_text(raw).filter(|_| end > start) {
+        if let Some(cue) = ass_text(raw, wrap_style == 2).filter(|_| end > start) {
             cues.push((start, end, cue));
         }
     }
@@ -171,15 +195,18 @@ fn ass_to_srt(text: &str) -> Option<String> {
     Some(srt)
 }
 
-/// `H:MM:SS.cc` in milliseconds.
+/// `H:MM:SS.cc` in milliseconds; the fraction may have any number of digits.
 fn ass_time(value: &str) -> Option<u64> {
     let mut parts = value.split(':');
     let (h, m, s) = (parts.next()?, parts.next()?, parts.next()?);
-    let (secs, centis) = s.split_once('.').unwrap_or((s, "0"));
-    let centis: u64 = format!("{centis:0<2}").get(..2)?.parse().ok()?;
+    let (secs, fraction) = s.split_once('.').unwrap_or((s, ""));
+    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let millis: u64 = format!("{fraction:0<3}").get(..3)?.parse().ok()?;
     let total =
         h.parse::<u64>().ok()? * 3_600 + m.parse::<u64>().ok()? * 60 + secs.parse::<u64>().ok()?;
-    Some(total * 1_000 + centis * 10)
+    Some(total * 1_000 + millis)
 }
 
 fn srt_time(ms: u64) -> String {
@@ -192,16 +219,16 @@ fn srt_time(ms: u64) -> String {
     )
 }
 
-/// A dialogue line's text without override tags; `None` for drawings and empty lines.
-fn ass_text(raw: &str) -> Option<String> {
+/// A dialogue line's text without override tags; `None` for drawings and empty lines. `\n`
+/// breaks the line only when `hard_breaks` (wrap style 2). An unclosed `{` is kept as text.
+fn ass_text(raw: &str, hard_breaks: bool) -> Option<String> {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
         let Some(close) = rest[open..].find('}') else {
-            rest = "";
             break;
         };
+        out.push_str(&rest[..open]);
         let tags = &rest[open + 1..open + close];
         // `\p1` and up draw shapes; their "text" is vector commands.
         if tags.split('\\').any(|t| {
@@ -213,14 +240,18 @@ fn ass_text(raw: &str) -> Option<String> {
         rest = &rest[open + close + 1..];
     }
     out.push_str(rest);
+    // The SRT parser reads `<`, `>` and `&` as HTML.
     let text = out
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
         .replace("\\N", "\n")
-        .replace("\\n", "\n")
-        .replace("\\h", " ");
+        .replace("\\n", if hard_breaks { "\n" } else { " " })
+        .replace("\\h", "\u{a0}");
     let text = text
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .map(|l| l.trim_matches(' '))
+        .filter(|l| !l.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n");
     (!text.is_empty()).then_some(text)
@@ -324,9 +355,11 @@ mod tests {
         );
         let (vtt, is_vtt) = player_text("a.VTT", b"\xEF\xBB\xBFWEBVTT\n").unwrap();
         assert_eq!((vtt.as_str(), is_vtt), ("WEBVTT\n", true));
-        // Latin-1, as many older SubRip files are.
-        assert_eq!(player_text("a.srt", b"caf\xE9").unwrap().0, "café");
+        // Windows-1252, as many older SRT files are: `’` is 0x92 there, not in Latin-1.
+        assert_eq!(player_text("a.srt", b"caf\xE9 \x92").unwrap().0, "café ’");
         assert_eq!(player_text("a.srt", b"\xFF\xFEh\0i\0").unwrap().0, "hi");
+        assert_eq!(player_text("a.srt", b"h\0i\0!\0\n\0").unwrap().0, "hi!\n");
+        assert_eq!(player_text("a.srt", b"\0h\0i\0!\0\n").unwrap().0, "hi!\n");
     }
 
     #[test]
@@ -349,9 +382,46 @@ mod tests {
     #[test]
     fn ass_without_dialogue_has_nothing_to_show() {
         assert_eq!(player_text("a.ssa", b"[Script Info]\nTitle: x\n"), None);
-        assert_eq!(ass_time("1:02:03.4"), Some(3_723_400));
-        assert_eq!(ass_time("bad"), None);
         assert_eq!(srt_time(3_723_400), "01:02:03,400");
+    }
+
+    #[test]
+    fn ass_times_take_any_number_of_fraction_digits() {
+        assert_eq!(ass_time("1:02:03.4"), Some(3_723_400));
+        assert_eq!(ass_time("0:00:01.25"), Some(1_250));
+        assert_eq!(ass_time("0:00:01.234"), Some(1_234));
+        assert_eq!(ass_time("0:00:01"), Some(1_000));
+        assert_eq!(ass_time("0:00:01.x"), None);
+        assert_eq!(ass_time("bad"), None);
+    }
+
+    #[test]
+    fn ass_without_a_format_line_uses_the_standard_fields() {
+        let ass = "[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\r\n";
+        assert_eq!(
+            player_text("a.ass", ass.as_bytes()).unwrap().0,
+            "1\n00:00:01,000 --> 00:00:02,000\nHi\n\n"
+        );
+    }
+
+    #[test]
+    fn ass_breaks_spaces_and_markup() {
+        let line = |text: &str| ass_text(text, false).unwrap();
+        assert_eq!(line("soft\\nbreak\\Nhard"), "soft break\nhard");
+        assert_eq!(ass_text("soft\\nbreak", true).unwrap(), "soft\nbreak");
+        assert_eq!(line("a\\hb"), "a\u{a0}b");
+        assert_eq!(line("<i>&</i>"), "&lt;i&gt;&amp;&lt;/i&gt;");
+        assert_eq!(line("open {brace"), "open {brace");
+        assert_eq!(line("{\\b1}bold{\\b0} {unclosed"), "bold {unclosed");
+        assert_eq!(ass_text("{\\an8}  ", false), None);
+        let wrapped = "[Script Info]\nWrapStyle: 2\n[Events]\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\\nb\n";
+        assert!(
+            player_text("a.ass", wrapped.as_bytes())
+                .unwrap()
+                .0
+                .contains("a\nb")
+        );
     }
 
     #[test]

@@ -31,9 +31,13 @@ fun nextToWatch(episodes: List<Episode>, progress: Map<MediaId, PlaybackProgress
     return NextEpisode(after ?: ordered.firstOrNull { it in candidates } ?: ordered.first(), 0)
 }
 
-/** The episode after [current] in [episodes], crossing into the next season. */
+/**
+ * The episode after [current] in [episodes], crossing into the next season. Specials (season 0)
+ * lead only to other specials, and regular seasons never lead into them.
+ */
 fun episodeAfter(episodes: List<Episode>, current: Episode): Episode? =
     episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        .filter { (it.seasonNumber == 0) == (current.seasonNumber == 0) }
         .firstOrNull { it.seasonNumber > current.seasonNumber || (it.seasonNumber == current.seasonNumber && it.episodeNumber > current.episodeNumber) }
 
 /** Episode numbers missing from 1 to the highest in [numbers], as "E3" or "E5–E7" ranges. */

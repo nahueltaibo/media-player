@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
@@ -29,13 +31,16 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,13 +60,16 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.engine.SubtitleHit
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.Playable
+import ca.taibo.mediaplayer.model.PlaybackProfile
 import ca.taibo.mediaplayer.model.profile
+import ca.taibo.mediaplayer.playback.AutoplayNext
+import ca.taibo.mediaplayer.playback.PrefetchTrigger
+import ca.taibo.mediaplayer.playback.UpNext
+import ca.taibo.mediaplayer.playback.UpNextCountdown
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
-import ca.taibo.mediaplayer.playback.episodeAfter
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
-import ca.taibo.mediaplayer.streaming.TmdbIds
-import ca.taibo.mediaplayer.streaming.VideoAvailability
+import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException
@@ -83,15 +92,62 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
+    val episodes = services.nextEpisodes ?: remember(services) { NextEpisodes(services.library, today = { services.now() / DAY_MS }) }
     var next by remember(item) { mutableStateOf<Episode?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(item) {
-        if (item is Episode) {
-            next = withContext(Dispatchers.IO) { episodeAfter(services.library.episodesOf(item.showId).first(), item) ?: streamedAfter(item, services) }
+        if (item is Episode) next = withContext(Dispatchers.IO) { episodes.after(item) }
+    }
+    // Past 80 % the next episode finds its source and fetches its start, so it starts at once.
+    val prefetch = remember(item) { PrefetchTrigger() }
+    LaunchedEffect(item, next) {
+        val upcoming = next ?: return@LaunchedEffect
+        video.state.first { it.item?.id == item.id && prefetch.passed(item, it.positionMs, it.durationMs ?: item.durationMs) }
+        // A failure here may pass; Play now or the countdown's end tries again.
+        withContext(Dispatchers.IO) { episodes.prefetch(upcoming) }
+    }
+    var starting by remember(item) { mutableStateOf(false) }
+    var nextMissing by remember(item) { mutableStateOf(false) }
+    val countdown = remember(item) { UpNextCountdown() }
+    // [due] is the countdown generation that ran out; a Cancel or seek back while the source is found voids it.
+    fun playNext(episode: Episode, due: Int? = null) {
+        fun void() = due != null && (countdown.cancelled || countdown.generation != due)
+        if (starting || void()) return
+        starting = true
+        scope.launch {
+            val plays = try {
+                withContext(Dispatchers.IO) { episodes.prepare(episode) }
+            } finally {
+                starting = false
+            }
+            if (void()) return@launch
+            if (plays) navigator.playVideo(episode, 0) else nextMissing = true
         }
+    }
+    // The card follows the player's clock: polled, as the player reports its position only so often.
+    val autoplay = remember(services) { AutoplayNext(services.library) }
+    var autoplayOn by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(autoplay) { autoplayOn = withContext(Dispatchers.IO) { autoplay.get() } }
+    var upNext by remember(item) { mutableStateOf<UpNext>(UpNext.Hidden) }
+    LaunchedEffect(countdown, next, autoplayOn, nextMissing) {
+        val on = autoplayOn ?: return@LaunchedEffect
+        while (true) {
+            upNext = countdown.update(item, next != null && !nextMissing, on, video.state.value, services.now())
+            delay(COUNTDOWN_TICK_MS)
+        }
+    }
+    LaunchedEffect(upNext) {
+        if (upNext == UpNext.Due) next?.let { playNext(it, due = countdown.generation) }
     }
 
     LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
-    DisposableEffect(Unit) { onDispose { video.close() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            video.close()
+            // The screen's own scope is gone by now.
+            services.background?.launch(Dispatchers.IO) { episodes.release() }
+        }
+    }
     // Controls fade a few seconds after the last touch, once the video plays.
     LaunchedEffect(controls, menu, lastTouch) {
         if (controls && !menu) {
@@ -125,17 +181,36 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                 lastTouch++
             })
         }
-        val upNext = next
-        val duration = state.durationMs ?: item.durationMs
-        val nearEnd = state.ended || (duration != null && state.positionMs > 0 && duration - state.positionMs <= NEXT_EPISODE_MS)
-        if (upNext != null && nearEnd) {
-            Button(
-                onClick = { navigator.playVideo(upNext, 0) },
-                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
-            ) {
-                Icon(Icons.Filled.SkipNext, contentDescription = null)
-                Text("Next episode")
+        val upcoming = next
+        when (val shown = upNext) {
+            is UpNext.Counting, UpNext.Due -> if (upcoming != null) {
+                NextEpisodeCard(
+                    upcoming, secondsLeft = (shown as? UpNext.Counting)?.secondsLeft ?: 0, starting = starting,
+                    onPlay = { playNext(upcoming) },
+                    onCancel = {
+                        countdown.cancel()
+                        upNext = UpNext.Button
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
+                )
             }
+            UpNext.Button -> if (upcoming != null) {
+                Button(
+                    onClick = { playNext(upcoming) },
+                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
+                ) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = null)
+                    Text("Next episode")
+                }
+            }
+            UpNext.Hidden -> Unit
+        }
+        if (nextMissing) {
+            Text(
+                "The next episode can't be found.", color = Color.White, style = AppTheme.type.body,
+                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l)
+                    .background(Color.Black.copy(alpha = 0.7f)).padding(Space.m),
+            )
         }
         if (menu) TrackMenu(item, video, services.subtitles, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
         state.error?.let {
@@ -143,6 +218,51 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                 it, color = Color.White, style = AppTheme.type.body,
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f)).padding(Space.l),
             )
+        }
+    }
+}
+
+/** The next episode's still, title and countdown, with Play now and Cancel. */
+@Composable
+private fun NextEpisodeCard(
+    episode: Episode,
+    secondsLeft: Int,
+    starting: Boolean,
+    onPlay: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(
+        modifier.width(340.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.85f))
+            .pointerInput(Unit) { detectTapGestures { } }.padding(Space.m),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
+                Artwork(episode.backdropUrl ?: episode.artworkUrl, Modifier.fillMaxSize(), placeholder = Icons.Filled.Tv)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (starting) "Starting…" else "Next episode in $secondsLeft",
+                    color = Color.White.copy(alpha = 0.7f), style = AppTheme.type.caption,
+                )
+                Text(
+                    "${episode.code()} · ${episode.title}", color = Color.White, style = AppTheme.type.body,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        LinearProgressIndicator(
+            progress = { 1f - secondsLeft.toFloat() / PlaybackProfile.COUNTDOWN_SECONDS },
+            modifier = Modifier.fillMaxWidth(),
+            color = AppTheme.colors.accent,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onPlay, enabled = !starting) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Text("Play now")
+            }
+            TextButton(onClick = onCancel) { Text("Cancel", color = Color.White) }
         }
     }
 }
@@ -358,15 +478,6 @@ private fun videoTitle(item: Playable) = when (item) {
 
 private const val HIDE_AFTER_MS = 3_500L
 
-// Next episode shows in a local episode's last 30 s; F32 adds the countdown.
-private const val NEXT_EPISODE_MS = 30_000L
+private const val COUNTDOWN_TICK_MS = 250L
 
-/** A streamed episode's next one, when its season pack or cache already has it: playing it needs no search. */
-private fun streamedAfter(item: Episode, services: AppServices): Episode? {
-    val id = TmdbIds.nextEpisode(item.id) ?: return null
-    val target = TmdbIds.targetOf(id) ?: return null
-    val known = services.videoResolver?.known(target)
-    if (known != VideoAvailability.ReadyToStream && known != VideoAvailability.Downloaded) return null
-    val number = item.episodeNumber + 1
-    return Episode(id, "Episode $number", item.showId, item.seasonNumber, number, showTitle = item.showTitle)
-}
+private const val DAY_MS = 86_400_000L

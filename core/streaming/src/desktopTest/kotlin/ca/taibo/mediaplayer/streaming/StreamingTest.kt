@@ -86,6 +86,18 @@ internal class FakeStreaming : Streaming {
         downloads += infoHash to file
     }
 
+    val prefetches = mutableListOf<Pair<String, Int>>()
+
+    override fun prefetch(infoHash: String, file: Int) {
+        prefetches += infoHash to file
+    }
+
+    val stoppedPrefetches = mutableListOf<Pair<String, Int>>()
+
+    override fun stopPrefetch(infoHash: String, file: Int) {
+        stoppedPrefetches += infoHash to file
+    }
+
     override fun remove(infoHash: String) {
         added.remove(infoHash)
     }

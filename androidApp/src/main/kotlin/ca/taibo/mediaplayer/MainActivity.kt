@@ -71,6 +71,8 @@ class MainActivity : ComponentActivity() {
             subtitleLanguages = app.subtitleLanguages,
             subtitles = app.subtitles.takeIf { it.available },
             videoResolver = app.videoResolver,
+            nextEpisodes = app.nextEpisodes,
+            background = app.scope,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

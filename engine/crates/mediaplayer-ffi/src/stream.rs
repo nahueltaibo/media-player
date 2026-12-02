@@ -524,6 +524,26 @@ impl Streamer {
         Ok(status.path.map(|p| p.to_string_lossy().into_owned()))
     }
 
+    /// Why a complete file has no saved copy yet: `saving` while its pieces are copied out, the
+    /// last error, or `waiting` until it is complete or queued. `None` once it is saved.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotFound`] if the torrent isn't added or has no such file.
+    pub fn save_state(&self, info_hash: String, file: u32) -> Result<Option<String>, StreamError> {
+        let (id, info) = self.lookup(&info_hash)?;
+        let file = file_of(&info, file)?;
+        let status = self
+            .runtime
+            .block_on(self.engine.file_save_status(id, file))?;
+        Ok(match status {
+            s if s.path.is_some() => None,
+            s if s.error.is_some() => s.error,
+            s if s.saving => Some("saving".to_owned()),
+            _ => Some("waiting".to_owned()),
+        })
+    }
+
     /// Downloads a whole file in the background, after whatever is being played.
     ///
     /// # Errors

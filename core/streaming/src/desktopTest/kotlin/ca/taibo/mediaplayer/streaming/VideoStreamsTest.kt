@@ -414,6 +414,31 @@ class VideoStreamsTest {
     }
 
     @Test
+    fun theFollowerSaysWhatTheEngineDoesWithACompleteFile() = runTest {
+        engine.byQuery["Sherlock Holmes S01"] = listOf(hit("Sherlock.Holmes.S01.720p", "magnet:pack"))
+        engine.torrentsByLink["magnet:pack"] = pack
+        resolver.resolve(episode(1))
+        val logged = mutableListOf<String>()
+        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { clock }), { clock }, log = { logged += it })
+        follower.step(VideoState(TmdbIds.episodeItem(20, "Sherlock Holmes", 1, 1, "The Case", 26, null, null), playing = true))
+        engine.progress["pack" to 0] = pack.files[0].sizeBytes
+        engine.saving = "saving"
+
+        follower.collect()
+        follower.collect()
+        clock += 30_000
+        engine.saving = null
+        follower.collect()
+
+        val id = TmdbIds.episode(20, 1, 1)
+        assertEquals(
+            listOf("Downloading $id: 100% of 476 MB", "Downloaded $id; engine save: saving after 0 s", "Engine saved $id after 30 s"),
+            logged,
+        )
+        assertTrue(sources.playable(id) is Playable.Local)
+    }
+
+    @Test
     fun tmdbIdsRoundTrip() {
         assertEquals(VideoTarget(20, null, 1, 2), TmdbIds.targetOf(TmdbIds.episode(20, 1, 2)))
         assertEquals(VideoTarget(10, null), TmdbIds.targetOf(TmdbIds.movie(10)))

@@ -45,7 +45,7 @@ class StreamFollower(
     private val failedAt = mutableMapOf<MediaId, Long>()
     private var waitingSince: Long? = null
     private val stallsHandled = mutableSetOf<Pair<MediaId, String>>()
-    private val unsaved = mutableSetOf<MediaId>()
+    private val unsaved = mutableMapOf<MediaId, Pair<String, Long>>()
     private val deciles = mutableMapOf<MediaId, Int>()
     private val _isStreaming = MutableStateFlow(false)
 
@@ -206,10 +206,16 @@ class StreamFollower(
             if (have < size) continue
             val saved = streaming.savedFile(p.stream.infoHash, p.stream.file)
             if (saved == null) {
-                if (unsaved.add(id)) log("Downloaded $id; waiting for the engine to save it")
+                // The engine copies the file out of its piece store first; say what it is doing, once per change.
+                val state = runCatching { streaming.saveState(p.stream.infoHash, p.stream.file) }.getOrNull() ?: "waiting"
+                val (last, since) = unsaved.getOrPut(id) { "" to now() }
+                if (state != last) {
+                    unsaved[id] = state to since
+                    log("Downloaded $id; engine save: $state after ${(now() - since) / 1000} s")
+                }
                 continue
             }
-            unsaved -= id
+            unsaved.remove(id)?.let { (_, since) -> log("Engine saved $id after ${(now() - since) / 1000} s") }
             admitted = cache.admit(id, saved) || admitted
             done += id
         }

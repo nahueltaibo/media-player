@@ -73,7 +73,12 @@ internal class FakeStreaming : Streaming {
         return TorrentStats("live", bps, 0, peers[infoHash] ?: if (bps > 0) 3 else 0, 3, bytes, List(64) { 0 }, null)
     }
 
-    override fun savedFile(infoHash: String, file: Int) = "/engine/$infoHash/$file.flac"
+    /** While set, files aren't saved yet and this says why. */
+    var saving: String? = null
+
+    override fun savedFile(infoHash: String, file: Int) = if (saving == null) "/engine/$infoHash/$file.flac" else null
+
+    override fun saveState(infoHash: String, file: Int) = saving
 
     val downloads = mutableListOf<Pair<String, Int>>()
 

@@ -56,6 +56,8 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
 
     override fun savedFile(infoHash: String, file: Int) = call { streamer.savedFile(infoHash, file.toUInt()) }
 
+    override fun saveState(infoHash: String, file: Int) = call { streamer.saveState(infoHash, file.toUInt()) }
+
     override fun download(infoHash: String, file: Int) = call { streamer.download(infoHash, file.toUInt()) }
 
     override fun remove(infoHash: String) = call { streamer.remove(infoHash) }

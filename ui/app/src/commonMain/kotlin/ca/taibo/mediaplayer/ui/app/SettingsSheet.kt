@@ -19,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import ca.taibo.mediaplayer.library.ScanState
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.playback.AutoplayNext
 import ca.taibo.mediaplayer.streaming.MediaCache
@@ -68,6 +70,7 @@ internal fun SettingsSheet(
     var cacheUsed by remember { mutableStateOf<Long?>(null) }
     var cacheLimit by remember { mutableStateOf(services.streaming?.cache?.limitBytes) }
     var confirmClear by remember { mutableStateOf(false) }
+    var folderMessage by remember { mutableStateOf<String?>(null) }
     var licences by remember { mutableStateOf<Result<String>?>(null) }
     suspend fun measure() {
         cacheUsed = services.streaming?.let { withContext(Dispatchers.Default) { it.cache.usedBytes() } }
@@ -90,39 +93,42 @@ internal fun SettingsSheet(
             Text("Settings", style = AppTheme.type.section, color = c.text)
 
             Text("Folders", style = AppTheme.type.label, color = c.muted)
-            if (folders.isEmpty()) Text("No folders yet.", style = AppTheme.type.body, color = c.text)
-            folders.forEach { folder ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        services.folderLabel(folder),
-                        style = AppTheme.type.body,
-                        color = c.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.removeFolder(folder) } }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Remove folder", tint = c.muted)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        val folder = services.pickFolder() ?: return@launch
-                        withContext(Dispatchers.Default) {
-                            services.library.addFolder(folder, services.now())
-                            services.scanner.scan()
+            Text(
+                "Each folder holds one kind of media, and can't be inside another folder.",
+                style = AppTheme.type.caption,
+                color = c.muted,
+            )
+            FolderKind.entries.forEach { kind ->
+                val ofKind = folders.filter { it.kind == kind }
+                Text(kind.title, style = AppTheme.type.body, color = c.text)
+                if (ofKind.isEmpty()) Text("No ${kind.label} folders yet.", style = AppTheme.type.caption, color = c.muted)
+                ofKind.forEach { folder ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            services.folderLabel(folder.uri),
+                            style = AppTheme.type.body,
+                            color = c.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.removeFolder(folder.uri) } }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove folder", tint = c.muted)
                         }
                     }
+                }
+                OutlinedButton(onClick = {
+                    folderMessage = null
+                    scope.launch { folderMessage = services.pickAndAddFolder(kind) }
                 }) {
                     Icon(Icons.Filled.CreateNewFolder, contentDescription = null)
-                    Text("Add folder", modifier = Modifier.padding(start = Space.xs))
+                    Text("Add ${kind.label} folder", modifier = Modifier.padding(start = Space.xs))
                 }
-                OutlinedButton(onClick = { rescan() }, enabled = folders.isNotEmpty() && scan !is ScanState.Scanning) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null)
-                    Text("Rescan", modifier = Modifier.padding(start = Space.xs))
-                }
+            }
+            folderMessage?.let { Text(it, style = AppTheme.type.caption, color = MaterialTheme.colorScheme.error) }
+            OutlinedButton(onClick = { rescan() }, enabled = folders.isNotEmpty() && scan !is ScanState.Scanning) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Text("Rescan", modifier = Modifier.padding(start = Space.xs))
             }
             val status = when (val s = scan) {
                 ScanState.Idle -> null

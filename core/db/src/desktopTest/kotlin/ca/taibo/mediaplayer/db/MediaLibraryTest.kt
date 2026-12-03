@@ -1,10 +1,13 @@
 package ca.taibo.mediaplayer.db
 
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.MediaSource
@@ -15,6 +18,8 @@ import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.model.VideoQuality
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -342,5 +347,109 @@ class SavedQueueTest {
     @Test
     fun nothingSavedMeansNull() {
         assertNull(library.savedQueue())
+    }
+}
+
+class FolderTest {
+    private val library = openMediaLibrary(null)
+
+    // Folders overlap here when one is a prefix of the other; the real rules live in core/library.
+    private val prefix: (String, String) -> Boolean = { a, b -> a.startsWith(b) || b.startsWith(a) }
+
+    @Test
+    fun foldersKeepTheirKind() = runBlocking {
+        assertEquals(AddFolderResult.Added, library.addFolder("/music", FolderKind.Music, 1, prefix))
+        assertEquals(AddFolderResult.Added, library.addFolder("/videos", FolderKind.Watch, 2, prefix))
+
+        val expected = listOf(LibraryFolder("/music", FolderKind.Music), LibraryFolder("/videos", FolderKind.Watch))
+        assertEquals(expected, library.folderList())
+        assertEquals(expected, library.folders().first())
+    }
+
+    @Test
+    fun anOverlappingFolderIsRefusedInEitherKind() {
+        library.addFolder("/media/music", FolderKind.Music, 1, prefix)
+
+        assertEquals(
+            AddFolderResult.Overlaps("/media/music", FolderKind.Music),
+            library.addFolder("/media/music/rock", FolderKind.Watch, 2, prefix),
+        )
+        assertEquals(
+            AddFolderResult.Overlaps("/media/music", FolderKind.Music),
+            library.addFolder("/media", FolderKind.Music, 2, prefix),
+        )
+        assertEquals(listOf(LibraryFolder("/media/music", FolderKind.Music)), library.folderList())
+    }
+
+    @Test
+    fun theSameFolderInTheOtherKindIsRefusedEvenWhenThePredicateSaysNo() {
+        library.addFolder("/media", FolderKind.Music, 1) { _, _ -> false }
+
+        assertEquals(
+            AddFolderResult.Overlaps("/media", FolderKind.Music),
+            library.addFolder("/media", FolderKind.Watch, 2) { _, _ -> false },
+        )
+        assertEquals(listOf(LibraryFolder("/media", FolderKind.Music)), library.folderList())
+    }
+
+    @Test
+    fun removingAFolderForgetsWhatWasScannedFromIt() {
+        library.addFolder("/music", FolderKind.Music, 1, prefix)
+        library.saveScannedFile("/music", ScannedFile("/music/a.mp3", 1, 1, MediaId("local:track:a")))
+
+        library.removeFolder("/music")
+
+        assertTrue(library.folderList().isEmpty())
+        assertTrue(library.scannedFiles("/music").isEmpty())
+    }
+}
+
+class FolderKindMigrationTest {
+    @Test
+    fun migrationDropsFoldersAndLocalItems() {
+        val snapshot = File("src/commonMain/sqldelight/databases/6.db")
+        val copy = File.createTempFile("schema6", ".db").also { it.deleteOnExit() }
+        snapshot.copyTo(copy, overwrite = true)
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${copy.absolutePath}", Properties())
+        listOf(
+            "INSERT INTO folder(uri, added_at) VALUES ('/music', 1)",
+            "INSERT INTO scanned_file(uri, folder_uri, size_bytes, modified_at, track_id) VALUES ('/music/a.mp3', '/music', 1, 1, 'local:track:a')",
+            "INSERT INTO item(id, kind, title, sort_title, added_at) VALUES ('local:track:a', 'track', 'A', 'a', 1)",
+            "INSERT INTO item(id, kind, title, sort_title, added_at) VALUES ('local:album:x', 'album', 'X', 'x', 1)",
+            "INSERT INTO item(id, kind, title, sort_title, added_at) VALUES ('local:movie:m', 'movie', 'M', 'm', 1)",
+            "INSERT INTO item(id, kind, title, sort_title, added_at) VALUES ('mb:t1', 'track', 'Kept', 'kept', 1)",
+            "INSERT INTO source(item_id, kind, location, added_at) VALUES ('local:track:a', 'file', '/music/a.mp3', 1)",
+            "INSERT INTO source(item_id, kind, location, added_at) VALUES ('mb:t1', 'torrent', 'abc:0', 1)",
+            "INSERT INTO liked(item_id, liked_at) VALUES ('local:track:a', 1)",
+            "INSERT INTO liked(item_id, liked_at) VALUES ('mb:t1', 1)",
+            "INSERT INTO playlist(id, name, created_at) VALUES (1, 'P', 1)",
+            "INSERT INTO playlist_item(playlist_id, position, item_id) VALUES (1, 0, 'local:track:a')",
+            "INSERT INTO playlist_item(playlist_id, position, item_id) VALUES (1, 1, 'mb:t1')",
+            "INSERT INTO kept(collection, kept_at) VALUES ('local:album:x', 1)",
+            "INSERT INTO play(item_id, played_at) VALUES ('local:track:a', 1)",
+            "INSERT INTO progress(item_id, position_ms, played, updated_at) VALUES ('local:movie:m', 5, 0, 1)",
+            "INSERT INTO saved_queue(position, item_id) VALUES (0, 'local:track:a')",
+        ).forEach { driver.execute(null, it, 0) }
+
+        MediaDatabase.Schema.migrate(driver, 6, 7)
+
+        fun count(sql: String): Long =
+            driver.executeQuery(null, sql, { c -> QueryResult.Value(if (c.next().value) c.getLong(0)!! else -1L) }, 0).value
+
+        assertEquals(0, count("SELECT count(*) FROM folder"))
+        assertEquals(0, count("SELECT count(*) FROM scanned_file"))
+        assertEquals(0, count("SELECT count(*) FROM item WHERE id LIKE 'local:%'"))
+        listOf("source", "liked", "playlist_item", "play", "progress", "saved_queue").forEach {
+            assertEquals(0, count("SELECT count(*) FROM $it WHERE item_id LIKE 'local:%'"), it)
+        }
+        assertEquals(0, count("SELECT count(*) FROM kept"))
+        assertEquals(1, count("SELECT count(*) FROM item WHERE id = 'mb:t1'"))
+        assertEquals(1, count("SELECT count(*) FROM liked"))
+        assertEquals(1, count("SELECT count(*) FROM playlist_item"))
+
+        // The new table takes a kind.
+        driver.execute(null, "INSERT INTO folder(uri, kind, added_at) VALUES ('/videos', 'watch', 1)", 0)
+        assertEquals(1, count("SELECT count(*) FROM folder WHERE kind = 'watch'"))
+        driver.close()
     }
 }

@@ -61,6 +61,7 @@ import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
@@ -112,6 +113,7 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     val scan by services.scanner.state.collectAsState()
     var filter by rememberSaveable { mutableStateOf(WatchFilter.All) }
     val scope = rememberCoroutineScope()
+    var folderMessage by remember { mutableStateOf<String?>(null) }
     val browse = rememberWatchBrowse(services)
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
@@ -158,18 +160,14 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
                     Icons.Filled.Movie, "Add your movies and shows",
                     "Pick a folder with video files. Movies and shows appear here, named from their files.",
                     Modifier.padding(top = Space.xl),
-                    action = "Add a folder",
+                    action = "Add a watch folder",
                     onAction = {
-                        scope.launch {
-                            val folder = services.pickFolder() ?: return@launch
-                            withContext(Dispatchers.Default) {
-                                library.addFolder(folder, services.now())
-                                services.scanner.scan()
-                            }
-                        }
+                        folderMessage = null
+                        scope.launch { folderMessage = services.pickAndAddFolder(FolderKind.Watch) }
                     },
                 )
             }
+            folderMessage?.let { item { FolderMessage(it) } }
             trendingShelf(trending, WatchFilter.All, navigator)
             return@LazyColumn
         }

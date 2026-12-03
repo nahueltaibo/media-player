@@ -1,6 +1,8 @@
--- Folders the user picked. uri is a path on desktop and a document tree URI on Android.
+-- Folders the user picked. uri is a path on desktop and a document tree URI on Android. kind is
+-- music or watch: the scanner reads only that kind's files from the folder.
 CREATE TABLE folder (
     uri TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('music', 'watch')),
     added_at INTEGER NOT NULL
 );
 
@@ -45,7 +47,7 @@ folders:
 SELECT * FROM folder ORDER BY uri;
 
 addFolder:
-INSERT OR IGNORE INTO folder(uri, added_at) VALUES (?, ?);
+INSERT INTO folder(uri, kind, added_at) VALUES (?, ?, ?);
 
 removeFolder:
 DELETE FROM folder WHERE uri = ?;

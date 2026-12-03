@@ -34,6 +34,8 @@ class AppServices(
     val pickTextFile: suspend () -> String? = { null },
     /** A short name for a folder, for Settings. */
     val folderLabel: (String) -> String,
+    /** Gives up the access [pickFolder] took to a folder that was then refused. */
+    val releaseFolder: (String) -> Unit,
     val now: () -> Long,
     /** Null when the engine didn't load: the catalog and streaming stay hidden. */
     val streaming: StreamingServices? = null,

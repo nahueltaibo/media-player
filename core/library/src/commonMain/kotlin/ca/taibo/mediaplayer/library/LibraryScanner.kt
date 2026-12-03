@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
@@ -31,8 +32,9 @@ sealed interface ScanState {
 
 /**
  * Keeps the library in step with the picked folders. Only files that are new or whose size or
- * date changed have their tags read, so a rescan of a big unchanged library is quick. Videos
- * become movies and episodes when there is a [video] reader; without one they are skipped.
+ * date changed have their tags read, so a rescan of a big unchanged library is quick. Music
+ * folders give tracks; watch folders give movies and episodes when there is a [video] reader,
+ * and nothing without one.
  */
 class LibraryScanner(
     private val library: MediaLibrary,
@@ -61,10 +63,11 @@ class LibraryScanner(
         var removed = 0
         var failed = 0
         var unreachable = 0
-        val work = library.folderList().map { folder ->
+        val work = library.folderList().map { (folder, kind) ->
             val known = library.scannedFiles(folder).associateBy { it.uri }
+            // A folder gives only its kind's files: those that stop matching are forgotten as gone.
             val found = runCatching { folders.audioFiles(folder) }.getOrElse { unreachable++; emptyList() }
-                .filter { !it.isVideo || video != null }
+                .filter { if (kind == FolderKind.Music) !it.isVideo else it.isVideo && video != null }
             val changed = found.filter { file ->
                 val seen = known[file.uri]
                 seen == null || seen.sizeBytes != file.sizeBytes || seen.modifiedAtMs != file.modifiedAtMs

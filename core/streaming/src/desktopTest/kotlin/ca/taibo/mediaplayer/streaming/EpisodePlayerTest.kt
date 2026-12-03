@@ -28,7 +28,8 @@ import kotlin.test.assertEquals
 
 private class RecordingPlayer : Player {
     val plays = mutableListOf<Triple<Playable, Long, Float>>()
-    override val state: StateFlow<PlayerState> = MutableStateFlow(PlayerState())
+    val mutable = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = mutable
     override val available = true
     override fun play(item: Playable, startMs: Long, speed: Float) {
         plays += Triple(item, startMs, speed)
@@ -106,5 +107,32 @@ class EpisodePlayerTest {
         first.await()
         second.await()
         assertEquals(listOf(Triple<Playable, Long, Float>(a, 57_000, 1.5f)), player.plays)
+    }
+
+    @Test
+    fun musicStartedWhileAnEpisodeDownloadsKeepsPlaying() = runBlocking {
+        val a = episode(4)
+        val song = Track(MediaId("local:track:1"), "Song", null, null, null, null)
+        player.mutable.value = PlayerState(listOf(QueueEntry(1, song), QueueEntry(2, song)), 0, playing = true)
+        val request = async(Dispatchers.Default) { episodes.play(a) }
+        withTimeout(5_000) { downloads.states.first { it[a.id] != null } }
+        // The queue moving on doesn't count; a new queue does.
+        player.mutable.value = player.mutable.value.copy(index = 1)
+        player.mutable.value = PlayerState(listOf(QueueEntry(7, song)), 0, playing = true)
+        allowed.value = true
+        assertEquals(false, request.await())
+        assertEquals(emptyList(), player.plays)
+    }
+
+    @Test
+    fun theQueueMovingOnDoesntDropTheEpisode() = runBlocking {
+        val a = episode(5)
+        val song = Track(MediaId("local:track:1"), "Song", null, null, null, null)
+        player.mutable.value = PlayerState(listOf(QueueEntry(1, song), QueueEntry(2, song)), 0, playing = true)
+        val request = async(Dispatchers.Default) { episodes.play(a) }
+        withTimeout(5_000) { downloads.states.first { it[a.id] != null } }
+        player.mutable.value = player.mutable.value.copy(index = 1)
+        allowed.value = true
+        assertEquals(true, request.await())
     }
 }

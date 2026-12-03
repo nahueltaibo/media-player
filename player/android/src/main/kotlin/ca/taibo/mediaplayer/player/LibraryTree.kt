@@ -101,7 +101,7 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
     }
 
     private suspend fun tracksIn(container: String): List<Track> = when {
-        container == RECENT -> library.recentlyPlayed(50).filterIsInstance<Track>()
+        container == RECENT -> library.recentlyPlayed(50, setOf(MediaKind.Music)).filterIsInstance<Track>()
         container == LIKED -> library.likedTracks(playableOnly = true).first()
         container.startsWith(ALBUM) -> library.playableTracksOf(MediaId(container.removePrefix(ALBUM))).first()
         container.startsWith(ARTIST) -> library.tracksBy(MediaId(container.removePrefix(ARTIST))).first()

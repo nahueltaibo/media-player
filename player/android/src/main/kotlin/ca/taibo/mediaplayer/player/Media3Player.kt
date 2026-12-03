@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.RepeatMode
+import ca.taibo.mediaplayer.streaming.PlaySource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -277,7 +278,8 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
                 Media3.REPEAT_MODE_ONE -> RepeatMode.One
                 else -> RepeatMode.Off
             },
-            error = error,
+            // The service knows why an episode failed; Media3 passes only an error code across.
+            error = if (c.sessionExtras.getBoolean(EXTRA_INSECURE)) PlaySource.INSECURE_MESSAGE else error,
             buffering = c.playbackState == Media3.STATE_BUFFERING && c.playWhenReady,
             speed = c.playbackParameters.speed,
             skipSilence = c.sessionExtras.getBoolean(EXTRA_SKIP_SILENCE),

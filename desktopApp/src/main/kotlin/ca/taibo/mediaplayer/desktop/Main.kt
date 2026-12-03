@@ -181,6 +181,8 @@ private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = wh
         }
         AudioSource.Stream(p.infoHash, p.file)
     }
+    // The audio output plays files and torrents only, so an episode is downloaded before it plays.
+    is PlaySource.Remote -> throw IllegalStateException("Download this episode to play it")
     null -> null
 }
 

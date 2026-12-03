@@ -135,7 +135,7 @@ class StreamingVideoResolver(
         val id = idOf(target) ?: return null
         when (sources.playable(id)) {
             is PlaySource.Local -> return VideoAvailability.Downloaded
-            is PlaySource.Stream -> return VideoAvailability.ReadyToStream
+            is PlaySource.Stream, is PlaySource.Remote -> return VideoAvailability.ReadyToStream
             null -> Unit
         }
         return VideoAvailability.NotFound.takeIf { library.finding(id)?.found == false }

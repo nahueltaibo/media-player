@@ -9,6 +9,7 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -65,6 +66,13 @@ class QueueItems(
     }
 
     fun entry(mediaId: String): QueueEntry? = entries[mediaId]
+
+    /** Whether [uri] is a queued episode's http enclosure asked for over https instead. */
+    fun isUpgraded(uri: String): Boolean = entries.values.any { entry ->
+        val enclosure = (entry.item as? PodcastEpisode)?.enclosureUrl ?: return@any false
+        val remote = PlaySource.Remote(enclosure)
+        remote.upgraded && remote.uri() == uri
+    }
 
     fun forget(mediaId: String) {
         entries.remove(mediaId)

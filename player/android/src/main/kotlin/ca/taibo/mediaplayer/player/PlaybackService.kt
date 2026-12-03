@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
@@ -22,6 +23,7 @@ import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import ca.taibo.mediaplayer.playback.ListenSettings
+import ca.taibo.mediaplayer.streaming.needsInsecureConnection
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -43,6 +45,9 @@ class PlaybackService : MediaLibraryService() {
     private var exo: ExoPlayer? = null
     private var applied: ItemPlayback? = null
 
+    // The current item's https address failed where its feed gave http.
+    private var insecure = false
+
     // The Listen settings' skip silence switch, read once and then kept by the app's commands.
     @Volatile
     private var skipSilence = false
@@ -57,7 +62,8 @@ class PlaybackService : MediaLibraryService() {
             .setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
             .setAllowCrossProtocolRedirects(true)
         val host = application as LibraryHost
-        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http), host.queueItems.resolver))
+        val checked = InsecureCheckDataSource.Factory(DefaultDataSource.Factory(this, http), host.queueItems::isUpgraded)
+        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(checked, host.queueItems.resolver))
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(sources)
             .setAudioAttributes(attributes(speech = false), true)
@@ -77,6 +83,7 @@ class PlaybackService : MediaLibraryService() {
         // Here rather than in the app's controller, so it also covers Android Auto and resumption.
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                insecure = false
                 mediaItem?.let { apply(it, host) }
                 if (applied?.speech == true) {
                     ListenLog.log("play ${mediaItem?.mediaMetadata?.title} url=${mediaItem?.localConfiguration?.uri} at ${player.currentPosition} speed=${player.playbackParameters.speed}")
@@ -95,6 +102,14 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (applied?.speech == true) ListenLog.log("${if (isPlaying) "playing" else "paused"} at ${player.currentPosition}")
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (needsInsecureConnection(error)) {
+                    insecure = true
+                    publishExtras()
+                }
+                if (applied?.speech == true) ListenLog.log("error ${error.errorCodeName} insecure=$insecure at ${player.currentPosition}")
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -141,7 +156,12 @@ class PlaybackService : MediaLibraryService() {
 
     // The app's controller reads skip silence from here, since Media3 doesn't report it.
     private fun publishExtras() {
-        session?.setSessionExtras(Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, exo?.skipSilenceEnabled == true) })
+        session?.setSessionExtras(
+            Bundle().apply {
+                putBoolean(EXTRA_SKIP_SILENCE, exo?.skipSilenceEnabled == true)
+                putBoolean(EXTRA_INSECURE, insecure)
+            },
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -288,3 +308,6 @@ private const val SKIP_FORWARD_MS = 30_000L
 /** Turns skip silence on or off; its argument is [EXTRA_SKIP_SILENCE]. */
 internal const val COMMAND_SKIP_SILENCE = "ca.taibo.mediaplayer.SKIP_SILENCE"
 internal const val EXTRA_SKIP_SILENCE = "skip_silence"
+
+/** Session extra: the current item needs an insecure connection, which the app doesn't allow. */
+internal const val EXTRA_INSECURE = "insecure"

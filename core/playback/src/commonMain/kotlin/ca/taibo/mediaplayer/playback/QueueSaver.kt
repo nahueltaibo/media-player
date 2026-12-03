@@ -26,7 +26,7 @@ class QueueSaver(private val library: MediaLibrary, private val now: () -> Long,
         val keys = state.queue.map { it.key }
         val due = now() - savedAt >= everyMs || state.playing != savedPlaying
         return when {
-            keys != savedKeys -> Write.Queue(state.queue.map { it.track.id }, position)
+            keys != savedKeys -> Write.Queue(state.queue.map { it.item.id }, position)
             due -> Write.Position(position)
             else -> null
         }.also {

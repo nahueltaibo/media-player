@@ -85,7 +85,7 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
             else -> requested.mapNotNull { trackOf(it.mediaId) } to null
         }
         val items = queueItems.items(tracks, lazy = true)
-        val start = items.indexOfFirst { queueItems.entry(it.mediaId)?.track?.id?.value == startId }
+        val start = items.indexOfFirst { queueItems.entry(it.mediaId)?.item?.id?.value == startId }
         return items to start.coerceAtLeast(0)
     }
 

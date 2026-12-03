@@ -245,7 +245,7 @@ class StreamingTest {
         library.setSubtitles(id, listOf("/videos/clip.en.srt"), clock)
         assertEquals(null, sources.playable(id))
         library.addSource(id, StoredSource(MediaSource.UserFile("/videos/clip.mkv"), 1, pinned = false, addedAtMs = 1))
-        assertEquals(Playable.Local("/videos/clip.mkv"), sources.playable(id))
+        assertEquals(PlaySource.Local("/videos/clip.mkv"), sources.playable(id))
     }
 
     @Test
@@ -261,12 +261,12 @@ class StreamingTest {
         val result = assertIs<AlbumAvailability.Known>(resolver.resolve(album, tracks))
 
         assertTrue(result.tracks.values.all { it == TrackAvailability.ReadyToStream })
-        assertEquals(Playable.Stream("hash1", 3), sources.playable(tracks[2].id))
+        assertEquals(PlaySource.Stream("hash1", 3), sources.playable(tracks[2].id))
         assertEquals("magnet:good", library.torrent("hash1")?.link)
         // A second resolve uses what was found, without searching.
         engine.hits = emptyList()
         assertIs<AlbumAvailability.Known>(resolver.resolve(album, tracks))
-        assertEquals(Playable.Stream("hash1", 1), sources.playable(tracks[0].id))
+        assertEquals(PlaySource.Stream("hash1", 1), sources.playable(tracks[0].id))
     }
 
     @Test
@@ -296,7 +296,7 @@ class StreamingTest {
 
         resolver.resolve(album, tracks)
 
-        assertEquals(Playable.Stream("live", 1), sources.playable(tracks[0].id))
+        assertEquals(PlaySource.Stream("live", 1), sources.playable(tracks[0].id))
         val states = library.candidates(album.id).associate { it.link to it.state }
         assertEquals(mapOf("magnet:dead" to CandidateState.Fits, "magnet:live" to CandidateState.Chosen), states)
         assertFalse("dead" in engine.added)
@@ -312,7 +312,7 @@ class StreamingTest {
             hit("Glenn Miller - Moonlight Serenade", "magnet:b", seeders = 5),
         )
         resolver.resolve(album, tracks)
-        assertEquals(Playable.Stream("a", 2), sources.playable(tracks[1].id))
+        assertEquals(PlaySource.Stream("a", 2), sources.playable(tracks[1].id))
         val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { clock }), { clock }, resolver)
         val waiting = PlayerState(queue = listOf(QueueEntry(1, tracks[1])), index = 0, buffering = true)
 
@@ -324,7 +324,7 @@ class StreamingTest {
         assertEquals(tracks[1].id to "a", stall)
         assertTrue(resolver.replace(stall!!.first, stall.second))
 
-        assertEquals(Playable.Stream("b", 2), sources.playable(tracks[1].id))
+        assertEquals(PlaySource.Stream("b", 2), sources.playable(tracks[1].id))
         assertEquals(CandidateState.Stalled, library.candidates(album.id).first { it.link == "magnet:a" }.state)
         follower.step(waiting.copy(buffering = false))
         assertEquals("b" to 2, engine.played.last())
@@ -352,7 +352,7 @@ class StreamingTest {
         // The user's pick needs only one matching track.
         assertEquals(null, resolver.choose(album, tracks, "magnet:b"))
 
-        assertEquals(Playable.Stream("b", 1), sources.playable(tracks[0].id))
+        assertEquals(PlaySource.Stream("b", 1), sources.playable(tracks[0].id))
         assertEquals(null, sources.playable(tracks[1].id))
         val states = resolver.versions(album).associate { it.link to it.state }
         assertEquals(mapOf("magnet:a" to CandidateState.Fits, "magnet:b" to CandidateState.Chosen), states)
@@ -421,7 +421,7 @@ class StreamingTest {
         resolver.resolve(album, tracks)
 
         // The studio album's folder, not the live one listed first.
-        assertEquals(listOf(2, 3, 4), tracks.map { (sources.playable(it.id) as Playable.Stream).file })
+        assertEquals(listOf(2, 3, 4), tracks.map { (sources.playable(it.id) as PlaySource.Stream).file })
 
         val other = detail.copy(
             id = "g2", title = "Pennsylvania 6-5000",
@@ -430,7 +430,7 @@ class StreamingTest {
         val (album2, tracks2) = library.saveCatalogAlbum(other, clock)
         engine.hits = emptyList()
         resolver.resolve(album2, tracks2)
-        assertEquals(listOf(5, 6), tracks2.map { (sources.playable(it.id) as Playable.Stream).file })
+        assertEquals(listOf(5, 6), tracks2.map { (sources.playable(it.id) as PlaySource.Stream).file })
     }
 
     @Test
@@ -485,7 +485,7 @@ class StreamingTest {
         files.files["/engine/hash1/1.flac"] = 100
         follower.collect()
 
-        val local = assertIs<Playable.Local>(sources.playable(tracks[0].id))
+        val local = assertIs<PlaySource.Local>(sources.playable(tracks[0].id))
         assertTrue(local.path.startsWith("/cache/"))
         assertEquals(TrackAvailability.Downloaded, (resolver.availability(album, tracks) as AlbumAvailability.Known).tracks[tracks[0].id])
         follower.step(PlayerState())
@@ -515,8 +515,8 @@ class StreamingTest {
         engine.progress["hash1" to 2] = 100
         files.files["/engine/hash1/2.flac"] = 100
         follower.collect()
-        assertIs<Playable.Local>(sources.playable(tracks[1].id))
-        assertIs<Playable.Stream>(sources.playable(tracks[2].id))
+        assertIs<PlaySource.Local>(sources.playable(tracks[1].id))
+        assertIs<PlaySource.Stream>(sources.playable(tracks[2].id))
     }
 
     @Test
@@ -545,7 +545,7 @@ class StreamingTest {
         assertTrue(keeper.progress(tracks).complete)
         keeper.setKept(key, false)
         cache.enforce(playing = null, playingHash = null)
-        assertEquals(1, tracks.count { sources.playable(it.id) is Playable.Local })
+        assertEquals(1, tracks.count { sources.playable(it.id) is PlaySource.Local })
     }
 
     @Test
@@ -671,7 +671,7 @@ class StreamingTest {
         library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/gone"), 1, false, 0))
         library.addSource(id, StoredSource(MediaSource.TorrentFile("hash1", 2), 1, false, 0))
 
-        assertEquals(Playable.Stream("hash1", 2), sources.playable(id))
+        assertEquals(PlaySource.Stream("hash1", 2), sources.playable(id))
         assertTrue(library.sources(id).none { it.source is MediaSource.CachedFile })
     }
 

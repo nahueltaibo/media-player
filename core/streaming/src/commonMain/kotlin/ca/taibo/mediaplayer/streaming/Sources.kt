@@ -20,10 +20,10 @@ interface CacheFiles {
 }
 
 /** How one item plays now, best first: a file on the device, else a torrent stream. */
-sealed interface Playable {
-    data class Local(val path: String) : Playable
+sealed interface PlaySource {
+    data class Local(val path: String) : PlaySource
 
-    data class Stream(val infoHash: String, val file: Int) : Playable
+    data class Stream(val infoHash: String, val file: Int) : PlaySource
 }
 
 /**
@@ -36,22 +36,22 @@ class SourceResolver(
     private val files: CacheFiles,
     private val now: () -> Long,
 ) {
-    fun playable(id: MediaId): Playable? {
+    fun playable(id: MediaId): PlaySource? {
         val sources = library.sources(id).map { it.source }
-        sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }?.let { return Playable.Local(it.path) }
+        sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }?.let { return PlaySource.Local(it.path) }
         for (cached in sources.filterIsInstance<MediaSource.CachedFile>()) {
-            if (files.exists(cached.path)) return Playable.Local(cached.path)
+            if (files.exists(cached.path)) return PlaySource.Local(cached.path)
             library.removeSource(id, cached)
         }
         if (streaming == null) return null
         return sources.firstNotNullOfOrNull { it as? MediaSource.TorrentFile }
-            ?.let { Playable.Stream(it.infoHash, it.fileIndex) }
+            ?.let { PlaySource.Stream(it.infoHash, it.fileIndex) }
     }
 
     /** A URI a player opens: the file's path, or a loopback stream URL. Blocks while a torrent is added. */
     fun uri(id: MediaId): String? = when (val p = playable(id)) {
-        is Playable.Local -> p.path
-        is Playable.Stream -> runCatching {
+        is PlaySource.Local -> p.path
+        is PlaySource.Stream -> runCatching {
             ensureAdded(p.infoHash)
             streaming!!.streamUrl(p.infoHash, p.file)
         }.getOrNull()

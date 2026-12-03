@@ -38,7 +38,7 @@ class StreamFollower(
     private val fallback: StreamFallback? = null,
     private val log: (String) -> Unit = {},
 ) {
-    private data class Pending(val id: MediaId, val stream: Playable.Stream)
+    private data class Pending(val id: MediaId, val stream: PlaySource.Stream)
 
     private val lock = Mutex()
     private var playing: Pending? = null
@@ -118,7 +118,7 @@ class StreamFollower(
     }
 
     /** Points the engine at what the player is playing and reports its position. */
-    suspend fun step(state: PlayerState) = lock.withLock { stepLocked(state.current?.track?.id, state.positionMs, state.durationMs) }
+    suspend fun step(state: PlayerState) = lock.withLock { stepLocked(state.current?.item?.id, state.positionMs, state.durationMs) }
 
     /** As [step], for the open video. */
     suspend fun step(state: VideoState) = lock.withLock { stepLocked(state.item?.id, state.positionMs, state.durationMs) }
@@ -130,7 +130,7 @@ class StreamFollower(
             if (p.id == id) clearPrefetch(stop = false) else if (id != prefetchedFor) clearPrefetch(stop = true)
         }
         // Looked up each time: a fallback or a finished download changes the source mid-track.
-        val found = id?.let { current -> (sources.playable(current) as? Playable.Stream)?.let { Pending(current, it) } }
+        val found = id?.let { current -> (sources.playable(current) as? PlaySource.Stream)?.let { Pending(current, it) } }
         // Once its file is cached the player still reads the item through the engine, so its torrent stays.
         val now = found ?: playing?.takeIf { it.id == id }
         if (now != playing) {
@@ -172,7 +172,7 @@ class StreamFollower(
     /** Downloads the next [AHEAD] streamed tracks after the current one. */
     suspend fun ahead(state: PlayerState) {
         if (state.current == null) return
-        state.upNext.take(AHEAD).forEach { fetch(it.track.id) }
+        state.upNext.take(AHEAD).forEach { fetch(it.item.id) }
     }
 
     /**
@@ -181,7 +181,7 @@ class StreamFollower(
      */
     suspend fun fetch(id: MediaId): Boolean {
         if (lock.withLock { id in pending }) return true
-        val stream = sources.playable(id) as? Playable.Stream ?: return false
+        val stream = sources.playable(id) as? PlaySource.Stream ?: return false
         if (lock.withLock { failedAt[id]?.let { now() - it < RETRY_MS } == true }) return false
         val started = runCatching {
             sources.ensureAdded(stream.infoHash)
@@ -205,7 +205,7 @@ class StreamFollower(
      */
     suspend fun prefetch(id: MediaId): Boolean {
         val stream = try {
-            val stream = sources.playable(id) as? Playable.Stream ?: return false
+            val stream = sources.playable(id) as? PlaySource.Stream ?: return false
             sources.ensureAdded(stream.infoHash)
             streaming.prefetch(stream.infoHash, stream.file)
             stream

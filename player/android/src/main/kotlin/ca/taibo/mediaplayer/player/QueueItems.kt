@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.QueueEntry
 import java.io.IOException
@@ -17,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
  * [resolve] may block, so call [items] off the main thread; [available] never blocks.
  */
 class QueueItems(
-    private val resolve: (Track) -> String?,
+    private val resolve: (Playable) -> String?,
     private val artwork: (String?) -> Uri? = { it?.let(Uri::parse) },
     private val available: (Track) -> Boolean = { true },
 ) {
@@ -44,8 +45,8 @@ class QueueItems(
     /** Turns a lazy item's address into the track's own when the player opens it. */
     val resolver = ResolvingDataSource.Resolver { spec: DataSpec ->
         if (spec.uri.scheme != LAZY_SCHEME) return@Resolver spec
-        val track = entries[spec.uri.schemeSpecificPart]?.track ?: throw IOException("That queue item is gone.")
-        val uri = resolve(track) ?: throw IOException("${track.title} can't play now.")
+        val item = entries[spec.uri.schemeSpecificPart]?.item ?: throw IOException("That queue item is gone.")
+        val uri = resolve(item) ?: throw IOException("${item.title} can't play now.")
         spec.withUri(Uri.parse(uri))
     }
 
@@ -57,8 +58,8 @@ class QueueItems(
 
     fun clear() = entries.clear()
 
-    /** Resolves [track] again, such as after its stream moved. Blocks like [items]. */
-    fun uri(track: Track): String? = resolve(track)
+    /** Resolves [item] again, such as after its stream moved. Blocks like [items]. */
+    fun uri(item: Playable): String? = resolve(item)
 
     fun metadata(track: Track): MediaMetadata.Builder = MediaMetadata.Builder()
         .setTitle(track.title)

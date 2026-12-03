@@ -80,7 +80,7 @@ class DesktopPlayerTest {
         player.take(QueueSnapshot(tracks, 1, 500, shuffle = false, repeat = RepeatMode.One, playing = true), play = false)
         waitFor { player.state.value.index == 1 && player.state.value.positionMs >= 400 }
         val state = player.state.value
-        assertEquals(listOf("T5", "T6"), state.queue.map { it.track.title })
+        assertEquals(listOf("T5", "T6"), state.queue.map { it.item.title })
         assertEquals(1, state.index)
         assertEquals(RepeatMode.One, state.repeat)
         assertTrue(state.positionMs in 400..600)

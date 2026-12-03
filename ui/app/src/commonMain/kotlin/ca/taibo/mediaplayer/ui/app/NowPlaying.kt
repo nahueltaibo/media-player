@@ -87,13 +87,13 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Artwork(entry?.track?.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
+        Artwork(entry?.item?.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
         Spacer(Modifier.weight(1f))
         if (entry != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(entry.track.title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(entry.track.artistName ?: "", style = AppTheme.type.body, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.item.title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.track?.artistName ?: "", style = AppTheme.type.body, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 LikeButton(services, entry)
             }
@@ -112,9 +112,9 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
 
 @Composable
 private fun LikeButton(services: AppServices, entry: QueueEntry) {
-    val liked by remember(entry.track.id) { services.library.isLiked(entry.track.id) }.collectAsState(false)
+    val liked by remember(entry.item.id) { services.library.isLiked(entry.item.id) }.collectAsState(false)
     val scope = rememberCoroutineScope()
-    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.setLiked(entry.track.id, !liked, services.now()) } }) {
+    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.setLiked(entry.item.id, !liked, services.now()) } }) {
         Icon(
             if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = if (liked) "Remove from Liked" else "Like",
@@ -226,7 +226,7 @@ fun QueueScreen(services: AppServices, navigator: Navigator) {
                         Box(Modifier.weight(1f)) {
                             QueueRow(entry, highlighted = false, onClick = { services.player.skipTo(entry) }) {
                                 IconButton(onClick = { services.player.remove(entry) }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove ${entry.track.title}", tint = c.muted)
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove ${entry.item.title}", tint = c.muted)
                                 }
                             }
                         }
@@ -254,10 +254,10 @@ fun QueueScreen(services: AppServices, navigator: Navigator) {
 private fun QueueRow(entry: QueueEntry, highlighted: Boolean, onClick: () -> Unit, trailing: @Composable () -> Unit) {
     val c = AppTheme.colors
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(entry.track.artworkUrl, Modifier.size(44.dp), RoundedCornerShape(4.dp))
+        Artwork(entry.item.artworkUrl, Modifier.size(44.dp), RoundedCornerShape(4.dp))
         Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
-            Text(entry.track.title, style = AppTheme.type.title, color = if (highlighted) c.accentInk else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(entry.track.artistName ?: "", style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.item.title, style = AppTheme.type.title, color = if (highlighted) c.accentInk else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.track?.artistName ?: "", style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }

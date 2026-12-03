@@ -57,7 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.model.MediaId
-import ca.taibo.mediaplayer.streaming.Playable
+import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.File
 import javax.swing.JFileChooser
 
@@ -162,8 +162,8 @@ private fun builtInTmdbKey(): String =
 
 /** A cached or local file, else the track's torrent stream once its torrent is added. */
 private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = when (val p = sources.playable(id)) {
-    is Playable.Local -> AudioSource.File(p.path)
-    is Playable.Stream -> {
+    is PlaySource.Local -> AudioSource.File(p.path)
+    is PlaySource.Stream -> {
         try {
             sources.ensureAdded(p.infoHash)
         } catch (e: StreamException) {

@@ -83,7 +83,7 @@ fun TrackRow(
 ) {
     val c = AppTheme.colors
     val playing by services.player.state.collectAsState()
-    val isCurrent = playing.current?.track?.id == track.id
+    val isCurrent = playing.current?.item?.id == track.id
     Row(
         Modifier.fillMaxWidth()
             .clickable(enabled = enabled) { services.player.playAll(context, start = context.indexOf(track).coerceAtLeast(0)) }

@@ -153,7 +153,7 @@ class PlaybackService : MediaLibraryService() {
                 ?: return@future MediaItemsWithStartPosition(emptyList(), 0, C.TIME_UNSET)
             val items = host.queueItems.items(saved.tracks, lazy = true)
             val wanted = saved.tracks.getOrNull(saved.position.index)?.id
-            val start = items.indexOfFirst { host.queueItems.entry(it.mediaId)?.track?.id == wanted }
+            val start = items.indexOfFirst { host.queueItems.entry(it.mediaId)?.item?.id == wanted }
             MediaItemsWithStartPosition(items, start.coerceAtLeast(0), if (start >= 0) saved.position.positionMs else 0)
         }
     }

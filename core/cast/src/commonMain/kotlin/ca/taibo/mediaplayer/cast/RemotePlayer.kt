@@ -196,7 +196,7 @@ class RemotePlayer(
     private suspend fun load(startMs: Long, play: Boolean) {
         val entry = _state.value.current ?: return
         lastState = null
-        val media = publisher.publish(entry.track)
+        val media = entry.track?.let { publisher.publish(it) }
         if (media == null) {
             _state.value = _state.value.copy(error = "this track has no source to cast", playing = false, buffering = false)
             return
@@ -247,7 +247,7 @@ class RemotePlayer(
             playing = status.state == RemoteState.Playing,
             buffering = status.state == RemoteState.Buffering,
             positionMs = if (status.state == RemoteState.Idle || status.state == RemoteState.Ended) s.positionMs else status.positionMs,
-            durationMs = status.durationMs ?: s.durationMs ?: s.current?.track?.durationMs,
+            durationMs = status.durationMs ?: s.durationMs ?: s.current?.item?.durationMs,
             error = status.error ?: s.error,
         )
         if (status.state == RemoteState.Ended && previous != RemoteState.Ended) advance(userAsked = false)

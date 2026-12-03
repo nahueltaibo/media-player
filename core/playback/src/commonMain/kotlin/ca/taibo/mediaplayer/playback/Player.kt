@@ -1,12 +1,16 @@
 package ca.taibo.mediaplayer.playback
 
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.flow.StateFlow
 
 enum class RepeatMode { Off, All, One }
 
-/** One queued track. [key] tells two copies of the same track apart. */
-data class QueueEntry(val key: Long, val track: Track)
+/** One queued item. [key] tells two copies of the same item apart. */
+data class QueueEntry(val key: Long, val item: Playable) {
+    /** The item when it's music, which is all casting and the saved queue handle. */
+    val track: Track? get() = item as? Track
+}
 
 /**
  * What the player is doing. [queue] is in playing order: shuffled when [shuffle] is on.
@@ -30,8 +34,10 @@ data class PlayerState(
     val upNext: List<QueueEntry> get() = if (index < 0) queue else queue.drop(index + 1)
 
     /** What another player needs to carry on from here, or null when nothing is queued. */
-    fun snapshot(): QueueSnapshot? = current?.let {
-        QueueSnapshot(queue.map(QueueEntry::track), index, positionMs, shuffle, repeat, playing)
+    fun snapshot(): QueueSnapshot? {
+        if (current == null) return null
+        val tracks = queue.map { it.track ?: return null }
+        return QueueSnapshot(tracks, index, positionMs, shuffle, repeat, playing)
     }
 }
 

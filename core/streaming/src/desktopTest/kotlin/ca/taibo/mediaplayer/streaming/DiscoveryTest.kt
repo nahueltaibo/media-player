@@ -310,7 +310,7 @@ class DiscoveryTest {
         assertNull(engine.added["h1"])
         assertNotNull(library.torrent("h1"))
         val track = library.children(s.albumId).first()
-        assertEquals(Playable.Stream("h1", 0), sources.playable(track.id))
+        assertEquals(PlaySource.Stream("h1", 0), sources.playable(track.id))
         assertTrue(library.albums().first().isEmpty())
         assertEquals(listOf(s.albumId), pre.row().map { it.albumId })
         assertEquals(1, log.resolvesToday())
@@ -410,7 +410,7 @@ class DiscoveryTest {
         assertTrue(job.isCompleted)
         assertNotNull(engine.added["h1"])
         assertNotNull(library.torrent("h1"))
-        assertEquals(Playable.Stream("h1", 0), sources.playable(library.children(s.albumId).first().id))
+        assertEquals(PlaySource.Stream("h1", 0), sources.playable(library.children(s.albumId).first().id))
         // The cancelled run didn't go on to the next album.
         assertEquals(SuggestionState.Searched, library.suggestion(next.albumId)?.state)
     }
@@ -608,7 +608,7 @@ class DiscoveryTest {
         )
         pre.run()
         val track = library.children(s.albumId).first()
-        val playing = (sources.playable(track.id) as Playable.Stream).infoHash
+        val playing = (sources.playable(track.id) as PlaySource.Stream).infoHash
         assertTrue(resolver.replace(track.id, playing))
         assertEquals(SuggestionState.Verified, library.suggestion(s.albumId)?.state)
     }

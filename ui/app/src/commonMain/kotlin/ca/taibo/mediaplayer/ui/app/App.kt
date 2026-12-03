@@ -73,14 +73,14 @@ fun App(services: AppServices, about: List<String>) {
                         if (current != null) {
                             MiniPlayer(
                                 MiniPlayerState(
-                                    current.track.title,
-                                    if (waiting) WAITING_FOR_WIFI else current.track.artistName,
+                                    current.item.title,
+                                    if (waiting) WAITING_FOR_WIFI else current.track?.artistName,
                                     playing.playing,
                                     playing.durationMs?.takeIf { it > 0 }?.let { playing.positionMs.toFloat() / it },
                                 ),
                                 onOpen = { navigator.nowPlayingOpen = true },
                                 onPlayPause = services.player::playPause,
-                                artwork = artworkOrNull(current.track.artworkUrl),
+                                artwork = artworkOrNull(current.item.artworkUrl),
                             )
                         }
                         NavigationBar(containerColor = c.bg) {

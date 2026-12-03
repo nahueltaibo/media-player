@@ -79,7 +79,7 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             if (items.isEmpty()) return@launch
             val wanted = tracks.getOrNull(start)?.id
             // Tracks without a source are left out, so the asked one may sit earlier in items.
-            val at = items.indexOfFirst { queueItems.entry(it.mediaId)?.track?.id == wanted }.coerceAtLeast(0)
+            val at = items.indexOfFirst { queueItems.entry(it.mediaId)?.item?.id == wanted }.coerceAtLeast(0)
             withController { c ->
                 c.shuffleModeEnabled = shuffle
                 val first = if (shuffle && start == 0) items.indices.random() else at
@@ -166,7 +166,7 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             val c = controller ?: return@launch
             val old = c.currentMediaItem ?: return@launch
             val entry = queueItems.entry(old.mediaId) ?: return@launch
-            val uri = withContext(Dispatchers.IO) { queueItems.uri(entry.track) } ?: return@launch
+            val uri = withContext(Dispatchers.IO) { queueItems.uri(entry.item) } ?: return@launch
             val index = c.currentMediaItemIndex
             val position = c.currentPosition
             error = null

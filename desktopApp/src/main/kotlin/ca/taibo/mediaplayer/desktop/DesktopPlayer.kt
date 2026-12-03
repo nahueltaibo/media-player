@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer.desktop
 import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.engine.ffi.Streamer
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -37,7 +38,7 @@ sealed interface AudioSource {
 class DesktopPlayer(
     private val output: AudioOutput,
     private val streamer: Streamer? = null,
-    private val resolve: (Track) -> AudioSource?,
+    private val resolve: (Playable) -> AudioSource?,
 ) : Player {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lane = Mutex()
@@ -189,7 +190,7 @@ class DesktopPlayer(
     private fun load(startMs: Long, play: Boolean) {
         val entry = _state.value.current ?: return
         try {
-            when (val source = resolve(entry.track)) {
+            when (val source = resolve(entry.item)) {
                 is AudioSource.File -> output.load(source.path, startMs.toULong())
                 is AudioSource.Stream -> {
                     val engine = streamer ?: throw IllegalStateException("streaming is off")
@@ -234,7 +235,7 @@ class DesktopPlayer(
         _state.value = _state.value.copy(
             playing = status.playing,
             positionMs = status.positionMs.toLong(),
-            durationMs = status.durationMs?.toLong() ?: _state.value.current?.track?.durationMs,
+            durationMs = status.durationMs?.toLong() ?: _state.value.current?.item?.durationMs,
             buffering = status.buffering,
             error = status.error ?: _state.value.error,
         )

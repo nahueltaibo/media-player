@@ -193,7 +193,7 @@ class CastingTest {
         assertEquals(1, local.stops)
         assertEquals(listOf("load T2 at 30000 play=true"), renderer.log)
         val state = casting.player.state.value
-        assertEquals(listOf("T1", "T2", "T3"), state.queue.map { it.track.title })
+        assertEquals(listOf("T1", "T2", "T3"), state.queue.map { it.item.title })
         assertEquals(1, state.index)
         assertEquals(RepeatMode.All, state.repeat)
     }

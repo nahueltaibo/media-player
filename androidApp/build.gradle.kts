@@ -23,6 +23,13 @@ android {
     }
 
     signingConfigs {
+        // One debug key for every machine and run, so any debug build installs over another.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             val keystore = System.getenv("SIGNING_KEYSTORE")
             if (keystore != null) {

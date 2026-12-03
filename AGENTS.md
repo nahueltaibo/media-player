@@ -22,6 +22,10 @@ Pick the first device that works, in this order:
 
 Don't skip screenshots on the emulator. The UI still needs checking.
 
+Debug builds sign with [`androidApp/debug.keystore`](androidApp/debug.keystore), checked in so every machine and run shares one key. Any job can install its debug build over another's to test an update.
+
+If `adb install -r` still fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` or `INSTALL_FAILED_VERSION_DOWNGRADE`, the phone holds a debug build from another key or a newer run. Uninstall `ca.taibo.mediaplayer.debug` and install yours. Never touch the release app, `ca.taibo.mediaplayer`.
+
 The Galaxy S5 runs SDK 23, below the app's `minSdk` 26, so it can't run the app.
 
 ## AI issue pipeline

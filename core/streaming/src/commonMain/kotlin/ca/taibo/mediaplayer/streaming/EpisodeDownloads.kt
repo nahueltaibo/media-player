@@ -10,6 +10,8 @@ import ca.taibo.mediaplayer.model.PodcastEpisode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.jvm.Synchronized
 
 /** Where an episode's download is. A finished one is simply in the cache, and has no state. */
@@ -143,19 +146,22 @@ class EpisodeDownloads(
                 delay(PROGRESS_MS)
             }
         }
-        try {
+        val failure: EpisodeDownload? = try {
             download.run()
+            null
         } catch (e: DownloadCancelledException) {
-            set(id, null)
-            return
+            EpisodeDownload.Queued
         } catch (e: DownloadFailedException) {
-            // An http enclosure asked for over https: only cleartext might reach it.
-            val message = if (remote.upgraded) PlaySource.INSECURE_MESSAGE else "Couldn't download: ${e.message}"
             log("Download of $id failed: ${e.message}")
-            set(id, EpisodeDownload.Failed(message))
-            return
+            // An http enclosure asked for over https: only cleartext might reach it.
+            EpisodeDownload.Failed(if (remote.upgraded) PlaySource.INSECURE_MESSAGE else "Couldn't download: ${e.message}")
         } finally {
-            progress.cancel()
+            // Joined, so a last progress tick can't land after the outcome.
+            withContext(NonCancellable) { progress.cancelAndJoin() }
+        }
+        if (failure != null) {
+            set(id, failure.takeIf { it is EpisodeDownload.Failed })
+            return
         }
         if (!cache.admit(id, dest, pinned)) cache.files.delete(dest)
         set(id, null)

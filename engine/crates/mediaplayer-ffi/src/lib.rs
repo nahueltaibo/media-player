@@ -15,6 +15,7 @@ mod catalog;
 mod catalog_cache;
 mod listenbrainz;
 mod network;
+mod podcast_catalog;
 mod stream;
 mod subtitles;
 mod torrent_subtitles;
@@ -26,6 +27,10 @@ pub use catalog::{
 };
 pub use listenbrainz::{ListenBrainz, SimilarArtist};
 pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
+pub use podcast_catalog::{
+    FeedEpisode, PodcastCatalog, PodcastError, PodcastFeed, PodcastHit, podcast_episode_id,
+    podcast_id,
+};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
     TrackFileMatch, UploadPolicy, match_track_files,

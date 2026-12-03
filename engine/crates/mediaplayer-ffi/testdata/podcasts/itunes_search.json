@@ -1,0 +1,21 @@
+{
+  "resultCount": 3,
+  "results": [
+    {
+      "wrapperType": "track", "kind": "podcast", "collectionId": 152249110,
+      "artistName": "WNYC Studios", "collectionName": "Radiolab", "trackName": "Radiolab",
+      "feedUrl": "https://feeds.example.com/radiolab.xml",
+      "artworkUrl100": "https://is1-ssl.mzstatic.com/radiolab/100x100bb.jpg",
+      "artworkUrl600": "https://is1-ssl.mzstatic.com/radiolab/600x600bb.jpg"
+    },
+    {
+      "wrapperType": "track", "kind": "podcast", "collectionId": 1,
+      "artistName": "Someone", "collectionName": "No Feed Here"
+    },
+    {
+      "wrapperType": "track", "kind": "podcast", "collectionId": 2,
+      "trackName": "Radiolab Presents", "feedUrl": "https://feeds.example.com/presents.xml",
+      "artworkUrl100": "https://is1-ssl.mzstatic.com/presents/100x100bb.jpg"
+    }
+  ]
+}

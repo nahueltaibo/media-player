@@ -9,12 +9,14 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.openPodcastCatalog
 import ca.taibo.mediaplayer.engine.openSubtitleSearch
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.RetrieverVideoReader
 import ca.taibo.mediaplayer.library.SafFolderReader
@@ -38,6 +40,7 @@ import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
+import ca.taibo.mediaplayer.streaming.PodcastIndexAccess
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -106,6 +109,11 @@ class MediaPlayerApp : Application(), LibraryHost {
         private set
     lateinit var nextEpisodes: NextEpisodes
         private set
+    /** Podcast subscriptions and feeds; null when the engine library didn't load. */
+    var podcasts: Podcasts? = null
+        private set
+    lateinit var podcastIndex: PodcastIndexAccess
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -132,6 +140,14 @@ class MediaPlayerApp : Application(), LibraryHost {
             forceQuotaOut = { BuildConfig.DEBUG && File(filesDir, "subtitles-quota-out").exists() },
         )
         VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+        // Podcasts need the engine library but not the torrent engine, so they work when it fails to start.
+        podcastIndex = PodcastIndexAccess(secrets, BuildConfig.PODCASTINDEX_API_KEY, BuildConfig.PODCASTINDEX_API_SECRET) { key, secret ->
+            openPodcastCatalog(catalogDir, key, secret)
+        }
+        podcasts = runCatching { podcastIndex.catalog() }
+            .onFailure { Log.w("Podcasts", "The podcast catalog didn't open", it) }
+            .getOrNull()
+            ?.let { Podcasts(library, podcastIndex::catalog, System::currentTimeMillis, log = { m -> Log.i("Podcasts", m) }) }
         val engine = runCatching { startStreaming(File(noBackupFilesDir, "engine").absolutePath, privacy.mode()) }
             .onFailure { streamingError = it.cause?.message ?: it.message }
             .getOrNull()
@@ -209,6 +225,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         ListenProgress(library, System::currentTimeMillis).follow(player, scope)
+        // Feeds read in the last hour come from the catalog's copy.
+        podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) {
             // A folder that couldn't be read drops its videos for now; their downloads wait for the next launch.

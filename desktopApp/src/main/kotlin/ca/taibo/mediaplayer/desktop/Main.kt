@@ -19,12 +19,14 @@ import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
 import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.openPodcastCatalog
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
@@ -38,6 +40,7 @@ import ca.taibo.mediaplayer.streaming.DiscoveryLog
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PodcastIndexAccess
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -56,6 +59,7 @@ import kotlinx.coroutines.SupervisorJob
 import ca.taibo.mediaplayer.ui.app.App
 import ca.taibo.mediaplayer.ui.app.AppServices
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.model.MediaId
@@ -82,6 +86,13 @@ fun main() {
     val catalogDir = File(dataDir, "catalog").absolutePath
     val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
     VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+    // Podcasts need the engine library but not the torrent engine.
+    val podcastIndex = PodcastIndexAccess(secrets, builtInKey("podcastindex.key"), builtInKey("podcastindex.secret")) { key, secret ->
+        openPodcastCatalog(catalogDir, key, secret)
+    }
+    val podcasts = runCatching { podcastIndex.catalog() }.getOrNull()
+        ?.let { Podcasts(library, podcastIndex::catalog, System::currentTimeMillis) }
+    podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
     // The player comes after the cache, which must never evict what it plays.
     var playerRef: Player? = null
     val streaming = engine.getOrNull()?.let {
@@ -140,6 +151,9 @@ fun main() {
         streaming = streaming,
         casting = casting,
         tmdb = tmdb,
+        background = scope,
+        podcasts = podcasts,
+        podcastIndex = podcastIndex,
     )
     application {
         Window(
@@ -167,8 +181,10 @@ fun main() {
 }
 
 // Written into the jar by the build; empty without a key.
-private fun builtInTmdbKey(): String =
-    Thread.currentThread().contextClassLoader.getResourceAsStream("tmdb.key")?.use { it.readBytes().decodeToString().trim() }.orEmpty()
+private fun builtInTmdbKey(): String = builtInKey("tmdb.key")
+
+private fun builtInKey(resource: String): String =
+    Thread.currentThread().contextClassLoader.getResourceAsStream(resource)?.use { it.readBytes().decodeToString().trim() }.orEmpty()
 
 /** A cached or local file, else the track's torrent stream once its torrent is added. */
 private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = when (val p = sources.playable(id)) {

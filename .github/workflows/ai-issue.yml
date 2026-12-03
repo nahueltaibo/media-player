@@ -22,9 +22,12 @@ jobs:
       # Optional test phone: an adb server the runner can reach, and the phone's serial.
       adb-server-socket: ${{ vars.ADB_SERVER_SOCKET }}
       android-serial: ${{ vars.ANDROID_SERIAL }}
+      # Optional dispatcher for groom, build and fix. Empty runs them in Actions.
+      dispatch-url: ${{ vars.DISPATCH_URL }}
     # Named, not inherit, so the repo's other secrets never reach the pipeline.
     secrets:
       AI_APP_ID: ${{ secrets.AI_APP_ID }}
       AI_APP_PRIVATE_KEY: ${{ secrets.AI_APP_PRIVATE_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+      DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}

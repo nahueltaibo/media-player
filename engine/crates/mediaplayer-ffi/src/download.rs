@@ -163,6 +163,19 @@ fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Where a `Content-Range: bytes a-b/size` header starts.
+fn range_start(value: &str) -> Option<u64> {
+    value
+        .trim()
+        .strip_prefix("bytes")?
+        .trim()
+        .split('-')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// The full size from a `Content-Range: bytes a-b/size` header.
 fn range_total(value: &str) -> Option<u64> {
     value.rsplit_once('/')?.1.trim().parse().ok()
@@ -176,39 +189,51 @@ impl Download {
                 .await
                 .map_err(|_| failed("The download folder can't be written."))?;
         }
-        let have = tokio::fs::metadata(&part).await.map_or(0, |m| m.len());
+        let mut have = tokio::fs::metadata(&part).await.map_or(0, |m| m.len());
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .build()
             .map_err(|_| failed("The download didn't start."))?;
-        let mut request = client.get(&self.url);
-        if have > 0 {
-            request = request.header("Range", format!("bytes={have}-"));
-        }
-        let mut response = request.send().await.map_err(|e| DownloadError::Failed {
-            reason: if e.is_timeout() {
-                "The host is too slow right now."
-            } else {
-                "The host didn't answer. Check the connection."
+        let (mut response, resuming) = loop {
+            let mut request = client.get(&self.url);
+            if have > 0 {
+                request = request.header("Range", format!("bytes={have}-"));
             }
-            .to_owned(),
-            status: None,
-            connection: refused_or_tls(&e),
-        })?;
-        let status = response.status().as_u16();
-        let resuming = match status {
-            206 if have > 0 => true,
-            200 => false,
-            // Asked past the end: the earlier try already has the whole file.
-            416 if have > 0 => return self.finish(&part, have).await,
-            _ => {
-                return Err(DownloadError::Failed {
-                    reason: format!("The host refused the download ({status})."),
-                    status: Some(status),
-                    connection: false,
-                });
+            let response = request.send().await.map_err(|e| DownloadError::Failed {
+                reason: if e.is_timeout() {
+                    "The host is too slow right now."
+                } else {
+                    "The host didn't answer. Check the connection."
+                }
+                .to_owned(),
+                status: None,
+                connection: refused_or_tls(&e),
+            })?;
+            let status = response.status().as_u16();
+            let start = response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(range_start);
+            match status {
+                // The host must resume where the part file ends, or the file would be garbled.
+                206 if have > 0 && start == Some(have) => break (response, true),
+                200 => break (response, false),
+                // A range past the end, or one starting elsewhere: the part file can't be
+                // trusted, so the download starts over.
+                206 | 416 if have > 0 => {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    have = 0;
+                }
+                _ => {
+                    return Err(DownloadError::Failed {
+                        reason: format!("The host refused the download ({status})."),
+                        status: Some(status),
+                        connection: false,
+                    });
+                }
             }
         };
         let total = if resuming {
@@ -393,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn a_complete_part_file_just_needs_renaming() {
+    fn a_whole_part_file_is_checked_by_downloading_again() {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("three.mp3");
         std::fs::write(part_path(&dest), body()).unwrap();
@@ -402,6 +427,85 @@ mod tests {
             .run()
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), body());
+    }
+
+    #[test]
+    fn a_part_file_longer_than_the_file_starts_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("five.mp3");
+        let mut longer = body();
+        longer.extend_from_slice(b"garbage");
+        std::fs::write(part_path(&dest), longer).unwrap();
+        let (url, ranges) = host(None, None, false);
+        Download::new(url, dest.to_string_lossy().into_owned())
+            .run()
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), body());
+        assert_eq!(*ranges.lock().unwrap(), vec!["200007", "none"]);
+    }
+
+    #[test]
+    fn a_range_from_elsewhere_starts_over() {
+        assert_eq!(range_start("bytes 70000-199999/200000"), Some(70_000));
+        assert_eq!(range_start("bytes */200000"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("six.mp3");
+        std::fs::write(part_path(&dest), vec![9u8; 1_000]).unwrap();
+        let (url, ranges) = host_with_offset(500);
+        Download::new(url, dest.to_string_lossy().into_owned())
+            .run()
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), body());
+        assert_eq!(*ranges.lock().unwrap(), vec!["1000", "none"]);
+    }
+
+    /// A host that answers any range from `offset` instead of where it was asked.
+    fn host_with_offset(offset: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/episode.mp3", listener.local_addr().unwrap());
+        let ranges = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&ranges);
+        std::thread::spawn(move || {
+            let data = body();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let range = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes="))
+                    .map(|r| r.trim_end_matches('-').to_owned());
+                log.lock()
+                    .unwrap()
+                    .push(range.clone().unwrap_or_else(|| "none".to_owned()));
+                let (code, from) = if range.is_some() {
+                    (206, offset)
+                } else {
+                    (200, 0)
+                };
+                let rest = &data[from..];
+                let mut header = format!(
+                    "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    rest.len()
+                );
+                if code == 206 {
+                    let _ = write!(
+                        header,
+                        "Content-Range: bytes {from}-{}/{}\r\n",
+                        data.len() - 1,
+                        data.len()
+                    );
+                }
+                header += "\r\n";
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(rest);
+            }
+        });
+        (url, ranges)
     }
 
     #[test]

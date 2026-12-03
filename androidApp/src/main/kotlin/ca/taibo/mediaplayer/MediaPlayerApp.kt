@@ -8,6 +8,7 @@ import ca.taibo.mediaplayer.cast.DlnaFinder
 import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.fileDownload
 import ca.taibo.mediaplayer.engine.openMusicCatalog
 import ca.taibo.mediaplayer.engine.openPodcastCatalog
 import ca.taibo.mediaplayer.engine.openSubtitleSearch
@@ -34,6 +35,7 @@ import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.Discovery
 import ca.taibo.mediaplayer.streaming.DiscoveryLog
+import ca.taibo.mediaplayer.streaming.EpisodeDownloads
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.FileSample
 import ca.taibo.mediaplayer.streaming.MediaCache
@@ -114,6 +116,9 @@ class MediaPlayerApp : Application(), LibraryHost {
         private set
     lateinit var podcastIndex: PodcastIndexAccess
         private set
+    /** Podcast episodes the user downloads, kept in the cache. */
+    lateinit var downloads: EpisodeDownloads
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -175,23 +180,26 @@ class MediaPlayerApp : Application(), LibraryHost {
             this, library, player, casting, streamUri = sources::uri,
             torrentSubtitles = { torrentSubtitles?.forVideo(it) ?: emptyFlow() },
         )
+        // Outside the engine, so podcasts download and their files stay under the limit without it.
+        val unmetered = UnmeteredWatcher(this).unmetered
+        var followerRef: StreamFollower? = null
+        // What plays is never evicted: a video through the follower, anything in the music player.
+        val cache = MediaCache(
+            library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) },
+            playing = { setOfNotNull(followerRef?.playingItem(), player.state.value.current?.item?.id) },
+        )
+        var downloadGate: kotlinx.coroutines.flow.Flow<Boolean> = unmetered
         if (engine != null) {
-            lateinit var follower: StreamFollower
-            // What plays is never evicted: a video through the follower, anything in the music player.
-            val cache = MediaCache(
-                library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) },
-                playing = { setOfNotNull(follower.playingItem(), player.state.value.current?.item?.id) },
-            )
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
             lateinit var videos: StreamingVideoResolver
             // A stall moves a TMDB video to its next torrent, a track to its album's.
-            follower = StreamFollower(
+            val follower = StreamFollower(
                 engine, sources, cache, System::currentTimeMillis,
                 fallback = { id, hash -> if (TmdbIds.isVideo(id)) videos.replace(id, hash) else resolver.replace(id, hash) },
                 log = { Log.i("StreamFollower", it) },
             )
+            followerRef = follower
             val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
-            val unmetered = UnmeteredWatcher(this).unmetered
             val rules = StreamRules(library, engine, unmetered, detectsMobileData = true)
             val catalog = openMusicCatalog(catalogDir)
             val gate = StreamGate(library, engine, rules.waitingForWifi)
@@ -200,6 +208,8 @@ class MediaPlayerApp : Application(), LibraryHost {
             // Background checks use Wi-Fi only, whatever the Wi-Fi only setting says.
             val allowed = combine(unmetered, follower.isStreaming, gate.trafficAllowed) { free, playing, open -> free && !playing && open }
                 .stateIn(scope, SharingStarted.Eagerly, false)
+            // Episode downloads wait like background checks: unmetered, nothing streaming, traffic allowed.
+            downloadGate = allowed
             val preResolver = PreResolver(
                 library, catalog, resolver, discovery, log, allowed, follower::busyHashes, System::currentTimeMillis,
             )
@@ -217,6 +227,12 @@ class MediaPlayerApp : Application(), LibraryHost {
             keeper.follow(scope)
             ArtistPhotos(library, catalog).follow(scope)
         }
+        downloads = EpisodeDownloads(
+            library, cache, File(files.dir, "downloads").absolutePath, downloadGate, ::fileDownload,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            enforce = { cache.enforce(null, null, keep = followerRef?.busyHashes().orEmpty()) },
+            log = { Log.i("EpisodeDownloads", it) },
+        )
         nextEpisodes = NextEpisodes(
             library, today = { LocalDate.now().toEpochDay() }, tmdb::catalog, videoResolver, streaming?.follower,
             log = { Log.i("NextEpisodes", it) },

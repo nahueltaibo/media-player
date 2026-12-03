@@ -7,14 +7,15 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 
 /**
- * Streamed files that finished downloading, kept under [limitBytes] together with the engine's
- * piece store. Over the limit, torrents with nothing left to stream go first, then cached
- * files, least recently played first. Pinned files and what is playing are never evicted.
+ * Streamed files that finished downloading and downloaded episodes, kept under [limitBytes]
+ * together with the engine's piece store. Over the limit, torrents with nothing left to stream
+ * go first, then cached files, least recently played first. Pinned files and what is playing
+ * are never evicted. Without the engine ([streaming] null) it keeps files only.
  */
 class MediaCache(
     private val library: MediaLibrary,
-    private val streaming: Streaming,
-    private val files: CacheFiles,
+    private val streaming: Streaming?,
+    internal val files: CacheFiles,
     private val now: () -> Long,
     limitBytes: Long? = null,
     private val log: (String) -> Unit = {},
@@ -57,8 +58,10 @@ class MediaCache(
             files.delete(it)
             orphans.remove(it)
         }
-        for (hash in streaming.torrents()) {
-            if (hash != playingHash) runCatching { streaming.remove(hash) }
+        streaming?.let { engine ->
+            for (hash in engine.torrents()) {
+                if (hash != playingHash) runCatching { engine.remove(hash) }
+            }
         }
         for (entry in library.cacheEntries()) {
             if (entry.pinned || entry.itemId in keep) continue
@@ -68,23 +71,29 @@ class MediaCache(
     }
 
     /** Moves a complete download into the cache as [id]'s file; false when it is cached already or larger than the limit. */
-    fun admit(id: MediaId, savedPath: String): Boolean {
+    fun admit(id: MediaId, savedPath: String): Boolean = admit(id, savedPath, pinned = false)
+
+    /**
+     * As [admit]; a [pinned] file, one the user asked to download, is never evicted and may be
+     * over the limit.
+     */
+    fun admit(id: MediaId, savedPath: String, pinned: Boolean): Boolean {
         if (library.sources(id).any { it.source is MediaSource.CachedFile }) return false
         // A file over the limit would evict everything else and still not fit, so it keeps streaming.
         val bytes = files.size(savedPath)
-        if (bytes > limitBytes) {
+        if (!pinned && bytes > limitBytes) {
             log("Not caching $id: ${bytes / MB} MB is over the ${limitBytes / MB} MB limit")
             return false
         }
         val extension = savedPath.substringAfterLast('.', "").takeIf { it.length in 1..5 }
         val name = id.value.replace(Regex("[^A-Za-z0-9._-]"), "_") + (extension?.let { ".$it" } ?: "")
         val path = files.moveIn(savedPath, name)
-        library.addSource(id, StoredSource(MediaSource.CachedFile(path), files.size(path), pinned = false, now()))
+        library.addSource(id, StoredSource(MediaSource.CachedFile(path), files.size(path), pinned = pinned, now()))
         log("Cached $id: ${bytes / MB} MB")
         return true
     }
 
-    fun usedBytes(): Long = library.cacheEntries().sumOf { it.sizeBytes } + streaming.storeBytes()
+    fun usedBytes(): Long = library.cacheEntries().sumOf { it.sizeBytes } + (streaming?.storeBytes() ?: 0)
 
     /**
      * Drops torrents whose files are all cached, then evicts until under the limit.
@@ -92,9 +101,11 @@ class MediaCache(
      * holds torrents still downloading for the queue, and [keepItems] cached files about to play.
      */
     fun enforce(playing: MediaId?, playingHash: String?, keep: Set<String> = emptySet(), keepItems: Set<MediaId> = emptySet()) {
-        val inUse = library.torrentsInUse()
-        for (hash in streaming.torrents()) {
-            if (hash != playingHash && hash !in inUse && hash !in keep) runCatching { streaming.remove(hash) }
+        streaming?.let { engine ->
+            val inUse = library.torrentsInUse()
+            for (hash in engine.torrents()) {
+                if (hash != playingHash && hash !in inUse && hash !in keep) runCatching { engine.remove(hash) }
+            }
         }
         val playingNow = protectedIds(playing)
         orphans.filterValues { it !in playingNow }.keys.forEach {

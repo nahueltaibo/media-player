@@ -5,7 +5,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /** The cache folder on disk. */
-class FileCache(private val dir: File) : CacheFiles {
+class FileCache(val dir: File) : CacheFiles {
     override fun exists(path: String) = File(path).isFile
 
     override fun size(path: String) = File(path).length()

@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
             background = app.scope,
             podcasts = app.podcasts,
             podcastIndex = app.podcastIndex,
+            downloads = app.downloads,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

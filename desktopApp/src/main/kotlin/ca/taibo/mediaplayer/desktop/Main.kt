@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
+import ca.taibo.mediaplayer.engine.fileDownload
 import ca.taibo.mediaplayer.engine.openMusicCatalog
 import ca.taibo.mediaplayer.engine.openPodcastCatalog
 import ca.taibo.mediaplayer.engine.openVideoCatalog
@@ -37,6 +38,7 @@ import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.Discovery
 import ca.taibo.mediaplayer.streaming.DiscoveryLog
+import ca.taibo.mediaplayer.streaming.EpisodeDownloads
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
@@ -95,14 +97,16 @@ fun main() {
     podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
     // The player comes after the cache, which must never evict what it plays.
     var playerRef: Player? = null
+    var followerRef: StreamFollower? = null
+    // Outside the engine, so downloaded episodes stay under the limit without it.
+    val cache = MediaCache(
+        library, engine.getOrNull(), files, System::currentTimeMillis,
+        playing = { setOfNotNull(followerRef?.playingItem(), playerRef?.state?.value?.current?.item?.id) },
+    )
     val streaming = engine.getOrNull()?.let {
-        lateinit var follower: StreamFollower
-        val cache = MediaCache(
-            library, it, files, System::currentTimeMillis,
-            playing = { setOfNotNull(follower.playingItem(), playerRef?.state?.value?.current?.item?.id) },
-        )
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
-        follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
+        val follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
+        followerRef = follower
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
@@ -135,6 +139,12 @@ fun main() {
         it.keeper.follow(scope)
         ArtistPhotos(library, it.catalog).follow(scope)
     }
+    // A desktop can't tell mobile data from Wi-Fi, so downloads never wait.
+    val downloads = EpisodeDownloads(
+        library, cache, File(files.dir, "downloads").absolutePath, MutableStateFlow(true), ::fileDownload,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        enforce = { cache.enforce(null, null, keep = followerRef?.busyHashes().orEmpty()) },
+    )
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
     ListenProgress(library, System::currentTimeMillis).follow(player, scope)
@@ -154,6 +164,9 @@ fun main() {
         background = scope,
         podcasts = podcasts,
         podcastIndex = podcastIndex,
+        downloads = downloads,
+        // The audio output plays files and torrents, not web addresses.
+        downloadBeforePlay = true,
     )
     application {
         Window(

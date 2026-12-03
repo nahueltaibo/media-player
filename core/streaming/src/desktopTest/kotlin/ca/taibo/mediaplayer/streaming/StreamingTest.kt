@@ -568,6 +568,21 @@ class StreamingTest {
     }
 
     @Test
+    fun whatThePlayersPlayIsNeverEvictedThoughNoCallerNamesIt() {
+        val ids = (1..3).map { MediaId("pod:ep:$it") }
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 150, playing = { setOf(ids[0], ids[1]) })
+        ids.forEachIndexed { i, id ->
+            files.files["/cache/$i"] = 100
+            library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/$i"), 100, pinned = false, addedAtMs = 0))
+        }
+
+        cache.enforce(playing = null, playingHash = null)
+        assertEquals(setOf("/cache/0", "/cache/1"), files.files.keys)
+        cache.clear(playing = null, playingHash = null)
+        assertEquals(setOf("/cache/0", "/cache/1"), files.files.keys)
+    }
+
+    @Test
     fun clearingTheCacheKeepsPinnedAndPlayingFilesAndThePlayingTorrent() {
         val cache = MediaCache(library, engine, files, { clock })
         val ids = (1..3).map { MediaId("mb:track:x:$it") }

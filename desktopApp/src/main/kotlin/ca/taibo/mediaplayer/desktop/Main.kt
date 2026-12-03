@@ -26,7 +26,9 @@ import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.AlbumResolver
@@ -80,10 +82,16 @@ fun main() {
     val catalogDir = File(dataDir, "catalog").absolutePath
     val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
     VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+    // The player comes after the cache, which must never evict what it plays.
+    var playerRef: Player? = null
     val streaming = engine.getOrNull()?.let {
-        val cache = MediaCache(library, it, files, System::currentTimeMillis)
+        lateinit var follower: StreamFollower
+        val cache = MediaCache(
+            library, it, files, System::currentTimeMillis,
+            playing = { setOfNotNull(follower.playingItem(), playerRef?.state?.value?.current?.item?.id) },
+        )
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
-        val follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
+        follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
@@ -109,6 +117,7 @@ fun main() {
     val castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val casting = Casting(local, listOf(DlnaFinder(castScope)), TrackPublisher(sources, engine.getOrNull()), castScope)
     val player = casting.player
+    playerRef = player
     streaming?.let {
         it.rules.follow(scope)
         it.follower.follow(player, scope)
@@ -117,6 +126,7 @@ fun main() {
     }
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
+    ListenProgress(library, System::currentTimeMillis).follow(player, scope)
     val services = AppServices(
         library = library,
         scanner = scanner,

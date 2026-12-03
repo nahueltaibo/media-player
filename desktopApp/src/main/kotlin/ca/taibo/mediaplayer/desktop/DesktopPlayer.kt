@@ -89,8 +89,13 @@ class DesktopPlayer(
         val s = _state.value
         if (s.current == null) return@change
         if (s.playing) output.pause() else {
-            // Ended: start the track again rather than sit at its end.
-            if (output.status().finished) load(0, play = true) else output.play()
+            when {
+                // An episode that ended stays stopped at its end; playing it again starts from its row.
+                output.status().finished && s.spoken -> _state.value = s.copy(ended = true, playing = false)
+                // Ended: start the track again rather than sit at its end.
+                output.status().finished -> load(0, play = true)
+                else -> output.play()
+            }
         }
         poll()
     }
@@ -185,10 +190,21 @@ class DesktopPlayer(
         _state.value = PlayerState(shuffle = _state.value.shuffle, repeat = _state.value.repeat)
     }
 
-    // Spoken items arrive in a later change.
-    override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+    override fun play(item: Playable, startMs: Long, speed: Float) = change {
+        val queue = listOf(QueueEntry(nextKey++, item))
+        unshuffled = queue
+        // Desktop audio has no speed control, so it plays at 1.
+        _state.value = PlayerState(queue, 0)
+        load(startMs, play = true)
+    }
 
-    override fun skip(deltaMs: Long) = Unit
+    override fun skip(deltaMs: Long) = change {
+        // The output's own position: the state's may be a poll behind.
+        val status = output.status()
+        val target = (status.positionMs.toLong() + deltaMs).coerceAtLeast(0)
+        val duration = status.durationMs?.toLong() ?: _state.value.durationMs
+        seek(duration?.let { target.coerceAtMost(it) } ?: target)
+    }
 
     override fun setSpeed(speed: Float) = Unit
 
@@ -212,7 +228,7 @@ class DesktopPlayer(
                 null -> throw IllegalStateException("the file is no longer in your folders")
             }
             if (play) output.play()
-            _state.value = _state.value.copy(error = null)
+            _state.value = _state.value.copy(error = null, ended = false)
         } catch (e: AudioException) {
             _state.value = _state.value.copy(error = e.message, playing = false)
         } catch (e: IllegalStateException) {
@@ -223,6 +239,7 @@ class DesktopPlayer(
 
     private fun seek(positionMs: Long) {
         runCatching { output.seek(positionMs.coerceAtLeast(0).toULong()) }
+        _state.value = _state.value.copy(ended = false)
         poll()
     }
 
@@ -252,7 +269,10 @@ class DesktopPlayer(
             buffering = status.buffering,
             error = status.error ?: _state.value.error,
         )
-        if (status.finished && wasPlaying) advance(userAsked = false)
+        if (status.finished && wasPlaying) {
+            // A podcast or book stops at its end: there is no queue after it.
+            if (_state.value.spoken) _state.value = _state.value.copy(ended = true, playing = false) else advance(userAsked = false)
+        }
         wasPlaying = status.playing
     }
 

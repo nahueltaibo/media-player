@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.RetrieverVideoReader
 import ca.taibo.mediaplayer.library.SafFolderReader
+import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
@@ -159,11 +160,16 @@ class MediaPlayerApp : Application(), LibraryHost {
             torrentSubtitles = { torrentSubtitles?.forVideo(it) ?: emptyFlow() },
         )
         if (engine != null) {
-            val cache = MediaCache(library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) })
+            lateinit var follower: StreamFollower
+            // What plays is never evicted: a video through the follower, anything in the music player.
+            val cache = MediaCache(
+                library, engine, files, System::currentTimeMillis, log = { Log.i("MediaCache", it) },
+                playing = { setOfNotNull(follower.playingItem(), player.state.value.current?.item?.id) },
+            )
             val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
             lateinit var videos: StreamingVideoResolver
             // A stall moves a TMDB video to its next torrent, a track to its album's.
-            val follower = StreamFollower(
+            follower = StreamFollower(
                 engine, sources, cache, System::currentTimeMillis,
                 fallback = { id, hash -> if (TmdbIds.isVideo(id)) videos.replace(id, hash) else resolver.replace(id, hash) },
                 log = { Log.i("StreamFollower", it) },
@@ -202,6 +208,7 @@ class MediaPlayerApp : Application(), LibraryHost {
         PlayHistory(library, System::currentTimeMillis).follow(player, scope)
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
+        ListenProgress(library, System::currentTimeMillis).follow(player, scope)
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) {
             // A folder that couldn't be read drops its videos for now; their downloads wait for the next launch.

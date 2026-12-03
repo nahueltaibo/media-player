@@ -18,7 +18,11 @@ class MediaCache(
     private val now: () -> Long,
     limitBytes: Long? = null,
     private val log: (String) -> Unit = {},
+    /** What plays now, in the music player or a video, besides any id a caller passes. */
+    private val playing: () -> Set<MediaId> = { emptySet() },
 ) {
+    private fun protectedIds(playing: MediaId?): Set<MediaId> = this.playing() + setOfNotNull(playing)
+
     var limitBytes: Long = limitBytes ?: library.setting(LIMIT_KEY)?.toLongOrNull() ?: DEFAULT_LIMIT_BYTES
         private set
 
@@ -40,7 +44,7 @@ class MediaCache(
     fun forget(id: MediaId, playing: MediaId?) {
         for (cached in library.sources(id).map { it.source }.filterIsInstance<MediaSource.CachedFile>()) {
             library.removeSource(id, cached)
-            if (id == playing) orphans[cached.path] = id else files.delete(cached.path)
+            if (id in protectedIds(playing)) orphans[cached.path] = id else files.delete(cached.path)
             log("Dropped $id's cached file for another version")
         }
     }
@@ -48,7 +52,8 @@ class MediaCache(
     private val orphans = mutableMapOf<String, MediaId>()
 
     fun clear(playing: MediaId?, playingHash: String?) {
-        orphans.filterValues { it != playing }.keys.forEach {
+        val keep = protectedIds(playing)
+        orphans.filterValues { it !in keep }.keys.forEach {
             files.delete(it)
             orphans.remove(it)
         }
@@ -56,7 +61,7 @@ class MediaCache(
             if (hash != playingHash) runCatching { streaming.remove(hash) }
         }
         for (entry in library.cacheEntries()) {
-            if (entry.pinned || entry.itemId == playing) continue
+            if (entry.pinned || entry.itemId in keep) continue
             files.delete(entry.path)
             library.removeSource(entry.itemId, MediaSource.CachedFile(entry.path))
         }
@@ -91,7 +96,8 @@ class MediaCache(
         for (hash in streaming.torrents()) {
             if (hash != playingHash && hash !in inUse && hash !in keep) runCatching { streaming.remove(hash) }
         }
-        orphans.filterValues { it != playing }.keys.forEach {
+        val playingNow = protectedIds(playing)
+        orphans.filterValues { it !in playingNow }.keys.forEach {
             files.delete(it)
             orphans.remove(it)
         }
@@ -99,7 +105,7 @@ class MediaCache(
         if (used <= limitBytes) return
         for (entry in library.cacheEntries()) {
             if (used <= limitBytes) break
-            if (entry.pinned || entry.itemId == playing || entry.itemId in keepItems) continue
+            if (entry.pinned || entry.itemId in playingNow || entry.itemId in keepItems) continue
             files.delete(entry.path)
             library.removeSource(entry.itemId, MediaSource.CachedFile(entry.path))
             used -= entry.sizeBytes

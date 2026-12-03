@@ -59,6 +59,11 @@ WHERE parent_id = :podcast AND kind = 'podcast_episode'
     AND id NOT IN (SELECT item_id FROM progress WHERE position_ms > 0 OR played = 1)
     AND id NOT IN (SELECT item_id FROM source WHERE kind = 'cache');
 
+-- Every episode with a downloaded file, for rows that mix podcasts.
+downloadedEpisodeIds:
+SELECT DISTINCT source.item_id FROM source JOIN item ON item.id = source.item_id
+WHERE item.kind = 'podcast_episode' AND source.kind = 'cache';
+
 -- Episodes with a downloaded file, for the rows' Downloaded state.
 downloadedEpisodes:
 SELECT source.item_id, source.location FROM source JOIN item ON item.id = source.item_id

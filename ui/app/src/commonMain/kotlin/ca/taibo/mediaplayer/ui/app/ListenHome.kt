@@ -102,6 +102,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
     val continuing by remember { library.continueListening() }.collectAsState(emptyList())
     val since = remember { services.now() - Podcasts.NEW_EPISODE_DAYS * DAY_MS }
     val fresh by remember { library.newEpisodes(since) }.collectAsState(emptyList())
+    val downloaded by remember { library.downloadedEpisodeIds() }.collectAsState(emptySet())
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     // iTunes allows about 20 searches a minute, so it searches once typing stops.
@@ -163,19 +164,19 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             if (continuing.isNotEmpty()) {
                 item {
                     Shelf("Continue listening") {
-                        items(continuing, key = { it.id.value }) { item -> ContinueCard(item, services) }
+                        items(continuing.distinctBy { it.id }, key = { "continue-" + it.id.value }) { item -> ContinueCard(item, services) }
                     }
                 }
             }
             if (fresh.isNotEmpty()) {
                 item { SectionTitle("New episodes") }
-                items(fresh.take(NEW_EPISODES_SHOWN), key = { "new-" + it.id.value }) { episode ->
-                    EpisodeRow(services, episode, progress = null, downloaded = false, showArtwork = true)
+                items(fresh.distinctBy { it.id }.take(NEW_EPISODES_SHOWN), key = { "new-" + it.id.value }) { episode ->
+                    EpisodeRow(services, episode, progress = null, downloaded = episode.id in downloaded, showArtwork = true)
                 }
             }
             if (subs.isNotEmpty()) {
                 item { SectionTitle("Your podcasts") }
-                items(subs.chunked(GRID_COLUMNS), key = { row -> "grid-" + row.first().id.value }) { row ->
+                items(subs.distinctBy { it.id }.chunked(GRID_COLUMNS), key = { row -> "grid-" + row.first().id.value }) { row ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
                         horizontalArrangement = Arrangement.spacedBy(Space.m),
@@ -191,7 +192,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             if (trending.isNotEmpty()) {
                 item {
                     Shelf("Trending") {
-                        items(trending, key = { "trend-" + it.id }) { hit ->
+                        items(trending.distinctBy { it.id }, key = { "trend-" + it.id }) { hit ->
                             MediaCard(
                                 hit.title, hit.author, CardStyle.Square,
                                 onClick = { navigator.open(Route.Podcast(MediaId(hit.id), hit.title, hit)) },
@@ -262,7 +263,7 @@ private fun LazyListScope.searchResults(
     results: Load<List<PodcastHit>>?,
     navigator: Navigator,
 ) {
-    val mine = subscriptions.filter { it.title.contains(query, ignoreCase = true) }
+    val mine = subscriptions.filter { it.title.contains(query, ignoreCase = true) }.distinctBy { it.id }
     if (mine.isNotEmpty()) {
         item { SectionTitle("Your podcasts") }
         items(mine, key = { "mine-" + it.id.value }) { podcast ->
@@ -274,7 +275,8 @@ private fun LazyListScope.searchResults(
         is Load.Failed -> item { MessageRow(results.message) }
         is Load.Done -> {
             val mineIds = mine.map { it.id.value }.toSet()
-            val found = results.value.filter { it.id !in mineIds }
+            // iTunes can list the same feed twice; each key must appear once.
+            val found = results.value.filter { it.id !in mineIds }.distinctBy { it.id }
             if (found.isEmpty() && mine.isEmpty()) item { MessageRow("No podcasts found for \"$query\".") }
             if (found.isNotEmpty()) item { SectionTitle("Podcasts") }
             items(found, key = { "hit-" + it.id }) { hit ->

@@ -747,6 +747,10 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Episodes and books started and not finished, most recent first. */
     fun continueListening(limit: Long = 20): Flow<List<Playable>> = podcasts.continueListening(limit).listFlow()
 
+    /** Every downloaded episode, of any podcast. */
+    fun downloadedEpisodeIds(): Flow<Set<MediaId>> =
+        podcasts.downloadedEpisodeIds().asFlow().mapToList(Dispatchers.Default).map { ids -> ids.map(::MediaId).toSet() }
+
     /** [podcast]'s downloaded episodes and their files. */
     fun downloadedEpisodes(podcast: MediaId): Flow<Map<MediaId, String>> =
         podcasts.downloadedEpisodes(podcast.value).asFlow().mapToList(Dispatchers.Default)

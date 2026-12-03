@@ -522,6 +522,7 @@ class PodcastLibraryTest {
         library.saveProgress(started.id, PlaybackProgress(60_000, 3_600_000, false, 10))
         library.addSource(downloaded.id, StoredSource(MediaSource.CachedFile("/cache/2.mp3"), 100, pinned = true, addedAtMs = 2))
         assertEquals(mapOf(downloaded.id to "/cache/2.mp3"), library.downloadedEpisodes(radiolab.id).first())
+        assertEquals(setOf(downloaded.id), library.downloadedEpisodeIds().first())
         library.unsubscribe(radiolab.id)
         assertEquals(emptyList(), library.subscriptions().first())
         assertEquals(setOf(started.id, downloaded.id), library.podcastEpisodes(radiolab.id).first().map { it.episode.id }.toSet())

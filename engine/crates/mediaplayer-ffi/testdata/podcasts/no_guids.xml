@@ -12,5 +12,9 @@
       <guid>   </guid>
       <enclosure url="https://media.example.com/b.mp3" type="audio/mpeg"/>
     </item>
+    <item>
+      <title>A again</title>
+      <enclosure url="https://media.example.com/a.mp3" type="audio/mpeg"/>
+    </item>
   </channel>
 </rss>

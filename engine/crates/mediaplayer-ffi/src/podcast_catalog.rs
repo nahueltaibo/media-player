@@ -200,20 +200,23 @@ struct ItunesHit {
     feed_url: Option<String>,
 }
 
+/// Each podcast once, where it first appears: iTunes can list the same feed twice.
+fn distinct(hits: impl Iterator<Item = PodcastHit>) -> Vec<PodcastHit> {
+    let mut seen = std::collections::HashSet::new();
+    hits.filter(|h| seen.insert(h.id.clone())).collect()
+}
+
 fn itunes_hits(page: ItunesPage) -> Vec<PodcastHit> {
-    page.results
-        .into_iter()
-        .filter_map(|h| {
-            let feed_url = web_url(h.feed_url)?;
-            Some(PodcastHit {
-                id: podcast_id(feed_url.clone()),
-                title: text(h.collection_name).or_else(|| text(h.track_name))?,
-                author: text(h.artist_name),
-                artwork_url: web_url(h.artwork_url600).or_else(|| web_url(h.artwork_url100)),
-                feed_url,
-            })
+    distinct(page.results.into_iter().filter_map(|h| {
+        let feed_url = web_url(h.feed_url)?;
+        Some(PodcastHit {
+            id: podcast_id(feed_url.clone()),
+            title: text(h.collection_name).or_else(|| text(h.track_name))?,
+            author: text(h.artist_name),
+            artwork_url: web_url(h.artwork_url600).or_else(|| web_url(h.artwork_url100)),
+            feed_url,
         })
-        .collect()
+    }))
 }
 
 // Podcast Index
@@ -234,19 +237,16 @@ struct TrendingFeed {
 }
 
 fn trending_hits(page: TrendingPage) -> Vec<PodcastHit> {
-    page.feeds
-        .into_iter()
-        .filter_map(|f| {
-            let feed_url = web_url(f.url)?;
-            Some(PodcastHit {
-                id: podcast_id(feed_url.clone()),
-                title: text(f.title)?,
-                author: text(f.author),
-                artwork_url: web_url(f.artwork).or_else(|| web_url(f.image)),
-                feed_url,
-            })
+    distinct(page.feeds.into_iter().filter_map(|f| {
+        let feed_url = web_url(f.url)?;
+        Some(PodcastHit {
+            id: podcast_id(feed_url.clone()),
+            title: text(f.title)?,
+            author: text(f.author),
+            artwork_url: web_url(f.artwork).or_else(|| web_url(f.image)),
+            feed_url,
         })
-        .collect()
+    }))
 }
 
 // RSS
@@ -578,9 +578,12 @@ fn parse_feed(feed_url: &str, body: &[u8]) -> Result<PodcastFeed, PodcastError> 
         _ => return Err(unreadable()),
     };
     let artwork = web_url(channel.itunes_image).or_else(|| web_url(channel.image_url));
+    // A guid repeated in a feed is one episode: the first one listed.
+    let mut seen = std::collections::HashSet::new();
     let episodes = items
         .into_iter()
         .filter_map(|i| episode(feed_url, i, artwork.as_ref()))
+        .filter(|e| seen.insert(e.id.clone()))
         .collect();
     Ok(PodcastFeed {
         id: podcast_id(feed_url.to_owned()),
@@ -1155,7 +1158,11 @@ mod tests {
     #[test]
     fn search_and_trending_answers_are_read() {
         let hits = itunes_hits(serde_json::from_str(ITUNES_SEARCH).unwrap());
-        assert_eq!(hits.len(), 2, "a result without a feed is dropped");
+        assert_eq!(
+            hits.len(),
+            2,
+            "a result without a feed and a repeated feed are dropped"
+        );
         assert_eq!(hits[0].title, "Radiolab");
         assert_eq!(hits[0].author.as_deref(), Some("WNYC Studios"));
         assert_eq!(

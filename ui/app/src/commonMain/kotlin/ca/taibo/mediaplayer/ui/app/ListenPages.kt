@@ -132,7 +132,7 @@ internal fun PodcastPage(route: Route.Podcast, services: AppServices, navigator:
         when {
             list == null -> item { LoadingRow("Loading episodes…") }
             list.isEmpty() && feedError == null -> item { LoadingRow("Reading the feed…") }
-            else -> items(list, key = { it.episode.id.value }) { row ->
+            else -> items(list.distinctBy { it.episode.id }, key = { it.episode.id.value }) { row ->
                 EpisodeRow(services, row.episode, row.progress, downloaded = row.episode.id in downloaded)
             }
         }

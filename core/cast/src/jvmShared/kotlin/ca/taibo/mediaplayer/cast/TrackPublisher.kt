@@ -1,10 +1,12 @@
 package ca.taibo.mediaplayer.cast
 
 import ca.taibo.mediaplayer.engine.Streaming
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.streaming.Playable
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -38,8 +40,10 @@ class SeekableMedia(
 /**
  * Relays requests to the engine's loopback stream server, which already handles ranges and
  * waits for torrent pieces. Its URL holds the engine's token: it must not reach a device.
+ * [size], the file's length, fills in a range's total when the engine leaves it out, as
+ * receivers need it to seek.
  */
-class LoopbackMedia(private val url: String, private val fallbackType: String) : ServedMedia {
+class LoopbackMedia(private val url: String, private val fallbackType: String, private val size: Long? = null) : ServedMedia {
     override fun open(range: String?): MediaResponse {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
@@ -48,11 +52,13 @@ class LoopbackMedia(private val url: String, private val fallbackType: String) :
         range?.let { c.setRequestProperty("Range", it) }
         val status = c.responseCode
         val body = if (status >= 400) c.errorStream else c.inputStream
+        val range = c.getHeaderField("Content-Range")
         return MediaResponse(
             status,
-            c.contentType ?: fallbackType,
+            // Devices refuse media typed as plain bytes.
+            c.contentType?.takeUnless { it.startsWith("application/octet-stream") } ?: fallbackType,
             c.getHeaderField("Content-Length")?.toLongOrNull(),
-            c.getHeaderField("Content-Range"),
+            if (size != null && range != null && range.endsWith("/*")) range.dropLast(1) + size else range,
             body,
         )
     }
@@ -71,40 +77,92 @@ class TrackPublisher(
     override fun open(deviceHost: String) = server.start(LanMediaServer.localAddressFor(deviceHost))
 
     override fun publish(track: Track): RemoteMedia? {
-        val (media, name) = when (val p = sources.playable(track.id)) {
-            is Playable.Local -> if (p.path.contains("://")) {
-                openUri(p.path) ?: return null
-            } else {
-                val file = File(p.path)
-                SeekableMedia.file(file, mimeOf(file.name)) to file.name
-            }
-            is Playable.Stream -> {
-                val engine = streaming ?: return null
-                val info = sources.ensureAdded(p.infoHash)
-                val name = info.files.firstOrNull { it.index == p.file }?.path
-                LoopbackMedia(engine.streamUrl(p.infoHash, p.file), mimeOf(name)) to name
-            }
-            null -> return null
-        }
-        val url = server.publish(media, name?.substringAfterLast('.', "")?.lowercase())
+        val (media, name) = source(track.id, video = false) ?: return null
+        val url = server.publish(media, extensionOf(name))
         return RemoteMedia(url, mimeOf(name), track.title, track.artistName, track.albumTitle, track.artworkUrl, track.durationMs)
+    }
+
+    /**
+     * Serves the video and each subtitle that can show on a device, as WebVTT, and an SRT one
+     * also as SubRip for DLNA TVs. A torrent's subtitles are relayed from the engine.
+     */
+    override fun publishVideo(id: MediaId, meta: VideoMeta, subtitles: List<SubtitleSource>): RemoteMedia? {
+        val (media, name) = source(id, video = true) ?: return null
+        val url = server.publish(media, extensionOf(name))
+        var trackId = 0L
+        val served = subtitles.mapNotNull { s ->
+            val format = subtitleFormat(s) ?: return@mapNotNull null
+            val text = SubtitleText { readSubtitle(s) }
+            val vtt = server.publish(TextMedia(VTT) { text.vtt(format) }, "vtt")
+            val srt = if (format == SubtitleFormat.Srt) server.publish(TextMedia(SRT) { text.decoded() }, "srt") else null
+            RemoteSubtitle(++trackId, s.id, vtt, srt, s.language, s.label)
+        }
+        return RemoteMedia(url, mimeOf(name, video = true), meta.title, null, null, meta.artworkUrl, meta.durationMs, meta, served)
+    }
+
+    // The item's bytes and its file name, for the type.
+    private fun source(id: MediaId, video: Boolean): Pair<ServedMedia, String?>? = when (val p = sources.playable(id)) {
+        is Playable.Local -> if (p.path.contains("://")) {
+            openUri(p.path)
+        } else {
+            val file = File(p.path)
+            SeekableMedia.file(file, mimeOf(file.name, video)) to file.name
+        }
+        is Playable.Stream -> streaming?.let { engine ->
+            val info = sources.ensureAdded(p.infoHash)
+            val file = info.files.firstOrNull { it.index == p.file }
+            LoopbackMedia(engine.streamUrl(p.infoHash, p.file), mimeOf(file?.path, video), file?.sizeBytes) to file?.path
+        }
+        null -> null
+    }
+
+    private fun readSubtitle(s: SubtitleSource): ByteArray {
+        val body = when {
+            s.loopback -> LoopbackMedia(s.location, SRT).open(null).also { if (it.status >= 400) throw IOException("the subtitle isn't ready") }.body
+            s.location.contains("://") -> openUri(s.location)?.first?.open(null)?.body
+            else -> File(s.location).inputStream()
+        } ?: throw IOException("the subtitle can't be read")
+        return body.use { it.readCapped(MAX_SUBTITLE_BYTES) }
     }
 
     override fun close() = server.stop()
 }
 
-/** A MIME type from a file name; devices refuse media typed as plain bytes. */
-fun mimeOf(name: String?): String = when (name?.substringAfterLast('.', "")?.lowercase()) {
+/**
+ * A MIME type from a file name; devices refuse media typed as plain bytes. For a [video], WebM
+ * is video and an unknown type guesses MP4, the most widely played.
+ */
+fun mimeOf(name: String?, video: Boolean = false): String = when (name?.substringAfterLast('.', "")?.lowercase()) {
     "mp3" -> "audio/mpeg"
     "flac" -> "audio/flac"
     "m4a", "m4b", "aac" -> "audio/mp4"
     "ogg", "oga" -> "audio/ogg"
     "opus" -> "audio/ogg"
     "wav" -> "audio/wav"
-    "webm" -> "audio/webm"
+    "webm" -> if (video) "video/webm" else "audio/webm"
     "mp4", "m4v" -> "video/mp4"
     "mkv" -> "video/x-matroska"
-    else -> "audio/mpeg"
+    "avi" -> "video/x-msvideo"
+    "mov" -> "video/quicktime"
+    "ts", "m2ts", "mts" -> "video/mp2t"
+    else -> if (video) "video/mp4" else "audio/mpeg"
+}
+
+private fun extensionOf(name: String?) = name?.substringAfterLast('.', "")?.lowercase()
+
+private const val VTT = "text/vtt; charset=utf-8"
+private const val SRT = "application/x-subrip; charset=utf-8"
+private const val MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+
+private fun InputStream.readCapped(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    while (true) {
+        val n = read(buffer)
+        if (n < 0) return out.toByteArray()
+        out.write(buffer, 0, n)
+        if (out.size() > max) throw IOException("the subtitle is too large")
+    }
 }
 
 private fun InputStream.limited(bytes: Long): InputStream = object : InputStream() {

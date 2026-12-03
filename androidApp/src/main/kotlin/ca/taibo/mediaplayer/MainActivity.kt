@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             streaming = app.streaming,
             casting = app.casting,
             video = app.video,
+            castVideo = app.video::castTo,
             videoSurface = { VideoSurface(app.video) },
             licences = { withContext(Dispatchers.IO) { readLicences() } },
             tmdb = app.tmdb,
@@ -82,10 +83,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Leaving the app pauses a video, which saves where it was.
+    // Leaving the app pauses a video, which saves where it was; one on a cast device plays on.
     override fun onStop() {
         super.onStop()
-        (application as MediaPlayerApp).video.pause()
+        val video = (application as MediaPlayerApp).video
+        if (video.state.value.castingTo == null) video.pause()
     }
 
     private suspend fun pickFolder(): String? {

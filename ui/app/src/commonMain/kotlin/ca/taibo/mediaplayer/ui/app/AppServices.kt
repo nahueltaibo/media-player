@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.runtime.Composable
+import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.engine.MusicCatalog
@@ -43,6 +44,8 @@ class AppServices(
     val casting: Casting? = null,
     /** Plays movies and episodes; null where video can't play yet, as on desktop. */
     val video: VideoPlayback? = null,
+    /** Plays the open video on a cast device; null where videos don't cast, and the button stays hidden. */
+    val castVideo: ((CastDevice) -> Unit)? = null,
     /** Draws [video]'s picture full screen. */
     val videoSurface: (@Composable (VideoPlayback) -> Unit)? = null,
     /** Reads the open-source notices the app ships; null where it ships none. */

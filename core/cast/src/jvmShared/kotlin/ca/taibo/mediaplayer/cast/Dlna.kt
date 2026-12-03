@@ -150,7 +150,10 @@ class DlnaRenderer(override val device: CastDevice, private val description: Dln
 
     @Volatile private var stopped = false
 
+    @Volatile private var video = false
+
     override suspend fun load(media: RemoteMedia, startMs: Long, play: Boolean) = io {
+        video = media.video != null
         runCatching { av("Stop") }
         sawPlaying = false
         stopped = false
@@ -196,7 +199,7 @@ class DlnaRenderer(override val device: CastDevice, private val description: Dln
             positionMs = parseTime(Xml.text(position, "RelTime")) ?: 0,
             durationMs = parseTime(Xml.text(position, "TrackDuration"))?.takeIf { it > 0 },
             volume = volume,
-            error = if (state == RemoteState.Error) "${device.name} couldn't play this track" else null,
+            error = if (state == RemoteState.Error) "${device.name} couldn't play this ${if (video) "video" else "track"}" else null,
         )
     }
 
@@ -273,16 +276,38 @@ fun formatTime(ms: Long): String {
     return "%d:%02d:%02d".format(Locale.ROOT, total / 3600, total / 60 % 60, total % 60)
 }
 
-/** DIDL-Lite metadata, which many renderers need before they'll play a URL. */
+/**
+ * DIDL-Lite metadata, which many renderers need before they'll play a URL. A video says so in
+ * its class and protocol info, and lists its shown subtitle as a resource and in Samsung's
+ * CaptionInfoEx, which TVs read as they please.
+ */
 fun didl(media: RemoteMedia): String = buildString {
-    append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">")
+    val video = media.video != null || media.mimeType.startsWith("video/")
+    append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"")
+    if (video) append(" xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\" xmlns:sec=\"http://www.sec.co.kr/\"")
+    append(">")
     append("<item id=\"0\" parentID=\"-1\" restricted=\"1\">")
     append("<dc:title>${Xml.escape(media.title)}</dc:title>")
     media.artist?.let { append("<upnp:artist>${Xml.escape(it)}</upnp:artist>") }
     media.album?.let { append("<upnp:album>${Xml.escape(it)}</upnp:album>") }
+    media.video?.seriesTitle?.let { append("<upnp:seriesTitle>${Xml.escape(it)}</upnp:seriesTitle>") }
+    media.video?.episode?.let { append("<upnp:episodeNumber>$it</upnp:episodeNumber>") }
     media.artworkUrl?.let { append("<upnp:albumArtURI>${Xml.escape(it)}</upnp:albumArtURI>") }
-    append("<upnp:class>${if (media.mimeType.startsWith("video/")) "object.item.videoItem" else "object.item.audioItem.musicTrack"}</upnp:class>")
+    append("<upnp:class>${if (video) "object.item.videoItem" else "object.item.audioItem.musicTrack"}</upnp:class>")
     val duration = media.durationMs?.let { " duration=\"${formatTime(it)}\"" } ?: ""
-    append("<res protocolInfo=\"http-get:*:${media.mimeType}:*\"$duration>${Xml.escape(media.url)}</res>")
+    val features = if (video) DLNA_FEATURES else "*"
+    append("<res protocolInfo=\"http-get:*:${media.mimeType}:$features\"$duration>${Xml.escape(media.url)}</res>")
+    val subtitle = media.subtitles.firstOrNull { it.trackId in media.activeTrackIds }
+    if (video && subtitle != null) {
+        val srt = subtitle.srtUrl
+        if (srt != null) {
+            append("<res protocolInfo=\"http-get:*:text/srt:*\">${Xml.escape(srt)}</res>")
+            append("<sec:CaptionInfoEx sec:type=\"srt\">${Xml.escape(srt)}</sec:CaptionInfoEx>")
+        }
+        append("<res protocolInfo=\"http-get:*:text/vtt:*\">${Xml.escape(subtitle.url)}</res>")
+    }
     append("</item></DIDL-Lite>")
 }
+
+// Seekable by byte range, streamed as it plays: what the LAN server's headers say too.
+private const val DLNA_FEATURES = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"

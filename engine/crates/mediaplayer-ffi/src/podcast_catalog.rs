@@ -528,18 +528,15 @@ fn parse_feed(feed_url: &str, body: &[u8]) -> Result<PodcastFeed, PodcastError> 
                     item = Some(ItemDraft::default());
                 }
                 start_element(&name, &e, item.as_mut());
+                // Some feeds write <itunes:image href="…"></itunes:image> rather than an empty tag.
+                channel_image(&mut channel, &path, &name, &e, item.is_some());
                 path.push(name);
                 buffer.clear();
             }
             Event::Empty(e) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
                 start_element(&name, &e, item.as_mut());
-                if item.is_none()
-                    && path.last().is_some_and(|p| p == "channel")
-                    && name == "itunes:image"
-                {
-                    channel.itunes_image = channel.itunes_image.or_else(|| attribute(&e, b"href"));
-                }
+                channel_image(&mut channel, &path, &name, &e, item.is_some());
             }
             Event::Text(t) => {
                 if let Ok(text) = t.xml10_content() {
@@ -598,6 +595,22 @@ fn parse_feed(feed_url: &str, body: &[u8]) -> Result<PodcastFeed, PodcastError> 
             .and_then(strip_html),
         episodes,
     })
+}
+
+/// The show's `itunes:image`, written as an empty tag or an open and close pair.
+fn channel_image(
+    channel: &mut ChannelDraft,
+    path: &[String],
+    name: &str,
+    element: &BytesStart<'_>,
+    in_item: bool,
+) {
+    if !in_item && name == "itunes:image" && path.last().is_some_and(|p| p == "channel") {
+        channel.itunes_image = channel
+            .itunes_image
+            .take()
+            .or_else(|| attribute(element, b"href"));
+    }
 }
 
 fn start_element(name: &str, element: &BytesStart<'_>, item: Option<&mut ItemDraft>) {
@@ -953,6 +966,7 @@ mod tests {
     const NORMAL: &str = include_str!("../testdata/podcasts/normal.xml");
     const NO_GUIDS: &str = include_str!("../testdata/podcasts/no_guids.xml");
     const DURATIONS: &str = include_str!("../testdata/podcasts/durations.xml");
+    const IMAGE_TAGS: &str = include_str!("../testdata/podcasts/image_tags.xml");
     const BROKEN: &str = include_str!("../testdata/podcasts/broken.xml");
     const ITUNES_SEARCH: &str = include_str!("../testdata/podcasts/itunes_search.json");
     const TRENDING: &str = include_str!("../testdata/podcasts/trending.json");
@@ -1052,6 +1066,20 @@ mod tests {
             feed.artwork_url.as_deref(),
             Some("https://media.example.com/rss-image.png")
         );
+    }
+
+    #[test]
+    fn images_written_as_open_and_close_tags_count() {
+        let feed = parse_feed(FEED, IMAGE_TAGS.as_bytes()).unwrap();
+        assert_eq!(
+            feed.artwork_url.as_deref(),
+            Some("https://media.example.com/show.jpg")
+        );
+        assert_eq!(
+            feed.episodes[0].artwork_url.as_deref(),
+            Some("https://media.example.com/episode.jpg")
+        );
+        assert_eq!(feed.episodes[0].title, "With art");
     }
 
     #[test]

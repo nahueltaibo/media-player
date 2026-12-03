@@ -44,7 +44,7 @@ import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.playback.AutoplayNext
 import ca.taibo.mediaplayer.streaming.MediaCache
-import ca.taibo.mediaplayer.streaming.Playable
+import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.ThemeMode
@@ -78,8 +78,8 @@ internal fun SettingsSheet(
     LaunchedEffect(Unit) { measure() }
     // What plays now stays, whatever the limit.
     fun withPlaying(block: (MediaId?, String?) -> Unit) = scope.launch(Dispatchers.Default) {
-        val id = services.player.state.value.current?.track?.id
-        val hash = id?.let { (services.streaming?.sources?.playable(it) as? Playable.Stream)?.infoHash }
+        val id = services.player.state.value.current?.item?.id
+        val hash = id?.let { (services.streaming?.sources?.playable(it) as? PlaySource.Stream)?.infoHash }
         block(id, hash)
         measure()
     }
@@ -180,6 +180,7 @@ internal fun SettingsSheet(
             val autoplay = remember(services) { services.video?.let { AutoplayNext(services.library) } }
             if (autoplay != null || services.subtitleLanguages != null) PlaybackSection(autoplay, services.subtitleLanguages)
             services.tmdb?.let { TmdbSection(it) }
+            if (services.podcasts != null) ListenSection(services)
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

@@ -7,13 +7,17 @@ import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.EpisodeDownloads
+import ca.taibo.mediaplayer.streaming.EpisodePlayer
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
 import ca.taibo.mediaplayer.streaming.OnlineSubtitles
+import ca.taibo.mediaplayer.streaming.PodcastIndexAccess
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -62,7 +66,18 @@ class AppServices(
     val nextEpisodes: NextEpisodes? = null,
     /** Lives as long as the app, for work a closing screen leaves behind. */
     val background: CoroutineScope? = null,
-)
+    /** Podcast search, subscriptions and feeds; null when the engine library didn't load. */
+    val podcasts: Podcasts? = null,
+    /** The Podcast Index keys, for Settings; null where they can't be set. */
+    val podcastIndex: PodcastIndexAccess? = null,
+    /** Downloads podcast episodes into the cache. */
+    val downloads: EpisodeDownloads? = null,
+    /** The player plays local files only, so an episode downloads before it plays, as on desktop. */
+    val downloadBeforePlay: Boolean = false,
+) {
+    /** Plays podcast episodes, one request at a time. */
+    val episodes = EpisodePlayer(library, player, downloads, downloadBeforePlay)
+}
 
 /** The online side: the catalog, the engine and what ties them to the library. */
 class StreamingServices(

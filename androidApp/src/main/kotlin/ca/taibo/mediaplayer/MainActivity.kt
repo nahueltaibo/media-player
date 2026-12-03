@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
             videoResolver = app.videoResolver,
             nextEpisodes = app.nextEpisodes,
             background = app.scope,
+            podcasts = app.podcasts,
+            podcastIndex = app.podcastIndex,
+            downloads = app.downloads,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

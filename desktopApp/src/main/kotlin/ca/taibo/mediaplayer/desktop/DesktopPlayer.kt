@@ -3,8 +3,10 @@ package ca.taibo.mediaplayer.desktop
 import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.engine.ffi.Streamer
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.UNSUPPORTED_FORMAT_MESSAGE
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.QueueSnapshot
@@ -37,7 +39,7 @@ sealed interface AudioSource {
 class DesktopPlayer(
     private val output: AudioOutput,
     private val streamer: Streamer? = null,
-    private val resolve: (Track) -> AudioSource?,
+    private val resolve: (Playable) -> AudioSource?,
 ) : Player {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lane = Mutex()
@@ -88,8 +90,8 @@ class DesktopPlayer(
         val s = _state.value
         if (s.current == null) return@change
         if (s.playing) output.pause() else {
-            // Ended: start the track again rather than sit at its end.
-            if (output.status().finished) load(0, play = true) else output.play()
+            // Ended: start the track or episode again rather than sit at its end.
+            if (output.status().finished || s.ended) load(0, play = true) else output.play()
         }
         poll()
     }
@@ -184,12 +186,36 @@ class DesktopPlayer(
         _state.value = PlayerState(shuffle = _state.value.shuffle, repeat = _state.value.repeat)
     }
 
+    override fun play(item: Playable, startMs: Long, speed: Float) = change {
+        val queue = listOf(QueueEntry(nextKey++, item))
+        unshuffled = queue
+        // Desktop audio has no speed control, so it plays at 1.
+        _state.value = PlayerState(queue, 0)
+        load(startMs, play = true)
+    }
+
+    override fun skip(deltaMs: Long) = change {
+        // The output's own position: the state's may be a poll behind.
+        val status = output.status()
+        val target = (status.positionMs.toLong() + deltaMs).coerceAtLeast(0)
+        val duration = status.durationMs?.toLong() ?: _state.value.durationMs
+        seek(duration?.let { target.coerceAtMost(it) } ?: target)
+    }
+
+    override fun setSpeed(speed: Float) = Unit
+
+    override fun setSkipSilence(on: Boolean) = Unit
+
+    override val speedSupported = false
+
+    override val skipSilenceSupported = false
+
     // Runs inside the lane.
 
     private fun load(startMs: Long, play: Boolean) {
         val entry = _state.value.current ?: return
         try {
-            when (val source = resolve(entry.track)) {
+            when (val source = resolve(entry.item)) {
                 is AudioSource.File -> output.load(source.path, startMs.toULong())
                 is AudioSource.Stream -> {
                     val engine = streamer ?: throw IllegalStateException("streaming is off")
@@ -198,7 +224,10 @@ class DesktopPlayer(
                 null -> throw IllegalStateException("the file is no longer in your folders")
             }
             if (play) output.play()
-            _state.value = _state.value.copy(error = null)
+            _state.value = _state.value.copy(error = null, ended = false)
+        } catch (e: AudioException.UnsupportedFormat) {
+            // Opus and other formats rodio has no decoder for.
+            _state.value = _state.value.copy(error = if (entry.track == null) UNSUPPORTED_FORMAT_MESSAGE else e.message, playing = false)
         } catch (e: AudioException) {
             _state.value = _state.value.copy(error = e.message, playing = false)
         } catch (e: IllegalStateException) {
@@ -209,6 +238,7 @@ class DesktopPlayer(
 
     private fun seek(positionMs: Long) {
         runCatching { output.seek(positionMs.coerceAtLeast(0).toULong()) }
+        _state.value = _state.value.copy(ended = false)
         poll()
     }
 
@@ -234,11 +264,14 @@ class DesktopPlayer(
         _state.value = _state.value.copy(
             playing = status.playing,
             positionMs = status.positionMs.toLong(),
-            durationMs = status.durationMs?.toLong() ?: _state.value.current?.track?.durationMs,
+            durationMs = status.durationMs?.toLong() ?: _state.value.current?.item?.durationMs,
             buffering = status.buffering,
             error = status.error ?: _state.value.error,
         )
-        if (status.finished && wasPlaying) advance(userAsked = false)
+        if (status.finished && wasPlaying) {
+            // A podcast or book stops at its end: there is no queue after it.
+            if (_state.value.spoken) _state.value = _state.value.copy(ended = true, playing = false) else advance(userAsked = false)
+        }
         wasPlaying = status.playing
     }
 

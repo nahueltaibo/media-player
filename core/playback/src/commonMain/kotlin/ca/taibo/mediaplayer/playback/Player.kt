@@ -1,12 +1,16 @@
 package ca.taibo.mediaplayer.playback
 
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.flow.StateFlow
 
 enum class RepeatMode { Off, All, One }
 
-/** One queued track. [key] tells two copies of the same track apart. */
-data class QueueEntry(val key: Long, val track: Track)
+/** One queued item. [key] tells two copies of the same item apart. */
+data class QueueEntry(val key: Long, val item: Playable) {
+    /** The item when it's music, which is all casting and the saved queue handle. */
+    val track: Track? get() = item as? Track
+}
 
 /**
  * What the player is doing. [queue] is in playing order: shuffled when [shuffle] is on.
@@ -23,15 +27,29 @@ data class PlayerState(
     val error: String? = null,
     /** Waiting for data while it should be playing. */
     val buffering: Boolean = false,
+    /** Playback speed, 1 for normal. Music always plays at 1. */
+    val speed: Float = 1f,
+    /** Silent stretches are skipped, for spoken items where the player supports it. */
+    val skipSilence: Boolean = false,
+    /** The current item played to its end and playback stopped there. */
+    val ended: Boolean = false,
 ) {
     val current: QueueEntry? get() = queue.getOrNull(index)
+
+    /** A podcast episode or a book is queued, rather than music. */
+    val spoken: Boolean get() = current?.let { it.track == null } ?: false
 
     /** What plays after the current track, in order. */
     val upNext: List<QueueEntry> get() = if (index < 0) queue else queue.drop(index + 1)
 
-    /** What another player needs to carry on from here, or null when nothing is queued. */
-    fun snapshot(): QueueSnapshot? = current?.let {
-        QueueSnapshot(queue.map(QueueEntry::track), index, positionMs, shuffle, repeat, playing)
+    /**
+     * What another player needs to carry on from here, or null when nothing is queued. A spoken
+     * queue gives none, so casting and the saved queue only ever see music.
+     */
+    fun snapshot(): QueueSnapshot? {
+        if (current == null) return null
+        val tracks = queue.map { it.track ?: return null }
+        return QueueSnapshot(tracks, index, positionMs, shuffle, repeat, playing)
     }
 }
 
@@ -95,6 +113,28 @@ interface Player {
 
     /** Stops and lets go of the current track, keeping nothing queued. */
     fun stop()
+
+    /**
+     * Replaces the queue with one spoken [item], such as a podcast episode, playing from
+     * [startMs] at [speed]. Shuffle turns off and repeat to [RepeatMode.Off]; playback stops
+     * when it ends.
+     */
+    fun play(item: Playable, startMs: Long, speed: Float)
+
+    /** Moves [deltaMs] from where the player is now, forward or back, within the item. */
+    fun skip(deltaMs: Long)
+
+    /** Sets the speed of what plays. Ignored where [speedSupported] is false. */
+    fun setSpeed(speed: Float)
+
+    /** Skips silent stretches. Ignored where [skipSilenceSupported] is false. */
+    fun setSkipSilence(on: Boolean)
+
+    /** Whether [setSpeed] works here; the UI hides the speed control otherwise. */
+    val speedSupported: Boolean
+
+    /** Whether [setSkipSilence] works here. */
+    val skipSilenceSupported: Boolean
 }
 
 /** For builds without playback yet: keeps no queue and says so. */
@@ -117,4 +157,10 @@ class UnavailablePlayer : Player {
     override fun reload() = Unit
     override fun take(snapshot: QueueSnapshot, play: Boolean) = Unit
     override fun stop() = Unit
+    override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+    override fun skip(deltaMs: Long) = Unit
+    override fun setSpeed(speed: Float) = Unit
+    override fun setSkipSilence(on: Boolean) = Unit
+    override val speedSupported = false
+    override val skipSilenceSupported = false
 }

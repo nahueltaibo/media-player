@@ -360,14 +360,14 @@ class AlbumResolver(
     private fun known(tracks: List<Track>) = AlbumAvailability.Known(
         tracks.associate { track ->
             track.id to when (sources.playable(track.id)) {
-                is Playable.Local -> TrackAvailability.Downloaded
-                is Playable.Stream -> TrackAvailability.ReadyToStream
+                is PlaySource.Local -> TrackAvailability.Downloaded
+                is PlaySource.Stream, is PlaySource.Remote -> TrackAvailability.ReadyToStream
                 null -> TrackAvailability.NotFound
             }
         },
     )
 
-    private fun local(id: MediaId) = sources.playable(id) is Playable.Local
+    private fun local(id: MediaId) = sources.playable(id) is PlaySource.Local
 
     /** Returns the torrent chosen in this search, if one cleared [bar]. */
     private suspend fun search(album: Album, tracks: List<Track>, bar: Bar = Bar.Play): TorrentCandidate? {

@@ -41,7 +41,7 @@ class LiveResolverTest {
             val ready = result.tracks.values.count { it == TrackAvailability.ReadyToStream }
             val hash = library.finding(album.id)?.infoHash
             println("${album.title}: $ready of ${tracks.size} ready in $secs s, torrent $hash")
-            val first = sources.playable(tracks.first().id) as? Playable.Stream
+            val first = sources.playable(tracks.first().id) as? PlaySource.Stream
             if (first != null) println("  first track: ${engine.added(first.infoHash)?.files?.firstOrNull { it.index == first.file }?.path}")
             resolver.versions(album).forEach { println("  ${it.state} ${it.title} seeders=${it.seeders} matched=${it.matched}") }
             if (ready > 0) found = true

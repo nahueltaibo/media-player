@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import ca.taibo.mediaplayer.engine.PodcastHit
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 
@@ -43,6 +44,9 @@ sealed interface Route {
     data class CatalogMovie(val id: Long, val title: String) : Route
 
     data class CatalogShow(val id: Long, val title: String) : Route
+
+    /** A podcast's page. [hit] is set when it came from search or Trending and may not be in the library yet. */
+    data class Podcast(val id: MediaId, val title: String, val hit: PodcastHit? = null) : Route
 
     /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
     data object Diagnostics : Route

@@ -37,7 +37,7 @@ class OfflineKeeper(
 
     fun progress(tracks: List<Track>): OfflineProgress {
         val playable = tracks.mapNotNull { sources.playable(it.id) }
-        return OfflineProgress(playable.count { it is Playable.Local }, playable.size)
+        return OfflineProgress(playable.count { it is PlaySource.Local }, playable.size)
     }
 
     /** Finds sources for kept catalog tracks that have none, then downloads every one that streams. */

@@ -24,10 +24,10 @@ class PlayHistory(private val library: MediaLibrary, private val now: () -> Long
         // A restart (repeat one, or seeking back to the start) lets the same entry count again.
         if (counted == entry.key && state.positionMs < RESTART_MS) counted = null
         if (counted == entry.key) return false
-        val duration = state.durationMs ?: entry.track.durationMs
-        if (!entry.track.profile.isPlayed(state.positionMs, duration)) return false
+        val duration = state.durationMs ?: entry.item.durationMs
+        if (!entry.item.profile.isPlayed(state.positionMs, duration)) return false
         counted = entry.key
-        library.recordPlay(entry.track.id, now())
+        library.recordPlay(entry.item.id, now())
         return true
     }
 

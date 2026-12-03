@@ -2,19 +2,23 @@ package ca.taibo.mediaplayer.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.RepeatMode
+import ca.taibo.mediaplayer.streaming.PlaySource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,10 +44,18 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     private var ticker: Job? = null
     private var error: String? = null
 
+    // An item asked to play that had no source: shown as the queue, with its error, until something else plays.
+    // The message lives here: clearing the controller's items clears [error] on the transition.
+    private var unplayable: Pair<QueueEntry, String>? = null
+
     init {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         scope.launch {
-            val c = MediaController.Builder(context, token).buildAsync().await()
+            val c = MediaController.Builder(context, token)
+                .setListener(object : MediaController.Listener {
+                    override fun onExtrasChanged(controller: MediaController, extras: Bundle) = refresh()
+                })
+                .buildAsync().await()
             controller = c
             c.addListener(object : Media3.Listener {
                 override fun onEvents(player: Media3, events: Media3.Events) = refresh()
@@ -79,7 +91,7 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             if (items.isEmpty()) return@launch
             val wanted = tracks.getOrNull(start)?.id
             // Tracks without a source are left out, so the asked one may sit earlier in items.
-            val at = items.indexOfFirst { queueItems.entry(it.mediaId)?.track?.id == wanted }.coerceAtLeast(0)
+            val at = items.indexOfFirst { queueItems.entry(it.mediaId)?.item?.id == wanted }.coerceAtLeast(0)
             withController { c ->
                 c.shuffleModeEnabled = shuffle
                 val first = if (shuffle && start == 0) items.indices.random() else at
@@ -106,6 +118,8 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
 
     override fun playPause() = withController { c ->
         if (c.playbackState == Media3.STATE_IDLE) c.prepare()
+        // An item that played to its end starts again, as an ended episode stops there.
+        if (c.playbackState == Media3.STATE_ENDED) c.seekTo(c.currentMediaItemIndex, 0)
         if (c.isPlaying) c.pause() else c.play()
     }
 
@@ -166,7 +180,7 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             val c = controller ?: return@launch
             val old = c.currentMediaItem ?: return@launch
             val entry = queueItems.entry(old.mediaId) ?: return@launch
-            val uri = withContext(Dispatchers.IO) { queueItems.uri(entry.track) } ?: return@launch
+            val uri = withContext(Dispatchers.IO) { queueItems.uri(entry.item) } ?: return@launch
             val index = c.currentMediaItemIndex
             val position = c.currentPosition
             error = null
@@ -194,10 +208,57 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     }
 
     override fun stop() = withController { c ->
+        unplayable = null
         c.stop()
         c.clearMediaItems()
         queueItems.clear()
+        refresh()
     }
+
+    override fun play(item: Playable, startMs: Long, speed: Float) {
+        scope.launch {
+            // The service applies the speed, speech attributes and skip buttons as the item starts.
+            val items = withContext(Dispatchers.IO) { queueItems.items(listOf(item), speed = speed) }
+            if (items.isEmpty()) {
+                unplayable = QueueEntry(-1, item) to "This episode can't play now"
+                withController { c ->
+                    // What played before stops: the episode was asked for instead.
+                    c.stop()
+                    c.clearMediaItems()
+                    refresh()
+                }
+                showUnplayable()
+                return@launch
+            }
+            withController { c ->
+                c.shuffleModeEnabled = false
+                c.repeatMode = Media3.REPEAT_MODE_OFF
+                c.setMediaItems(items, 0, startMs.coerceAtLeast(0))
+                c.prepare()
+                c.play()
+            }
+        }
+    }
+
+    // From the controller's own position: the state's ticks may be half a second behind.
+    override fun skip(deltaMs: Long) = withController { c ->
+        val target = (c.currentPosition + deltaMs).coerceAtLeast(0)
+        val duration = c.duration.takeIf { it != C.TIME_UNSET }
+        c.seekTo(duration?.let { target.coerceAtMost(it) } ?: target)
+    }
+
+    override fun setSpeed(speed: Float) = withController { c ->
+        c.currentMediaItem?.let { queueItems.setSpeed(it.mediaId, speed) }
+        c.setPlaybackSpeed(speed)
+    }
+
+    override fun setSkipSilence(on: Boolean) = withController { c ->
+        c.sendCustomCommand(SessionCommand(COMMAND_SKIP_SILENCE, Bundle.EMPTY), Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, on) })
+    }
+
+    override val speedSupported = true
+
+    override val skipSilenceSupported = true
 
     private suspend fun items(tracks: List<Track>): List<MediaItem> =
         withContext(Dispatchers.IO) { queueItems.items(tracks) }
@@ -217,6 +278,12 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
                 i = timeline.getNextWindowIndex(i, Media3.REPEAT_MODE_OFF, c.shuffleModeEnabled)
             }
         }
+        if (c.mediaItemCount > 0) {
+            unplayable = null
+        } else if (unplayable != null) {
+            showUnplayable()
+            return
+        }
         val queue = order.mapNotNull { queueItems.entry(c.getMediaItemAt(it).mediaId) }
         val current = c.currentMediaItem?.mediaId
         _state.value = PlayerState(
@@ -231,10 +298,20 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
                 Media3.REPEAT_MODE_ONE -> RepeatMode.One
                 else -> RepeatMode.Off
             },
-            error = error,
+            // The service knows why an episode failed; Media3 passes only an error code across.
+            error = if (c.sessionExtras.getBoolean(EXTRA_INSECURE)) PlaySource.INSECURE_MESSAGE else error,
             buffering = c.playbackState == Media3.STATE_BUFFERING && c.playWhenReady,
+            speed = c.playbackParameters.speed,
+            skipSilence = c.sessionExtras.getBoolean(EXTRA_SKIP_SILENCE),
+            ended = c.playbackState == Media3.STATE_ENDED,
         )
         if (c.isPlaying) startTicker() else ticker?.cancel()
+    }
+
+    private fun showUnplayable() {
+        val (entry, message) = unplayable ?: return
+        _state.value = PlayerState(listOf(entry), 0, error = message)
+        ticker?.cancel()
     }
 
     // Media3 reports position only on request, so poll it while playing.

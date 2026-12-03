@@ -17,9 +17,12 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 encoding_rs.workspace = true
 futures-util.workspace = true
+quick-xml.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Podcast ids and Podcast Index request signing.
+sha1.workspace = true
 thiserror.workspace = true
 # io-util drives the engine's async file reader from the desktop decoder thread.
 tokio = { workspace = true, features = ["io-util"] }

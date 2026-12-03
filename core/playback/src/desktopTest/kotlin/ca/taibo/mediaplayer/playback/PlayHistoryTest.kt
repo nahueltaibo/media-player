@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,5 +40,15 @@ class PlayHistoryTest {
     fun theSameTrackQueuedTwiceCountsTwice() {
         assertTrue(history.onState(at(120_000)))
         assertTrue(history.onState(at(120_000, QueueEntry(2, song))))
+    }
+
+    @Test
+    fun anEpisodeCountsNearItsEnd() {
+        val episode = PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1"), durationMs = 1_000_000)
+        val e = QueueEntry(5, episode)
+        fun at(ms: Long) = PlayerState(listOf(e), 0, playing = true, positionMs = ms, durationMs = 1_000_000)
+        assertFalse(history.onState(at(500_000)))
+        assertTrue(history.onState(at(960_000)))
+        assertFalse(history.onState(at(990_000)))
     }
 }

@@ -20,7 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.engine.UploadPolicy
-import ca.taibo.mediaplayer.streaming.Playable
+import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.RuleSettings
 import ca.taibo.mediaplayer.streaming.StreamRules
@@ -82,8 +82,9 @@ internal fun DiscoverySetting(discovery: PreResolver) {
             Text(
                 "On Wi-Fi, while nothing plays, the app checks which albums by your artists and similar ones can " +
                     "stream. Artist and album names go to torrent search services, and your top artists to " +
-                    "MusicBrainz and ListenBrainz. Those two, like the music catalog, see your IP address even in a " +
-                    "privacy mode; torrent search and swarms go through it, and swarms see your IP without one.",
+                    "MusicBrainz and ListenBrainz. Those two, like the music catalog, podcast hosts, iTunes and Podcast " +
+                    "Index, see your IP address even in a privacy mode; torrent search and swarms go through it, and " +
+                    "swarms see your IP without one.",
                 style = AppTheme.type.caption,
                 color = c.muted,
             )
@@ -117,10 +118,10 @@ internal fun waitingForWifi(services: AppServices): Boolean {
     val streaming = services.streaming ?: return false
     val waiting by remember { streaming.rules.waitingForWifi }.collectAsState(false)
     val state by services.player.state.collectAsState()
-    val id = state.current?.track?.id
+    val id = state.current?.item?.id
     var streams by remember(id) { mutableStateOf(false) }
     LaunchedEffect(id, waiting) {
-        streams = id != null && withContext(Dispatchers.IO) { streaming.sources.playable(id) is Playable.Stream }
+        streams = id != null && withContext(Dispatchers.IO) { streaming.sources.playable(id) is PlaySource.Stream }
     }
     return waiting && streams
 }

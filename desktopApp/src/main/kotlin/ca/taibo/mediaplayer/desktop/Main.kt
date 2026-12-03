@@ -18,24 +18,31 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
+import ca.taibo.mediaplayer.engine.fileDownload
 import ca.taibo.mediaplayer.engine.openMusicCatalog
+import ca.taibo.mediaplayer.engine.openPodcastCatalog
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.Discovery
 import ca.taibo.mediaplayer.streaming.DiscoveryLog
+import ca.taibo.mediaplayer.streaming.EpisodeDownloads
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
+import ca.taibo.mediaplayer.streaming.PodcastIndexAccess
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -54,10 +61,11 @@ import kotlinx.coroutines.SupervisorJob
 import ca.taibo.mediaplayer.ui.app.App
 import ca.taibo.mediaplayer.ui.app.AppServices
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.model.MediaId
-import ca.taibo.mediaplayer.streaming.Playable
+import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.File
 import javax.swing.JFileChooser
 
@@ -80,10 +88,25 @@ fun main() {
     val catalogDir = File(dataDir, "catalog").absolutePath
     val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
     VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+    // Podcasts need the engine library but not the torrent engine.
+    val podcastIndex = PodcastIndexAccess(secrets, builtInKey("podcastindex.key"), builtInKey("podcastindex.secret")) { key, secret ->
+        openPodcastCatalog(catalogDir, key, secret)
+    }
+    val podcasts = runCatching { podcastIndex.catalog() }.getOrNull()
+        ?.let { Podcasts(library, podcastIndex::catalog, System::currentTimeMillis) }
+    podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
+    // The player comes after the cache, which must never evict what it plays.
+    var playerRef: Player? = null
+    var followerRef: StreamFollower? = null
+    // Outside the engine, so downloaded episodes stay under the limit without it.
+    val cache = MediaCache(
+        library, engine.getOrNull(), files, System::currentTimeMillis,
+        playing = { setOfNotNull(followerRef?.playingItem(), playerRef?.state?.value?.current?.item?.id) },
+    )
     val streaming = engine.getOrNull()?.let {
-        val cache = MediaCache(library, it, files, System::currentTimeMillis)
         val resolver = AlbumResolver(library, it, sources, System::currentTimeMillis)
         val follower = StreamFollower(it, sources, cache, System::currentTimeMillis, resolver)
+        followerRef = follower
         val keeper = OfflineKeeper(library, resolver, follower, sources, System::currentTimeMillis)
         // A desktop can't tell mobile data from Wi-Fi, so Wi-Fi only never pauses it.
         val rules = StreamRules(library, it, MutableStateFlow(true), detectsMobileData = false)
@@ -109,14 +132,22 @@ fun main() {
     val castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val casting = Casting(local, listOf(DlnaFinder(castScope)), TrackPublisher(sources, engine.getOrNull()), castScope)
     val player = casting.player
+    playerRef = player
     streaming?.let {
         it.rules.follow(scope)
         it.follower.follow(player, scope)
         it.keeper.follow(scope)
         ArtistPhotos(library, it.catalog).follow(scope)
     }
+    // A desktop can't tell mobile data from Wi-Fi, so downloads never wait.
+    val downloads = EpisodeDownloads(
+        library, cache, File(files.dir, "downloads").absolutePath, MutableStateFlow(true), ::fileDownload,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        enforce = { followerRef?.enforceCache() ?: cache.enforce(null, null) },
+    )
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
+    ListenProgress(library, System::currentTimeMillis).follow(player, scope)
     val services = AppServices(
         library = library,
         scanner = scanner,
@@ -130,6 +161,12 @@ fun main() {
         streaming = streaming,
         casting = casting,
         tmdb = tmdb,
+        background = scope,
+        podcasts = podcasts,
+        podcastIndex = podcastIndex,
+        downloads = downloads,
+        // The audio output plays files and torrents, not web addresses.
+        downloadBeforePlay = true,
     )
     application {
         Window(
@@ -157,13 +194,15 @@ fun main() {
 }
 
 // Written into the jar by the build; empty without a key.
-private fun builtInTmdbKey(): String =
-    Thread.currentThread().contextClassLoader.getResourceAsStream("tmdb.key")?.use { it.readBytes().decodeToString().trim() }.orEmpty()
+private fun builtInTmdbKey(): String = builtInKey("tmdb.key")
+
+private fun builtInKey(resource: String): String =
+    Thread.currentThread().contextClassLoader.getResourceAsStream(resource)?.use { it.readBytes().decodeToString().trim() }.orEmpty()
 
 /** A cached or local file, else the track's torrent stream once its torrent is added. */
 private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = when (val p = sources.playable(id)) {
-    is Playable.Local -> AudioSource.File(p.path)
-    is Playable.Stream -> {
+    is PlaySource.Local -> AudioSource.File(p.path)
+    is PlaySource.Stream -> {
         try {
             sources.ensureAdded(p.infoHash)
         } catch (e: StreamException) {
@@ -171,6 +210,8 @@ private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = wh
         }
         AudioSource.Stream(p.infoHash, p.file)
     }
+    // The audio output plays files and torrents only, so an episode is downloaded before it plays.
+    is PlaySource.Remote -> throw IllegalStateException("Download this episode to play it")
     null -> null
 }
 

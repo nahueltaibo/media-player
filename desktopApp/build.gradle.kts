@@ -32,7 +32,22 @@ val tmdbKeyResource = tasks.register("tmdbKeyResource") {
     outputs.dir(dir)
     doLast { dir.get().file("tmdb.key").asFile.apply { parentFile.mkdirs() }.writeText(key.get()) }
 }
+
+// Podcast Index's key and secret ship the same way, each hashed as the task's input.
+val podcastIndexKeyResource = tasks.register("podcastIndexKeyResource") {
+    val key = podcastIndexApiKey()
+    val secret = podcastIndexApiSecret()
+    val dir = layout.buildDirectory.dir("generated/podcastindex")
+    inputs.property("keyHash", key.map(::sha256))
+    inputs.property("secretHash", secret.map(::sha256))
+    outputs.dir(dir)
+    doLast {
+        dir.get().file("podcastindex.key").asFile.apply { parentFile.mkdirs() }.writeText(key.get())
+        dir.get().file("podcastindex.secret").asFile.writeText(secret.get())
+    }
+}
 sourceSets.main { resources.srcDir(tmdbKeyResource) }
+sourceSets.main { resources.srcDir(podcastIndexKeyResource) }
 
 compose.desktop {
     application {

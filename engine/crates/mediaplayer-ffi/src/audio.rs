@@ -13,12 +13,38 @@ use crate::stream::Streamer;
 /// Why the audio output refused a request.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum AudioError {
-    /// No device, an unreadable file, or an unsupported format.
+    /// No device, or an unreadable file.
     #[error("{reason}")]
     Failed {
         /// A sentence the app can show.
         reason: String,
     },
+    /// The file is in a format the desktop decoders don't read, such as Opus.
+    #[error("{reason}")]
+    UnsupportedFormat {
+        /// What the decoder said.
+        reason: String,
+    },
+}
+
+/// Opens `path` for decoding, telling a format the decoders don't read from other failures.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn decode_file(
+    path: &str,
+) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>, AudioError> {
+    use rodio::decoder::DecoderError;
+    let file = std::fs::File::open(path).map_err(failed)?;
+    rodio::Decoder::try_from(file).map_err(|e| match e {
+        DecoderError::UnrecognizedFormat => AudioError::UnsupportedFormat {
+            reason: e.to_string(),
+        },
+        DecoderError::DecodeError(reason) if reason.contains("unsupported") => {
+            AudioError::UnsupportedFormat {
+                reason: reason.to_owned(),
+            }
+        }
+        other => failed(other),
+    })
 }
 
 // Takes the error by value so it fits `map_err(failed)`.
@@ -217,7 +243,7 @@ impl AudioOutput {
 mod device {
     use super::{AudioError, AudioStatus, Command, failed};
     use crate::audio_stream::{self, AHEAD_CHUNKS, Format, Media, Shared, StreamSource};
-    use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
+    use rodio::{DeviceSinkBuilder, Player, Source};
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
@@ -362,8 +388,7 @@ mod device {
         }
 
         fn open(&self, path: &str, start_ms: u64) -> Result<Loaded, AudioError> {
-            let file = std::fs::File::open(path).map_err(failed)?;
-            let source = Decoder::try_from(file).map_err(failed)?;
+            let source = super::decode_file(path)?;
             let duration = source.total_duration();
             let player = Player::connect_new(self.sink.mixer());
             player.set_volume(self.volume);
@@ -511,5 +536,36 @@ mod device {
                 None => AudioStatus::idle(),
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod format_tests {
+    use super::*;
+    use rodio::Source;
+
+    fn fixture(name: &str) -> String {
+        format!("{}/testdata/audio/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    #[test]
+    fn an_m4a_episode_decodes() {
+        let mut source = decode_file(&fixture("tone.m4a")).unwrap();
+        assert_eq!(source.channels().get(), 1);
+        assert_eq!(source.sample_rate().get(), 22_050);
+        let samples = source.by_ref().take(22_050 / 2).count();
+        assert_eq!(samples, 22_050 / 2);
+    }
+
+    #[test]
+    fn an_opus_episode_is_an_unsupported_format() {
+        assert!(matches!(
+            decode_file(&fixture("tone.opus")),
+            Err(AudioError::UnsupportedFormat { .. })
+        ));
+        assert!(matches!(
+            decode_file(&fixture("missing.mp3")),
+            Err(AudioError::Failed { .. })
+        ));
     }
 }

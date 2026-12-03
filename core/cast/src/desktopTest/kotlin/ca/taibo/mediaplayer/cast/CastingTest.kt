@@ -1,6 +1,8 @@
 package ca.taibo.mediaplayer.cast
 
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.Playable
+import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -8,6 +10,8 @@ import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.RepeatMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
@@ -54,6 +58,19 @@ private class LocalPlayer : Player {
         stops++
         mutable.value = PlayerState()
     }
+
+    val played = mutableListOf<Playable>()
+
+    override fun play(item: Playable, startMs: Long, speed: Float) {
+        played += item
+        mutable.value = PlayerState(listOf(QueueEntry(99, item)), 0, playing = true, positionMs = startMs, speed = speed)
+    }
+
+    override fun skip(deltaMs: Long) = Unit
+    override fun setSpeed(speed: Float) = Unit
+    override fun setSkipSilence(on: Boolean) = Unit
+    override val speedSupported = true
+    override val skipSilenceSupported = true
 }
 
 private class FakeRenderer(override val device: CastDevice) : Renderer {
@@ -168,7 +185,7 @@ class CastingTest {
     private val renderer = FakeRenderer(tv)
     private val publisher = FakePublisher()
 
-    private fun TestScope.casting(finder: FakeFinder = FakeFinder(renderer, tv)) = Casting(local, listOf(finder), publisher, backgroundScope)
+    private fun TestScope.casting(finder: DeviceFinder = FakeFinder(renderer, tv)) = Casting(local, listOf(finder), publisher, backgroundScope)
 
     private fun playingHere() {
         local.mutable.value = PlayerState(
@@ -193,7 +210,7 @@ class CastingTest {
         assertEquals(1, local.stops)
         assertEquals(listOf("load T2 at 30000 play=true"), renderer.log)
         val state = casting.player.state.value
-        assertEquals(listOf("T1", "T2", "T3"), state.queue.map { it.track.title })
+        assertEquals(listOf("T1", "T2", "T3"), state.queue.map { it.item.title })
         assertEquals(1, state.index)
         assertEquals(RepeatMode.All, state.repeat)
     }
@@ -497,5 +514,77 @@ class CastingTest {
         assertEquals(listOf("load Sintel at 120000 play=true", "detach", "load Sintel at 0 play=true"), renderer.log)
         assertTrue(first.returned.isEmpty())
         assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
+    }
+
+    private val episode = PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1"), durationMs = 3_600_000)
+
+    @Test
+    fun aPodcastDoesntCastAndSaysWhy() = runTest {
+        val casting = casting()
+        val notices = mutableListOf<String>()
+        backgroundScope.launch { casting.notices.collect { notices += it } }
+        casting.player.play(episode, 0, 1.5f)
+        runCurrent()
+        casting.connect(tv)
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        assertEquals(listOf(Casting.SPOKEN_NOTICE), notices)
+        assertEquals(0, local.stops)
+        assertNull(publisher.openedFor)
+        assertTrue(renderer.log.isEmpty())
+    }
+
+    @Test
+    fun anEpisodeEndsTheMusicCastAndPlaysHere() = runTest {
+        playingHere()
+        val casting = casting()
+        casting.connect(tv)
+        runCurrent()
+        casting.player.play(episode, 60_000, 1.5f)
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        assertEquals("stop", renderer.log.last())
+        assertEquals(listOf<Playable>(episode), local.played)
+        // The cast music doesn't come back over the episode.
+        assertTrue(local.taken.isEmpty())
+        assertEquals(episode, casting.player.state.value.current?.item)
+        assertNull(casting.player.state.value.snapshot())
+    }
+
+    @Test
+    fun anEpisodeCancelsAConnectionInProgress() = runTest {
+        playingHere()
+        val slow = object : DeviceFinder {
+            override val kind = DeviceKind.Dlna
+            override val devices = MutableStateFlow(listOf(tv))
+            override fun startSearch() = Unit
+            override fun stopSearch() = Unit
+            override suspend fun connect(device: CastDevice): Renderer {
+                delay(5_000)
+                return renderer
+            }
+        }
+        val casting = casting(slow)
+        casting.connect(tv)
+        runCurrent()
+        assertEquals(CastSession.Connecting(tv), casting.session.value)
+        casting.player.play(episode, 0, 1f)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        assertEquals(0, local.stops)
+        assertTrue(renderer.log.isEmpty())
+        assertEquals(episode, local.state.value.current?.item)
+    }
+
+    @Test
+    fun anEpisodeThatEndedNoLongerHoldsMusicBack() = runTest {
+        val casting = casting()
+        casting.player.play(episode, 0, 1f)
+        runCurrent()
+        local.mutable.value = local.mutable.value.copy(playing = false, ended = true)
+        casting.connect(tv)
+        runCurrent()
+        assertEquals(CastSession.Connected(tv), casting.session.value)
     }
 }

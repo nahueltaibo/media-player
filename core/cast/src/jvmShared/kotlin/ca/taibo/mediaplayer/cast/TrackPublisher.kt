@@ -3,7 +3,7 @@ package ca.taibo.mediaplayer.cast
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Track
-import ca.taibo.mediaplayer.streaming.Playable
+import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import java.io.File
 import java.io.IOException
@@ -102,17 +102,19 @@ class TrackPublisher(
 
     // The item's bytes and its file name, for the type.
     private fun source(id: MediaId, video: Boolean): Pair<ServedMedia, String?>? = when (val p = sources.playable(id)) {
-        is Playable.Local -> if (p.path.contains("://")) {
+        is PlaySource.Local -> if (p.path.contains("://")) {
             openUri(p.path)
         } else {
             val file = File(p.path)
             SeekableMedia.file(file, mimeOf(file.name, video)) to file.name
         }
-        is Playable.Stream -> streaming?.let { engine ->
+        is PlaySource.Stream -> streaming?.let { engine ->
             val info = sources.ensureAdded(p.infoHash)
             val file = info.files.firstOrNull { it.index == p.file }
             LoopbackMedia(engine.streamUrl(p.infoHash, p.file), mimeOf(file?.path, video), file?.sizeBytes) to file?.path
         }
+        // Only podcasts download directly, and they don't cast.
+        is PlaySource.Remote -> null
         null -> null
     }
 

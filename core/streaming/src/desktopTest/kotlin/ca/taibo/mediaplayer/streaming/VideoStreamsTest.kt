@@ -102,7 +102,7 @@ class VideoStreamsTest {
 
         assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(movie))
 
-        assertEquals(Playable.Stream("good", 1), sources.playable(TmdbIds.movie(10)))
+        assertEquals(PlaySource.Stream("good", 1), sources.playable(TmdbIds.movie(10)))
         val states = resolver.versions(movie).associate { it.link to it.state }
         assertEquals(mapOf("magnet:dead" to CandidateState.Unreachable, "magnet:good" to CandidateState.Chosen), states)
         // Remembered: the next play doesn't search.
@@ -139,11 +139,11 @@ class VideoStreamsTest {
 
         assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(2)))
         assertEquals(listOf("Sherlock Holmes S01"), engine.queries)
-        assertEquals(Playable.Stream("pack", 1), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertEquals(PlaySource.Stream("pack", 1), sources.playable(TmdbIds.episode(20, 1, 2)))
 
         assertEquals(VideoAvailability.ReadyToStream, resolver.known(episode(3)))
         assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(3)))
-        assertEquals(Playable.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        assertEquals(PlaySource.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
         assertEquals(1, engine.searches)
         // The episode's own search list is empty; Choose another version lists the season's.
         assertEquals(listOf("magnet:pack"), resolver.versions(episode(3)).map { it.link })
@@ -161,8 +161,8 @@ class VideoStreamsTest {
         assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(episode(5)))
 
         assertEquals(listOf("Sherlock Holmes S01E05"), engine.queries)
-        assertEquals(Playable.Stream("e5", 0), sources.playable(TmdbIds.episode(20, 1, 5)))
-        assertEquals(Playable.Stream("pack", 0), sources.playable(TmdbIds.episode(20, 1, 1)))
+        assertEquals(PlaySource.Stream("e5", 0), sources.playable(TmdbIds.episode(20, 1, 5)))
+        assertEquals(PlaySource.Stream("pack", 0), sources.playable(TmdbIds.episode(20, 1, 1)))
     }
 
     @Test
@@ -199,8 +199,8 @@ class VideoStreamsTest {
 
         assertNull(resolver.choose(episode(2), "magnet:single"))
 
-        assertEquals(Playable.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
-        assertEquals(Playable.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        assertEquals(PlaySource.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertEquals(PlaySource.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
         val chosen = resolver.versions(episode(2)).filter { it.state == CandidateState.Chosen }.map { it.link }
         assertEquals(listOf("magnet:single"), chosen)
     }
@@ -217,7 +217,7 @@ class VideoStreamsTest {
 
         assertTrue(resolver.replace(TmdbIds.episode(20, 1, 2), "pack"))
 
-        assertEquals(Playable.Stream("pack2", 1), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertEquals(PlaySource.Stream("pack2", 1), sources.playable(TmdbIds.episode(20, 1, 2)))
         assertFalse(resolver.replace(MediaId("local:x"), "pack"))
     }
 
@@ -239,7 +239,7 @@ class VideoStreamsTest {
         // Offline: no engine at all, and the episode still plays from the cache.
         val offline = SourceResolver(library, null, files) { clock }
         val local = offline.playable(id)
-        assertTrue(local is Playable.Local && files.exists(local.path))
+        assertTrue(local is PlaySource.Local && files.exists(local.path))
         assertEquals(VideoAvailability.Downloaded, resolver.known(episode(1)))
     }
 
@@ -284,7 +284,7 @@ class VideoStreamsTest {
         val season = library.candidates(TmdbIds.season(20, 1)).associate { it.link to it.state }
         assertEquals(CandidateState.Stalled, season["magnet:pack"])
         // The other episodes leave the stalled pack too.
-        assertEquals(Playable.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        assertEquals(PlaySource.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
     }
 
     @Test
@@ -302,8 +302,8 @@ class VideoStreamsTest {
 
         assertTrue(resolver.replace(TmdbIds.episode(20, 1, 3), "pack"))
 
-        assertEquals(Playable.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
-        assertEquals(Playable.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        assertEquals(PlaySource.Stream("single", 0), sources.playable(TmdbIds.episode(20, 1, 2)))
+        assertEquals(PlaySource.Stream("pack2", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
     }
 
     @Test
@@ -328,9 +328,9 @@ class VideoStreamsTest {
         // Episode 1 plays on through the engine, episode 2 is next; episode 3 made room.
         assertEquals(0, engine.stopped)
         assertTrue("pack" in follower.busyHashes())
-        assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is Playable.Local)
-        assertTrue(sources.playable(TmdbIds.episode(20, 1, 2)) is Playable.Local)
-        assertEquals(Playable.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+        assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is PlaySource.Local)
+        assertTrue(sources.playable(TmdbIds.episode(20, 1, 2)) is PlaySource.Local)
+        assertEquals(PlaySource.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
     }
 
     @Test
@@ -361,7 +361,7 @@ class VideoStreamsTest {
         }
 
         assertEquals(listOf(item.id to 60_000L), video.plays.map { it.first.id to it.second })
-        assertEquals(Playable.Stream("pack2", 1), sources.playable(item.id))
+        assertEquals(PlaySource.Stream("pack2", 1), sources.playable(item.id))
     }
 
     @Test
@@ -376,7 +376,7 @@ class VideoStreamsTest {
 
         assertNull(resolver.choose(episode(3), "magnet:pack2"))
 
-        for (n in 1..3) assertEquals(Playable.Stream("pack2", n - 1), sources.playable(TmdbIds.episode(20, 1, n)))
+        for (n in 1..3) assertEquals(PlaySource.Stream("pack2", n - 1), sources.playable(TmdbIds.episode(20, 1, n)))
     }
 
     @Test
@@ -394,7 +394,7 @@ class VideoStreamsTest {
 
         assertTrue(resolver.replace(TmdbIds.movie(10), "a"))
 
-        assertEquals(Playable.Stream("b", 0), sources.playable(TmdbIds.movie(10)))
+        assertEquals(PlaySource.Stream("b", 0), sources.playable(TmdbIds.movie(10)))
     }
 
     @Test
@@ -408,7 +408,7 @@ class VideoStreamsTest {
         assertTrue(cache.admit(TmdbIds.episode(20, 1, 1), "/engine/ep.mkv"))
 
         assertTrue(sources.playable(TmdbIds.movie(10)) == null)
-        assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is Playable.Local)
+        assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is PlaySource.Local)
         assertEquals(2, logged.size)
         assertTrue(logged[0].startsWith("Not caching tmdb:movie:10"))
     }
@@ -435,7 +435,7 @@ class VideoStreamsTest {
             listOf("Downloading $id: 100% of 476 MB", "Downloaded $id; engine save: saving after 0 s", "Engine saved $id after 30 s"),
             logged,
         )
-        assertTrue(sources.playable(id) is Playable.Local)
+        assertTrue(sources.playable(id) is PlaySource.Local)
     }
 
     private var playingNow: MediaId? = null
@@ -470,7 +470,7 @@ class VideoStreamsTest {
         assertNull(evicting.choose(movie, "magnet:b"))
 
         assertEquals(VideoAvailability.ReadyToStream, evicting.known(movie))
-        assertEquals(Playable.Stream("b", 0), sources.playable(TmdbIds.movie(10)))
+        assertEquals(PlaySource.Stream("b", 0), sources.playable(TmdbIds.movie(10)))
         assertFalse(files.exists(old))
     }
 

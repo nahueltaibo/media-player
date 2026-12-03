@@ -5,8 +5,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
+import ca.taibo.mediaplayer.model.Playable
+import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -17,55 +20,91 @@ import java.util.concurrent.atomic.AtomicLong
  * [resolve] may block, so call [items] off the main thread; [available] never blocks.
  */
 class QueueItems(
-    private val resolve: (Track) -> String?,
+    private val resolve: (Playable) -> String?,
     private val artwork: (String?) -> Uri? = { it?.let(Uri::parse) },
-    private val available: (Track) -> Boolean = { true },
+    private val available: (Playable) -> Boolean = { true },
 ) {
     private val entries = ConcurrentHashMap<String, QueueEntry>()
+    private val speeds = ConcurrentHashMap<String, Float>()
     private val nextKey = AtomicLong(1)
 
     /**
      * With [lazy], tracks resolve through [resolver] only as the player loads them, so one slow
      * torrent holds up one track, not the whole queue a car is waiting for.
      */
-    fun items(tracks: List<Track>, lazy: Boolean = false): List<MediaItem> = tracks.mapNotNull { track ->
+    fun items(items: List<Playable>, lazy: Boolean = false, speed: Float? = null): List<MediaItem> = items.mapNotNull { item ->
         val key = nextKey.getAndIncrement()
-        val uri = if (lazy) "$LAZY_SCHEME:$key".takeIf { available(track) } else resolve(track)
+        val uri = if (lazy) "$LAZY_SCHEME:$key".takeIf { available(item) } else resolve(item)
         uri ?: return@mapNotNull null
-        val entry = QueueEntry(key, track)
+        val entry = QueueEntry(key, item)
         entries[entry.key.toString()] = entry
+        speed?.let { speeds[entry.key.toString()] = it }
         MediaItem.Builder()
             .setMediaId(entry.key.toString())
             .setUri(uri)
-            .setMediaMetadata(metadata(track).setIsPlayable(true).setIsBrowsable(false).build())
+            .setMediaMetadata(metadata(item).setIsPlayable(true).setIsBrowsable(false).build())
             .build()
+    }
+
+    /**
+     * The speed [mediaId] was queued to play at, for a spoken item. The service reads it in the
+     * same process as the item starts, wherever the play came from.
+     */
+    fun speed(mediaId: String): Float? = speeds[mediaId]
+
+    /** Keeps [mediaId]'s speed after the user changed it, so reloading it keeps the new one. */
+    fun setSpeed(mediaId: String, speed: Float) {
+        if (entries.containsKey(mediaId)) speeds[mediaId] = speed
     }
 
     /** Turns a lazy item's address into the track's own when the player opens it. */
     val resolver = ResolvingDataSource.Resolver { spec: DataSpec ->
         if (spec.uri.scheme != LAZY_SCHEME) return@Resolver spec
-        val track = entries[spec.uri.schemeSpecificPart]?.track ?: throw IOException("That queue item is gone.")
-        val uri = resolve(track) ?: throw IOException("${track.title} can't play now.")
+        val item = entries[spec.uri.schemeSpecificPart]?.item ?: throw IOException("That queue item is gone.")
+        val uri = resolve(item) ?: throw IOException("${item.title} can't play now.")
         spec.withUri(Uri.parse(uri))
     }
 
     fun entry(mediaId: String): QueueEntry? = entries[mediaId]
 
-    fun forget(mediaId: String) {
-        entries.remove(mediaId)
+    /** Whether [uri] is a queued episode's http enclosure asked for over https instead. */
+    fun isUpgraded(uri: String): Boolean = entries.values.any { entry ->
+        val enclosure = (entry.item as? PodcastEpisode)?.enclosureUrl ?: return@any false
+        val remote = PlaySource.Remote(enclosure)
+        remote.upgraded && remote.uri() == uri
     }
 
-    fun clear() = entries.clear()
+    fun forget(mediaId: String) {
+        entries.remove(mediaId)
+        speeds.remove(mediaId)
+    }
 
-    /** Resolves [track] again, such as after its stream moved. Blocks like [items]. */
-    fun uri(track: Track): String? = resolve(track)
+    fun clear() {
+        entries.clear()
+        speeds.clear()
+    }
 
-    fun metadata(track: Track): MediaMetadata.Builder = MediaMetadata.Builder()
-        .setTitle(track.title)
-        .setArtist(track.artistName)
-        .setAlbumTitle(track.albumTitle)
-        .setArtworkUri(artwork(track.artworkUrl))
-        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+    /** Resolves [item] again, such as after its stream moved. Blocks like [items]. */
+    fun uri(item: Playable): String? = resolve(item)
+
+    fun metadata(item: Playable): MediaMetadata.Builder = when (item) {
+        is Track -> MediaMetadata.Builder()
+            .setTitle(item.title)
+            .setArtist(item.artistName)
+            .setAlbumTitle(item.albumTitle)
+            .setArtworkUri(artwork(item.artworkUrl))
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+        // The lock screen shows the podcast's name under the episode, as a track's artist.
+        is PodcastEpisode -> MediaMetadata.Builder()
+            .setTitle(item.title)
+            .setArtist(item.podcastTitle)
+            .setAlbumTitle(item.podcastTitle)
+            .setArtworkUri(artwork(item.artworkUrl))
+            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+        else -> MediaMetadata.Builder()
+            .setTitle(item.title)
+            .setArtworkUri(artwork(item.artworkUrl))
+    }
 
     fun artworkUri(url: String?): Uri? = artwork(url)
 

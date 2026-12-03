@@ -85,7 +85,7 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
             else -> requested.mapNotNull { trackOf(it.mediaId) } to null
         }
         val items = queueItems.items(tracks, lazy = true)
-        val start = items.indexOfFirst { queueItems.entry(it.mediaId)?.track?.id?.value == startId }
+        val start = items.indexOfFirst { queueItems.entry(it.mediaId)?.item?.id?.value == startId }
         return items to start.coerceAtLeast(0)
     }
 
@@ -101,7 +101,7 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
     }
 
     private suspend fun tracksIn(container: String): List<Track> = when {
-        container == RECENT -> library.recentlyPlayed(50).filterIsInstance<Track>()
+        container == RECENT -> library.recentlyPlayed(50, setOf(MediaKind.Music)).filterIsInstance<Track>()
         container == LIKED -> library.likedTracks(playableOnly = true).first()
         container.startsWith(ALBUM) -> library.playableTracksOf(MediaId(container.removePrefix(ALBUM))).first()
         container.startsWith(ARTIST) -> library.tracksBy(MediaId(container.removePrefix(ARTIST))).first()

@@ -13,8 +13,10 @@ mod audio;
 mod audio_stream;
 mod catalog;
 mod catalog_cache;
+mod download;
 mod listenbrainz;
 mod network;
+mod podcast_catalog;
 mod stream;
 mod subtitles;
 mod torrent_subtitles;
@@ -24,8 +26,13 @@ pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use catalog::{
     Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
 };
+pub use download::{Download, DownloadError, DownloadProgress};
 pub use listenbrainz::{ListenBrainz, SimilarArtist};
 pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
+pub use podcast_catalog::{
+    FeedEpisode, PodcastCatalog, PodcastError, PodcastFeed, PodcastHit, podcast_episode_id,
+    podcast_id,
+};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
     TrackFileMatch, UploadPolicy, match_track_files,

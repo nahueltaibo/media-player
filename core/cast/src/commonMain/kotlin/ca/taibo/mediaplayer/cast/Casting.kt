@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.cast
 
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -11,9 +12,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -56,6 +60,14 @@ class Casting(
     private val remote = MutableStateFlow<RemotePlayer?>(null)
     private var connecting: Job? = null
 
+    // While a spoken item takes over from cast music, player calls go to the local player.
+    private var spokenSwitch: Job? = null
+
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    /** Short messages for a snackbar, such as why a cast was refused. */
+    val notices: SharedFlow<String> = _notices.asSharedFlow()
+
     private val _videoCast = MutableStateFlow<VideoCastState>(VideoCastState.Local)
 
     /** Where the open video plays; the music's [session] never shows it. */
@@ -86,6 +98,11 @@ class Casting(
         connecting?.cancel()
         connecting = scope.launch {
             lock.withLock {
+                // Podcasts and books play here only; the session and the episode stay as they are.
+                if (spokenHere()) {
+                    _notices.tryEmit(SPOKEN_NOTICE)
+                    return@withLock
+                }
                 val finder = finders.firstOrNull { it.kind == device.kind } ?: return@withLock
                 // A video is on a device: the picker says to stop it first.
                 if (video != null || videoRequest != null) return@withLock
@@ -107,7 +124,7 @@ class Casting(
                 } catch (e: Exception) {
                     runCatching { renderer.stop() }
                     _session.value = CastSession.Lost(device, e.message ?: "couldn't serve media on this network")
-                    snapshot?.let { local.take(it, play = false) }
+                    if (!spokenHere()) snapshot?.let { local.take(it, play = false) }
                     return@withLock
                 }
                 local.stop()
@@ -127,7 +144,7 @@ class Casting(
                 val snapshot = remote.value?.state?.value?.snapshot()
                 leaveCurrent(endSession = true)
                 _session.value = CastSession.Local
-                snapshot?.let { local.take(it, play = it.playing) }
+                if (!spokenHere()) snapshot?.let { local.take(it, play = it.playing) }
             }
         }
     }
@@ -177,7 +194,8 @@ class Casting(
             val snapshot = remote.value?.state?.value?.snapshot()
             leaveCurrent(endSession = true)
             _session.value = CastSession.Local
-            snapshot?.let { local.take(it, play = false) }
+            // An episode that took over here stays; only cast music comes back.
+            if (!spokenHere()) snapshot?.let { local.take(it, play = false) }
         }
         video?.let { previous ->
             video = null
@@ -239,7 +257,7 @@ class Casting(
         leaveCurrent(endSession = false)
         _session.value = CastSession.Lost(device, message)
         // Paused: a speaker that dropped shouldn't hand the music to the phone's speaker mid-song.
-        snapshot?.let { local.take(it, play = false) }
+        if (!spokenHere()) snapshot?.let { local.take(it, play = false) }
     }
 
     // Runs under the lock.
@@ -250,7 +268,27 @@ class Casting(
         publisher.close()
     }
 
-    private fun active(): Player = remote.value ?: local
+    private fun active(): Player = if (spokenSwitch?.isActive == true) local else remote.value ?: local
+
+    // A podcast or book plays here, paused or about to; one that ended no longer holds casting back.
+    private fun spokenHere(): Boolean =
+        spokenSwitch?.isActive == true || local.state.value.let { it.spoken && !it.ended }
+
+    /**
+     * Plays a spoken item here. Music on a device stops there first, as [disconnect] would, and
+     * a connection still in progress is dropped, so it can't take over and stop the episode.
+     */
+    private fun playSpoken(item: Playable, startMs: Long, speed: Float) {
+        connecting?.cancel()
+        local.play(item, startMs, speed)
+        if (remote.value == null && _session.value !is CastSession.Connecting) return
+        spokenSwitch = scope.launch {
+            lock.withLock {
+                leaveCurrent(endSession = true)
+                _session.value = CastSession.Local
+            }
+        }
+    }
 
     private inner class ForwardingPlayer : Player {
         override val state: StateFlow<PlayerState> = remote.flatMapLatest { (it ?: local).state }
@@ -290,5 +328,21 @@ class Casting(
         override fun take(snapshot: QueueSnapshot, play: Boolean) = active().take(snapshot, play)
 
         override fun stop() = active().stop()
+
+        override fun play(item: Playable, startMs: Long, speed: Float) = playSpoken(item, startMs, speed)
+
+        override fun skip(deltaMs: Long) = active().skip(deltaMs)
+
+        override fun setSpeed(speed: Float) = active().setSpeed(speed)
+
+        override fun setSkipSilence(on: Boolean) = active().setSkipSilence(on)
+
+        override val speedSupported: Boolean get() = active().speedSupported
+
+        override val skipSilenceSupported: Boolean get() = active().skipSilenceSupported
+    }
+
+    companion object {
+        const val SPOKEN_NOTICE = "Casting podcasts isn't supported yet"
     }
 }

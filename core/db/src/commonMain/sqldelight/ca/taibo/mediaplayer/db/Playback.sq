@@ -33,8 +33,9 @@ addSource:
 INSERT OR REPLACE INTO source(item_id, kind, location, file_index, size_bytes, pinned, added_at)
 VALUES ?;
 
+-- Oldest first, so the same item's sources always come in the same order.
 sources:
-SELECT * FROM source WHERE item_id = ?;
+SELECT * FROM source WHERE item_id = ? ORDER BY added_at, kind, location;
 
 removeSource:
 DELETE FROM source WHERE item_id = ? AND kind = ? AND location = ?;
@@ -51,11 +52,11 @@ SELECT * FROM progress WHERE item_id = ?;
 recordPlay:
 INSERT INTO play(item_id, played_at) VALUES (?, ?);
 
--- Music, podcasts and books: videos have their own Continue watching row.
+-- Of :kinds, row kinds such as 'track': videos have their own Continue watching row, and episodes their own Listen rows.
 recentlyPlayed:
 SELECT item.* FROM item
 JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p ON p.item_id = item.id
-WHERE item.kind NOT IN ('movie', 'episode') AND (item.kind != 'track'
+WHERE item.kind IN :kinds AND (item.kind != 'track'
     OR item.id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1))
 ORDER BY p.last DESC
 LIMIT :limit;

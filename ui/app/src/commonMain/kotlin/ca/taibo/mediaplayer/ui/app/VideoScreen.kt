@@ -517,12 +517,6 @@ private fun MenuOption(label: String, selected: Boolean, note: String? = null, e
     }
 }
 
-// "1×", "0.75×", "1.5×".
-private fun speedLabel(speed: Float): String {
-    val text = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
-    return "$text×"
-}
-
 private fun videoTitle(item: Playable) = when (item) {
     is Episode -> listOfNotNull(item.showTitle, item.code(), item.title).joinToString(" · ")
     else -> item.title

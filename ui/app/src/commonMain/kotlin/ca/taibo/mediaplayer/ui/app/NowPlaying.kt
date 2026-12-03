@@ -26,14 +26,17 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -52,6 +55,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.model.PlaybackProfile
+import ca.taibo.mediaplayer.model.PodcastEpisode
+import ca.taibo.mediaplayer.model.profile
+import ca.taibo.mediaplayer.playback.ListenSettings
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.RepeatMode
@@ -67,6 +74,9 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 fun NowPlaying(services: AppServices, navigator: Navigator) {
     val state by services.player.state.collectAsState()
     val entry = state.current
+    val episode = entry?.item as? PodcastEpisode
+    // Podcasts and books: skips and speed instead of shuffle, repeat, Like, the queue and casting.
+    val spoken = state.spoken
     val c = AppTheme.colors
     Column(
         Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = Space.xl),
@@ -74,47 +84,57 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
         Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = navigator::back) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close player", tint = c.text) }
             Text(
-                entry?.track?.albumTitle ?: "",
+                entry?.track?.albumTitle ?: episode?.podcastTitle ?: "",
                 style = AppTheme.type.label,
                 color = c.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = Space.s),
             )
-            services.casting?.let { CastButton(it) }
-            IconButton(onClick = { navigator.queueOpen = true }) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = c.text)
+            if (!spoken) {
+                services.casting?.let { CastButton(it) }
+                IconButton(onClick = { navigator.queueOpen = true }) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = c.text)
+                }
             }
         }
         Spacer(Modifier.weight(1f))
-        Artwork(entry?.track?.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
+        Artwork(entry?.item?.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
         Spacer(Modifier.weight(1f))
         if (entry != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(entry.track.title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(entry.track.artistName ?: "", style = AppTheme.type.body, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.item.title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        entry.track?.artistName ?: episode?.podcastTitle ?: "",
+                        style = AppTheme.type.body,
+                        color = c.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                LikeButton(services, entry)
+                if (!spoken) LikeButton(services, entry)
             }
         }
         castTarget(services.casting)?.let { Text(it, style = AppTheme.type.caption, color = c.accentInk) }
         if (waitingForWifi(services)) {
             Text("$WAITING_FOR_WIFI: Wi-Fi only is on in Settings", style = AppTheme.type.caption, color = c.accentInk)
         } else {
-            state.error?.let { Text("Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk) }
+            state.error?.let {
+                Text(if (spoken) playbackError(it) else "Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk)
+            }
         }
         SeekBar(state, onSeek = services.player::seekTo)
-        Controls(state, services)
+        if (spoken) SpokenControls(state, services, episode) else Controls(state, services)
         Spacer(Modifier.padding(bottom = Space.xl))
     }
 }
 
 @Composable
 private fun LikeButton(services: AppServices, entry: QueueEntry) {
-    val liked by remember(entry.track.id) { services.library.isLiked(entry.track.id) }.collectAsState(false)
+    val liked by remember(entry.item.id) { services.library.isLiked(entry.item.id) }.collectAsState(false)
     val scope = rememberCoroutineScope()
-    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.setLiked(entry.track.id, !liked, services.now()) } }) {
+    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.setLiked(entry.item.id, !liked, services.now()) } }) {
         Icon(
             if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = if (liked) "Remove from Liked" else "Like",
@@ -182,6 +202,55 @@ private fun Controls(state: PlayerState, services: AppServices) {
     }
 }
 
+/** Skip back 15 s and forward 30 s around play, then the podcast's speed and skip silence where this player has them. */
+@Composable
+private fun SpokenControls(state: PlayerState, services: AppServices, episode: PodcastEpisode?) {
+    val c = AppTheme.colors
+    val player = services.player
+    val profile = state.current?.item?.profile ?: PlaybackProfile.Podcast
+    val scope = rememberCoroutineScope()
+    Row(Modifier.fillMaxWidth().padding(top = Space.m), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { player.skip(-profile.skipBackMs) }, modifier = Modifier.size(56.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Replay, contentDescription = "Back ${profile.skipBackMs / 1000} seconds", tint = c.text, modifier = Modifier.size(40.dp))
+                Text("${profile.skipBackMs / 1000}", style = AppTheme.type.caption, color = c.text, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        Box(
+            Modifier.size(68.dp).clip(CircleShape).background(c.text).clickable(onClick = player::playPause),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (state.playing) "Pause" else "Play",
+                tint = c.bg,
+                modifier = Modifier.size(36.dp),
+            )
+        }
+        IconButton(onClick = { player.skip(profile.skipForwardMs) }, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Filled.Forward30, contentDescription = "Forward ${profile.skipForwardMs / 1000} seconds", tint = c.text, modifier = Modifier.size(40.dp))
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = Space.m),
+        horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (player.speedSupported && episode != null) SpeedChip(services, episode.podcastId)
+        if (player.skipSilenceSupported) {
+            FilterChip(
+                selected = state.skipSilence,
+                onClick = {
+                    val on = !state.skipSilence
+                    scope.launch(Dispatchers.Default) { ListenSettings(services.library).skipSilence = on }
+                    player.setSkipSilence(on)
+                },
+                label = { Text("Skip silence") },
+            )
+        }
+    }
+}
+
 /** What's playing and what's next. Drag the handles to reorder, except while shuffling. */
 @Composable
 fun QueueScreen(services: AppServices, navigator: Navigator) {
@@ -226,7 +295,7 @@ fun QueueScreen(services: AppServices, navigator: Navigator) {
                         Box(Modifier.weight(1f)) {
                             QueueRow(entry, highlighted = false, onClick = { services.player.skipTo(entry) }) {
                                 IconButton(onClick = { services.player.remove(entry) }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove ${entry.track.title}", tint = c.muted)
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove ${entry.item.title}", tint = c.muted)
                                 }
                             }
                         }
@@ -254,10 +323,10 @@ fun QueueScreen(services: AppServices, navigator: Navigator) {
 private fun QueueRow(entry: QueueEntry, highlighted: Boolean, onClick: () -> Unit, trailing: @Composable () -> Unit) {
     val c = AppTheme.colors
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(entry.track.artworkUrl, Modifier.size(44.dp), RoundedCornerShape(4.dp))
+        Artwork(entry.item.artworkUrl, Modifier.size(44.dp), RoundedCornerShape(4.dp))
         Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
-            Text(entry.track.title, style = AppTheme.type.title, color = if (highlighted) c.accentInk else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(entry.track.artistName ?: "", style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.item.title, style = AppTheme.type.title, color = if (highlighted) c.accentInk else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.track?.artistName ?: "", style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }

@@ -20,13 +20,22 @@ class QueueSaver(private val library: MediaLibrary, private val now: () -> Long,
 
     /** What to write for [state], if anything. Pure, so it can be tested without a player. */
     internal fun decide(state: PlayerState): Write? {
+        // A spoken item resumes from its own progress, so a music queue saved before it must not
+        // come back over it after the app restarts: it is cleared once, and nothing more is saved.
+        if (state.spoken) {
+            if (savedKeys?.isEmpty() == true) return null
+            savedKeys = emptyList()
+            savedAt = now()
+            savedPlaying = state.playing
+            return Write.Queue(emptyList(), SavedPosition(0, 0, false, RepeatMode.Off.name))
+        }
         // An emptied queue clears what was saved; one that was never filled saves nothing.
         if (state.queue.isEmpty() && savedKeys.isNullOrEmpty()) return null
         val position = SavedPosition(state.index.coerceAtLeast(0), state.positionMs, state.shuffle, state.repeat.name)
         val keys = state.queue.map { it.key }
         val due = now() - savedAt >= everyMs || state.playing != savedPlaying
         return when {
-            keys != savedKeys -> Write.Queue(state.queue.map { it.track.id }, position)
+            keys != savedKeys -> Write.Queue(state.queue.map { it.item.id }, position)
             due -> Write.Position(position)
             else -> null
         }.also {

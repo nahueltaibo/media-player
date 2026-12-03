@@ -60,7 +60,7 @@ import kotlinx.coroutines.launch
 
 /** The big title at the top of a tab's first page, with Settings beside it. */
 @Composable
-fun ScreenHeader(title: String, onSettings: () -> Unit, onSearch: (() -> Unit)? = null) {
+fun ScreenHeader(title: String, onSettings: () -> Unit, onSearch: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     val c = AppTheme.colors
     Row(
         Modifier.fillMaxWidth().padding(start = Space.screen, end = Space.s, top = Space.l),
@@ -70,6 +70,7 @@ fun ScreenHeader(title: String, onSettings: () -> Unit, onSearch: (() -> Unit)? 
         if (onSearch != null) {
             IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, contentDescription = "Search", tint = c.text) }
         }
+        actions()
         IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = c.text) }
     }
 }
@@ -111,6 +112,7 @@ fun MusicPage(route: Route, services: AppServices, navigator: Navigator, padding
         Route.CatalogSearch, is Route.CatalogArtist, is Route.CatalogAlbum -> CatalogPage(route, services, navigator, padding)
         Route.Diagnostics -> DiagnosticsPage(services, navigator, padding)
         is Route.Movie, is Route.Show, is Route.CatalogMovie, is Route.CatalogShow -> WatchPage(route, services, navigator, padding)
+        is Route.Podcast -> PodcastPage(route, services, navigator, padding)
     }
 }
 

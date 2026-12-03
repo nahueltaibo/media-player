@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>No Guids</title>
+    <image><url>https://media.example.com/rss-image.png</url></image>
+    <item>
+      <title>A</title>
+      <enclosure url="https://media.example.com/a.mp3" type="audio/mpeg"/>
+    </item>
+    <item>
+      <title>B</title>
+      <guid>   </guid>
+      <enclosure url="https://media.example.com/b.mp3" type="audio/mpeg"/>
+    </item>
+    <item>
+      <title>A again</title>
+      <enclosure url="https://media.example.com/a.mp3" type="audio/mpeg"/>
+    </item>
+  </channel>
+</rss>

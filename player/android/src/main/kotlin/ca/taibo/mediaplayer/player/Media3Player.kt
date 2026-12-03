@@ -44,6 +44,9 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     private var ticker: Job? = null
     private var error: String? = null
 
+    // An item asked to play that had no source: shown as the queue, with its error, until something else plays.
+    private var unplayable: QueueEntry? = null
+
     init {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         scope.launch {
@@ -204,9 +207,11 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     }
 
     override fun stop() = withController { c ->
+        unplayable = null
         c.stop()
         c.clearMediaItems()
         queueItems.clear()
+        refresh()
     }
 
     override fun play(item: Playable, startMs: Long, speed: Float) {
@@ -215,7 +220,14 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             val items = withContext(Dispatchers.IO) { queueItems.items(listOf(item), speed = speed) }
             if (items.isEmpty()) {
                 error = "This episode can't play now"
-                refresh()
+                unplayable = QueueEntry(-1, item)
+                withController { c ->
+                    // What played before stops: the episode was asked for instead.
+                    c.stop()
+                    c.clearMediaItems()
+                    refresh()
+                }
+                showUnplayable()
                 return@launch
             }
             withController { c ->
@@ -266,6 +278,12 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
                 i = timeline.getNextWindowIndex(i, Media3.REPEAT_MODE_OFF, c.shuffleModeEnabled)
             }
         }
+        if (c.mediaItemCount > 0) {
+            unplayable = null
+        } else if (unplayable != null) {
+            showUnplayable()
+            return
+        }
         val queue = order.mapNotNull { queueItems.entry(c.getMediaItemAt(it).mediaId) }
         val current = c.currentMediaItem?.mediaId
         _state.value = PlayerState(
@@ -288,6 +306,12 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             ended = c.playbackState == Media3.STATE_ENDED,
         )
         if (c.isPlaying) startTicker() else ticker?.cancel()
+    }
+
+    private fun showUnplayable() {
+        val entry = unplayable ?: return
+        _state.value = PlayerState(listOf(entry), 0, error = error)
+        ticker?.cancel()
     }
 
     // Media3 reports position only on request, so poll it while playing.

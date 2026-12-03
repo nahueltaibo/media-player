@@ -20,10 +20,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,12 +94,16 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
         casting.startSearch()
         onDispose { casting.stopSearch() }
     }
+    // Why a pick was refused, such as a podcast playing.
+    val notices = remember { SnackbarHostState() }
+    LaunchedEffect(casting) { casting.notices.collect { notices.showSnackbar(it) } }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Space.screen).padding(bottom = Space.xxl),
             verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Text("Play on", style = AppTheme.type.section, color = c.text)
+            SnackbarHost(notices)
             val here = if (forVideo) {
                 video is VideoCastState.Local || video is VideoCastState.Lost
             } else {

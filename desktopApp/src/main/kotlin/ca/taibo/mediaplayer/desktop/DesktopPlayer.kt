@@ -185,6 +185,19 @@ class DesktopPlayer(
         _state.value = PlayerState(shuffle = _state.value.shuffle, repeat = _state.value.repeat)
     }
 
+    // Spoken items arrive in a later change.
+    override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+
+    override fun skip(deltaMs: Long) = Unit
+
+    override fun setSpeed(speed: Float) = Unit
+
+    override fun setSkipSilence(on: Boolean) = Unit
+
+    override val speedSupported = false
+
+    override val skipSilenceSupported = false
+
     // Runs inside the lane.
 
     private fun load(startMs: Long, play: Boolean) {

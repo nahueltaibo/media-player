@@ -9,6 +9,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -198,6 +199,19 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
         c.clearMediaItems()
         queueItems.clear()
     }
+
+    // Spoken items arrive in a later change.
+    override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+
+    override fun skip(deltaMs: Long) = Unit
+
+    override fun setSpeed(speed: Float) = Unit
+
+    override fun setSkipSilence(on: Boolean) = Unit
+
+    override val speedSupported = false
+
+    override val skipSilenceSupported = false
 
     private suspend fun items(tracks: List<Track>): List<MediaItem> =
         withContext(Dispatchers.IO) { queueItems.items(tracks) }

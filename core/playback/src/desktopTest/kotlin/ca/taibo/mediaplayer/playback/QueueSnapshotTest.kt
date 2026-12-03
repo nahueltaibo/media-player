@@ -1,9 +1,12 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 class QueueSnapshotTest {
@@ -25,5 +28,14 @@ class QueueSnapshotTest {
         assertEquals(true, snapshot.shuffle)
         assertEquals(RepeatMode.All, snapshot.repeat)
         assertEquals(true, snapshot.playing)
+    }
+
+    @Test
+    fun aSpokenQueueHasNothingToHandOver() {
+        val episode = QueueEntry(9, PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1")))
+        val state = PlayerState(listOf(episode), 0, playing = true, positionMs = 1_000)
+        assertTrue(state.spoken)
+        assertNull(state.snapshot())
+        assertFalse(PlayerState(listOf(entry(1)), 0).spoken)
     }
 }

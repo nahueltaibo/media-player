@@ -134,4 +134,74 @@ class EpisodeDownloadsTest {
         cache.clear(null, null)
         assertEquals(100, cache.usedBytes())
     }
+
+    private fun downloadsWith(start: (String, String) -> FileDownload) = EpisodeDownloads(
+        library, cache, "/cache/downloads", allowed, start, CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    )
+
+    @Test
+    fun aDownloaderThatWontStartOrADiskThatRefusesFailsTheRow() = runBlocking {
+        val broken = downloadsWith { _, _ -> throw IllegalStateException("The streaming engine didn't load") }
+        val e = episode(9)
+        broken.download(e).join()
+        assertEquals(EpisodeDownload.Failed("Couldn't download: The streaming engine didn't load"), broken.states.value[e.id])
+        val full = object : CacheFiles by files {
+            override fun moveIn(from: String, name: String): String = throw java.io.IOException("No space left on device")
+        }
+        val fullCache = MediaCache(library, null, full, { 1 })
+        val refusing = EpisodeDownloads(
+            library, fullCache, "/cache/downloads", allowed, { url, dest -> FakeDownload(url, dest) },
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+        refusing.download(e).join()
+        assertEquals(EpisodeDownload.Failed("Couldn't save the download: No space left on device"), refusing.states.value[e.id])
+        assertFalse(refusing.isDownloaded(e.id))
+    }
+
+    @Test
+    fun aCancelledDownloadNeverShowsAsDownloadedAndLeavesNoPartialFile() = runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        var cancelled = false
+        val slow = downloadsWith { _, dest ->
+            object : FileDownload {
+                override fun run() {
+                    files.files["$dest.part"] = 50
+                    started.countDown()
+                    release.await()
+                    // A native download that finished just as it was cancelled.
+                    files.files.remove("$dest.part")
+                    files.files[dest] = 100
+                    if (cancelled) throw ca.taibo.mediaplayer.engine.DownloadCancelledException()
+                }
+                override fun progress() = DownloadProgress(50, 100)
+                override fun cancel() {
+                    cancelled = true
+                }
+            }
+        }
+        val e = episode(10)
+        val job = slow.download(e)
+        started.await()
+        slow.cancel(e.id)
+        release.countDown()
+        job.join()
+        assertTrue(cancelled)
+        assertFalse(slow.isDownloaded(e.id))
+        assertEquals(emptyMap(), slow.states.value)
+        assertTrue(files.files.keys.none { it.endsWith(".part") })
+    }
+
+    @Test
+    fun anHttpErrorOrRemoveDeletesThePartialFile() = runBlocking {
+        val e = episode(11)
+        val dest = "/cache/downloads/pod_ep_11.download.mp3"
+        files.files["$dest.part"] = 40
+        failing["https://cdn.example.com/11.mp3"] = DownloadFailedException("The host refused the download (410).", 410)
+        downloads.download(e).join()
+        assertFalse("$dest.part" in files.files)
+        files.files["$dest.part"] = 40
+        downloads.remove(e.id)
+        assertFalse("$dest.part" in files.files)
+    }
 }

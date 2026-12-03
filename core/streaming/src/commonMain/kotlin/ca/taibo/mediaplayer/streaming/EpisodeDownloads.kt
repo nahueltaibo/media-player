@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +82,10 @@ class EpisodeDownloads(
             } catch (e: CancellationException) {
                 set(episode.id, null)
                 throw e
+            } catch (e: Exception) {
+                // Nothing escapes into the app's scope, where it would close the app.
+                log("Download of ${episode.id} failed: $e")
+                set(episode.id, EpisodeDownload.Failed("Couldn't download: ${e.message ?: "something went wrong"}"))
             } finally {
                 forgetJob(episode.id)
             }
@@ -97,9 +102,10 @@ class EpisodeDownloads(
         set(id, null)
     }
 
-    /** Cancels any download of [id] and deletes its downloaded file. */
+    /** Cancels any download of [id] and deletes its downloaded file, and any partial one. */
     fun remove(id: MediaId) {
         cancel(id)
+        enclosureOf(id, null)?.let { deletePartial(destOf(id, it)) }
         cache.forget(id, null)
         log("Removed the download of $id")
     }
@@ -127,15 +133,28 @@ class EpisodeDownloads(
             set(id, null)
             return
         }
-        val enclosure = library.sources(id).firstNotNullOfOrNull { it.source as? MediaSource.Remote }?.url ?: episode.enclosureUrl
+        val enclosure = enclosureOf(id, episode)
         if (enclosure == null) {
             set(id, EpisodeDownload.Failed("This episode has no audio file"))
             return
         }
         val remote = PlaySource.Remote(enclosure)
-        val dest = "$dir/${fileName(id, enclosure)}"
-        val download = start(remote.uri(), dest)
+        val dest = destOf(id, enclosure)
+        val download = try {
+            start(remote.uri(), dest)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("Couldn't start the download of $id: $e")
+            set(id, EpisodeDownload.Failed("Couldn't download: ${e.message ?: "the downloader didn't start"}"))
+            return
+        }
         track(id, download)
+        // A cancel between starting and tracking found nothing to stop.
+        if (!currentCoroutineContext().isActive) {
+            download.cancel()
+            return
+        }
         set(id, EpisodeDownload.Downloading(null))
         log("Downloading $id from ${remote.uri()}")
         val progress = scope.launch {
@@ -150,9 +169,12 @@ class EpisodeDownloads(
             download.run()
             null
         } catch (e: DownloadCancelledException) {
+            deletePartial(dest)
             EpisodeDownload.Queued
         } catch (e: DownloadFailedException) {
             log("Download of $id failed: ${e.message}")
+            // An HTTP error won't be resumed, so what came so far goes.
+            if (e.status != null) deletePartial(dest)
             // An http enclosure whose https connection itself failed: only cleartext might reach it.
             val insecure = remote.upgraded && e.connection && e.status == null
             EpisodeDownload.Failed(if (insecure) PlaySource.INSECURE_MESSAGE else "Couldn't download: ${e.message}")
@@ -164,11 +186,33 @@ class EpisodeDownloads(
             set(id, failure.takeIf { it is EpisodeDownload.Failed })
             return
         }
-        if (!cache.admit(id, dest, pinned)) cache.files.delete(dest)
+        // Cancelled while it finished: it never shows as downloaded.
+        if (!currentCoroutineContext().isActive) {
+            cache.files.delete(dest)
+            return
+        }
+        val admitted = try {
+            cache.admit(id, dest, pinned)
+        } catch (e: Exception) {
+            log("Couldn't keep the download of $id: $e")
+            cache.files.delete(dest)
+            set(id, EpisodeDownload.Failed("Couldn't save the download: ${e.message ?: "the disk refused it"}"))
+            return
+        }
+        if (!admitted) cache.files.delete(dest)
         set(id, null)
         log("Downloaded $id")
         runCatching { enforce() }
     }
+
+    private fun enclosureOf(id: MediaId, episode: PodcastEpisode?): String? =
+        library.sources(id).firstNotNullOfOrNull { it.source as? MediaSource.Remote }?.url
+            ?: episode?.enclosureUrl ?: (library.item(id) as? PodcastEpisode)?.enclosureUrl
+
+    private fun destOf(id: MediaId, enclosure: String) = "$dir/${fileName(id, enclosure)}"
+
+    // The engine's downloader keeps a partial file beside the destination to resume from.
+    private fun deletePartial(dest: String) = runCatching { cache.files.delete("$dest.part") }
 
     private companion object {
         const val PROGRESS_MS = 500L

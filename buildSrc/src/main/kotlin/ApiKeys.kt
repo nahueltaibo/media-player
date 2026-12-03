@@ -1,7 +1,6 @@
 import org.gradle.api.Project
 import org.gradle.api.provider.Provider
 import java.security.MessageDigest
-import java.util.Properties
 
 /**
  * A service key the app ships with, such as `TMDB_API_KEY`: from the environment, else from the
@@ -20,10 +19,24 @@ fun Project.verbatimKey(name: String): Provider<String> = rawKey(name).map { key
 
 private fun Project.rawKey(name: String): Provider<String> {
     val local = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.map { text ->
-        Properties().apply { load(text.reader()) }.getProperty(name).orEmpty()
+        localProperty(text, name).orEmpty()
     }
     return providers.environmentVariable(name).orElse(local).orElse("").map { it.trim() }
 }
+
+/**
+ * [name]'s value in a local.properties file, as written. java.util.Properties would treat a
+ * backslash as an escape and drop it, which breaks secrets that contain one.
+ */
+internal fun localProperty(text: String, name: String): String? = text.lineSequence()
+    .map { it.trimStart() }
+    .filterNot { it.isEmpty() || it.startsWith("#") || it.startsWith("!") }
+    .mapNotNull { line ->
+        val at = line.indexOfFirst { it == '=' || it == ':' }.takeIf { it > 0 } ?: return@mapNotNull null
+        line.substring(0, at).trim() to line.substring(at + 1).trim()
+    }
+    .lastOrNull { it.first == name }
+    ?.second
 
 /** [text] as a quoted Java string literal, for a BuildConfig field. */
 fun javaString(text: String): String = buildString {

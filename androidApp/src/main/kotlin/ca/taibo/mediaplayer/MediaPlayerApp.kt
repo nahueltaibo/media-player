@@ -139,9 +139,9 @@ class MediaPlayerApp : Application(), LibraryHost {
         if (engine == null) library.setStreams(false)
         val sources = SourceResolver(library, engine, files, System::currentTimeMillis)
         queueItems = QueueItems(
-            { track -> sources.uri(track.id) },
+            { item -> sources.uri(item.id) },
             { ArtworkProvider.share(this, it) },
-            { track -> sources.playable(track.id) != null },
+            { item -> sources.playable(item.id) != null },
         )
         val local = Media3Player(this, queueItems)
         // Device and torrent calls block, so casting runs off the main thread.

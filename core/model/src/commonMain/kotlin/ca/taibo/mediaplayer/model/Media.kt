@@ -184,6 +184,8 @@ data class Podcast(
     val author: String?,
     val feedUrl: String?,
     override val artworkUrl: String? = null,
+    /** The feed's description, as plain text. */
+    val overview: String? = null,
 ) : CatalogItem
 
 data class PodcastEpisode(
@@ -194,6 +196,10 @@ data class PodcastEpisode(
     val enclosureUrl: String? = null,
     override val durationMs: Long? = null,
     override val artworkUrl: String? = null,
+    /** The podcast's name, so a row or the lock screen can say which podcast it's from. */
+    val podcastTitle: String? = null,
+    /** The episode's notes, as plain text. */
+    val overview: String? = null,
 ) : Playable {
     override val kind get() = MediaKind.Podcast
 }

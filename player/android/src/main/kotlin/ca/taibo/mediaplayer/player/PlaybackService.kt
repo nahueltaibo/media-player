@@ -1,19 +1,27 @@
 package ca.taibo.mediaplayer.player
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import ca.taibo.mediaplayer.playback.ListenSettings
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -22,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Background playback, and the library for Android Auto and other media browsers. Media3 draws
@@ -30,24 +40,108 @@ import kotlinx.coroutines.guava.future
 class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var session: MediaLibrarySession? = null
+    private var exo: ExoPlayer? = null
+    private var applied: ItemPlayback? = null
+
+    // The Listen settings' skip silence switch, read once and then kept by the app's commands.
+    @Volatile
+    private var skipSilence = false
 
     override fun onCreate() {
         super.onCreate()
-        val music = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+        ListenLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         // A torrent stream may wait for peers before its first bytes, far past Media3's 8 s.
+        // Podcast hosts and their tracking links often redirect from http to https and back.
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
+            .setAllowCrossProtocolRedirects(true)
         val host = application as LibraryHost
         val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http), host.queueItems.resolver))
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(sources)
-            .setAudioAttributes(music, true)
+            .setAudioAttributes(attributes(speech = false), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
+            // The skip buttons and a headset's rewind and fast-forward keys.
+            .setSeekBackIncrementMs(SKIP_BACK_MS)
+            .setSeekForwardIncrementMs(SKIP_FORWARD_MS)
             .build()
+        exo = player
         session = MediaLibrarySession.Builder(this, player, Browsing(LibraryTree(host.library, host.queueItems), host))
             .build()
+        scope.launch {
+            skipSilence = ListenSettings(host.library).skipSilence
+            withContext(Dispatchers.Main) { player.currentMediaItem?.let { apply(it, host) } }
+        }
+        // Here rather than in the app's controller, so it also covers Android Auto and resumption.
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.let { apply(it, host) }
+                if (applied?.speech == true) {
+                    ListenLog.log("play ${mediaItem?.mediaMetadata?.title} url=${mediaItem?.localConfiguration?.uri} at ${player.currentPosition} speed=${player.playbackParameters.speed}")
+                }
+            }
+
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (applied?.speech == true && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    ListenLog.log("seek from ${old.positionMs} to ${new.positionMs}")
+                }
+            }
+
+            override fun onPlaybackParametersChanged(parameters: PlaybackParameters) {
+                if (applied?.speech == true) ListenLog.log("speed ${parameters.speed} at ${player.currentPosition}")
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (applied?.speech == true) ListenLog.log("${if (isPlaying) "playing" else "paused"} at ${player.currentPosition}")
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (applied?.speech == true && state == Player.STATE_ENDED) ListenLog.log("ended at ${player.currentPosition}")
+            }
+        })
+    }
+
+    private fun attributes(speech: Boolean): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        // Speech pauses for another app's sound instead of ducking under it.
+        .setContentType(if (speech) C.AUDIO_CONTENT_TYPE_SPEECH else C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
+
+    // Speed, attributes, skip silence and buttons follow the kind of item that starts.
+    private fun apply(item: MediaItem, host: LibraryHost) {
+        val player = exo ?: return
+        val entry = host.queueItems.entry(item.mediaId) ?: return
+        val next = ItemPlayback.of(entry.item, host.queueItems.speed(item.mediaId), skipSilence)
+        val before = applied
+        applied = next
+        player.playbackParameters = PlaybackParameters(next.speed)
+        player.skipSilenceEnabled = next.skipSilence
+        if (before?.speech != next.speech) player.setAudioAttributes(attributes(next.speech), true)
+        if (before?.skipButtons != next.skipButtons) {
+            // An empty list restores the default buttons: previous and next.
+            session?.setMediaButtonPreferences(if (next.skipButtons) skipButtons() else ImmutableList.of())
+        }
+        publishExtras()
+    }
+
+    private fun skipButtons(): ImmutableList<CommandButton> = ImmutableList.of(
+        CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
+            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .setDisplayName("Back 15 seconds")
+            .setSlots(CommandButton.SLOT_BACK)
+            .build(),
+        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
+            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setDisplayName("Forward 30 seconds")
+            .setSlots(CommandButton.SLOT_FORWARD)
+            .build(),
+    )
+
+    // The app's controller reads skip silence from here, since Media3 doesn't report it.
+    private fun publishExtras() {
+        session?.setSessionExtras(Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, exo?.skipSilenceEnabled == true) })
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -65,11 +159,36 @@ class PlaybackService : MediaLibraryService() {
             release()
         }
         session = null
+        exo = null
         super.onDestroy()
     }
 
     private inner class Browsing(private val tree: LibraryTree, private val host: LibraryHost) :
         MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                .add(SessionCommand(COMMAND_SKIP_SILENCE, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction != COMMAND_SKIP_SILENCE) return super.onCustomCommand(session, controller, customCommand, args)
+            skipSilence = args.getBoolean(EXTRA_SKIP_SILENCE)
+            // Music never skips silence; the switch waits for the next spoken item.
+            exo?.skipSilenceEnabled = skipSilence && applied?.speech == true
+            ListenLog.log("skip silence ${exo?.skipSilenceEnabled}")
+            publishExtras()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -163,3 +282,9 @@ private fun <T> List<T>.page(page: Int, size: Int): ImmutableList<T> =
     ImmutableList.copyOf(if (size <= 0 || size == Int.MAX_VALUE) this else drop(page * size).take(size))
 
 private const val STREAM_READ_TIMEOUT_MS = 60_000
+private const val SKIP_BACK_MS = 15_000L
+private const val SKIP_FORWARD_MS = 30_000L
+
+/** Turns skip silence on or off; its argument is [EXTRA_SKIP_SILENCE]. */
+internal const val COMMAND_SKIP_SILENCE = "ca.taibo.mediaplayer.SKIP_SILENCE"
+internal const val EXTRA_SKIP_SILENCE = "skip_silence"

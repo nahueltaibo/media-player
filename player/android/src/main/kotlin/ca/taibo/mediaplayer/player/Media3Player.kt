@@ -2,12 +2,14 @@ package ca.taibo.mediaplayer.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player as Media3
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
@@ -44,7 +46,11 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     init {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         scope.launch {
-            val c = MediaController.Builder(context, token).buildAsync().await()
+            val c = MediaController.Builder(context, token)
+                .setListener(object : MediaController.Listener {
+                    override fun onExtrasChanged(controller: MediaController, extras: Bundle) = refresh()
+                })
+                .buildAsync().await()
             controller = c
             c.addListener(object : Media3.Listener {
                 override fun onEvents(player: Media3, events: Media3.Events) = refresh()
@@ -200,18 +206,44 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
         queueItems.clear()
     }
 
-    // Spoken items arrive in a later change.
-    override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+    override fun play(item: Playable, startMs: Long, speed: Float) {
+        scope.launch {
+            // The service applies the speed, speech attributes and skip buttons as the item starts.
+            val items = withContext(Dispatchers.IO) { queueItems.items(listOf(item), speed = speed) }
+            if (items.isEmpty()) {
+                error = "This episode can't play now"
+                refresh()
+                return@launch
+            }
+            withController { c ->
+                c.shuffleModeEnabled = false
+                c.repeatMode = Media3.REPEAT_MODE_OFF
+                c.setMediaItems(items, 0, startMs.coerceAtLeast(0))
+                c.prepare()
+                c.play()
+            }
+        }
+    }
 
-    override fun skip(deltaMs: Long) = Unit
+    // From the controller's own position: the state's ticks may be half a second behind.
+    override fun skip(deltaMs: Long) = withController { c ->
+        val target = (c.currentPosition + deltaMs).coerceAtLeast(0)
+        val duration = c.duration.takeIf { it != C.TIME_UNSET }
+        c.seekTo(duration?.let { target.coerceAtMost(it) } ?: target)
+    }
 
-    override fun setSpeed(speed: Float) = Unit
+    override fun setSpeed(speed: Float) = withController { c ->
+        c.currentMediaItem?.let { queueItems.setSpeed(it.mediaId, speed) }
+        c.setPlaybackSpeed(speed)
+    }
 
-    override fun setSkipSilence(on: Boolean) = Unit
+    override fun setSkipSilence(on: Boolean) = withController { c ->
+        c.sendCustomCommand(SessionCommand(COMMAND_SKIP_SILENCE, Bundle.EMPTY), Bundle().apply { putBoolean(EXTRA_SKIP_SILENCE, on) })
+    }
 
-    override val speedSupported = false
+    override val speedSupported = true
 
-    override val skipSilenceSupported = false
+    override val skipSilenceSupported = true
 
     private suspend fun items(tracks: List<Track>): List<MediaItem> =
         withContext(Dispatchers.IO) { queueItems.items(tracks) }
@@ -247,6 +279,9 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             },
             error = error,
             buffering = c.playbackState == Media3.STATE_BUFFERING && c.playWhenReady,
+            speed = c.playbackParameters.speed,
+            skipSilence = c.sessionExtras.getBoolean(EXTRA_SKIP_SILENCE),
+            ended = c.playbackState == Media3.STATE_ENDED,
         )
         if (c.isPlaying) startTicker() else ticker?.cancel()
     }

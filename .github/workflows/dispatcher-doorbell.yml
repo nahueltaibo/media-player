@@ -1,0 +1,29 @@
+# Spike: rings the issue dispatcher on homelab-p1, which runs a Claude session you can watch and steer.
+# Only issues labeled `ai-spike`. The ring carries just the repo and number; the dispatcher re-reads GitHub.
+name: Dispatcher doorbell
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  ring:
+    if: >-
+      github.event.sender.login == github.repository_owner &&
+      contains(github.event.issue.labels.*.name, 'ai-spike')
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    steps:
+      - env:
+          DISPATCH_URL: ${{ vars.DISPATCH_URL }}
+          DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          curl -fsS --max-time 10 -X POST "$DISPATCH_URL" \
+            -H "Authorization: Bearer $DISPATCH_TOKEN" \
+            -d "{\"repo\":\"$REPO\",\"number\":$NUMBER}"

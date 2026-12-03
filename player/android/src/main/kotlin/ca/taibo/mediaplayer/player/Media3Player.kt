@@ -45,7 +45,8 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     private var error: String? = null
 
     // An item asked to play that had no source: shown as the queue, with its error, until something else plays.
-    private var unplayable: QueueEntry? = null
+    // The message lives here: clearing the controller's items clears [error] on the transition.
+    private var unplayable: Pair<QueueEntry, String>? = null
 
     init {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -219,8 +220,7 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             // The service applies the speed, speech attributes and skip buttons as the item starts.
             val items = withContext(Dispatchers.IO) { queueItems.items(listOf(item), speed = speed) }
             if (items.isEmpty()) {
-                error = "This episode can't play now"
-                unplayable = QueueEntry(-1, item)
+                unplayable = QueueEntry(-1, item) to "This episode can't play now"
                 withController { c ->
                     // What played before stops: the episode was asked for instead.
                     c.stop()
@@ -309,8 +309,8 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
     }
 
     private fun showUnplayable() {
-        val entry = unplayable ?: return
-        _state.value = PlayerState(listOf(entry), 0, error = error)
+        val (entry, message) = unplayable ?: return
+        _state.value = PlayerState(listOf(entry), 0, error = message)
         ticker?.cancel()
     }
 

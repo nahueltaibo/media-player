@@ -35,9 +35,11 @@ WHERE item.kind = 'podcast_episode' AND item.published_at >= :since AND coalesce
 ORDER BY item.published_at DESC
 LIMIT :limit;
 
--- A podcast's episodes, newest first, with how far each was played.
+-- A podcast's episodes, newest first, with how far each was played. Only what a row shows: progress
+-- saves rerun it every few seconds, and a feed may hold thousands of long descriptions.
 episodesOf:
-SELECT item.*, progress.position_ms AS progress_position, progress.duration_ms AS progress_duration,
+SELECT item.id, item.title, item.parent_id, item.parent_title, item.published_at, item.enclosure_url,
+    item.duration_ms, item.artwork_url, progress.position_ms AS progress_position, progress.duration_ms AS progress_duration,
     progress.played AS progress_played, progress.updated_at AS progress_updated
 FROM item LEFT JOIN progress ON progress.item_id = item.id
 WHERE item.parent_id = :podcast AND item.kind = 'podcast_episode'

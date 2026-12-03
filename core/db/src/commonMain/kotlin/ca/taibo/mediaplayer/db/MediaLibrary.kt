@@ -729,20 +729,18 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Unplayed episodes of subscribed podcasts published since [sinceMs], newest first. */
     fun newEpisodes(sinceMs: Long, limit: Long = 30): Flow<List<PodcastEpisode>> = podcasts.newEpisodes(sinceMs, limit).listFlow()
 
-    /** [podcast]'s episodes, newest first, with their progress. */
+    /** [podcast]'s episodes, newest first, with their progress. Without their notes: [item] has those. */
     fun podcastEpisodes(podcast: MediaId): Flow<List<EpisodeRow>> =
         podcasts.episodesOf(podcast.value).asFlow().mapToList(Dispatchers.Default).map { rows ->
             rows.map {
-                val item = Item(
-                    it.id, it.kind, it.title, it.subtitle, it.subtitle_id, it.parent_id, it.parent_title, it.sort_title,
-                    it.number, it.disc_number, it.season_number, it.year, it.genre, it.duration_ms, it.artwork_url,
-                    it.overview, it.feed_url, it.enclosure_url, it.published_at, it.added_at, it.tmdb_id, it.poster_url,
-                    it.backdrop_url, it.cast_names, it.matched_at,
+                val episode = PodcastEpisode(
+                    MediaId(it.id), it.title, MediaId(requireNotNull(it.parent_id)), it.published_at, it.enclosure_url,
+                    it.duration_ms, it.artwork_url, it.parent_title,
                 )
                 val progress = it.progress_position?.let { position ->
                     PlaybackProgress(position, it.progress_duration, it.progress_played == 1L, it.progress_updated ?: 0)
                 }
-                EpisodeRow(item.toItem() as PodcastEpisode, progress)
+                EpisodeRow(episode, progress)
             }
         }
 

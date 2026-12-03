@@ -57,8 +57,11 @@ expect fun openPodcastCatalog(cacheDir: String? = null, apiKey: String? = null, 
 /** How far a [FileDownload] is; [totalBytes] once the host says. */
 data class DownloadProgress(val bytes: Long, val totalBytes: Long?)
 
-/** A download failed; [status] is the host's HTTP status when it answered with an error. */
-class DownloadFailedException(message: String, val status: Int?) : Exception(message)
+/**
+ * A download failed; [status] is the host's HTTP status when it answered with an error, and
+ * [connection] is set when the host refused the connection or its TLS handshake failed.
+ */
+class DownloadFailedException(message: String, val status: Int?, val connection: Boolean = false) : Exception(message)
 
 /** A download was cancelled; what came so far is kept for the next try. */
 class DownloadCancelledException : Exception("The download was cancelled.")

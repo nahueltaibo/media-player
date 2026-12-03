@@ -5,6 +5,10 @@ import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -13,12 +17,14 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** A stand-in for a player's data source or a downloader: it opens addresses, and refuses some. */
-private class FakeDataSource(private val failing: Set<String>) {
+private class FakeDataSource(private val failing: Map<String, IOException>) {
+    constructor(failing: Set<String>) : this(failing.associateWith { ConnectException("Connection refused") })
+
     val opened = mutableListOf<String>()
 
     fun open(url: String): String {
         opened += url
-        if (url in failing) throw IOException("connection refused")
+        failing[url]?.let { throw it }
         return "bytes of $url"
     }
 }
@@ -44,6 +50,25 @@ class RemoteSourceTest {
         val error = assertFailsWith<InsecureConnectionException> { openRemote(source) { data.open(it) } }
         assertEquals("This episode needs an insecure connection", error.message)
         assertTrue(needsInsecureConnection(RuntimeException("source error", error)))
+    }
+
+    @Test
+    fun aFailedHandshakeNeedsAnInsecureConnection() {
+        val source = PlaySource.Remote("http://old.example.com/ep1.mp3")
+        val data = FakeDataSource(mapOf(source.uri() to IOException("source error", SSLHandshakeException("no cert"))))
+        assertFailsWith<InsecureConnectionException> { openRemote(source) { data.open(it) } }
+    }
+
+    @Test
+    fun beingOfflineOrA404KeepsItsOwnError() {
+        val source = PlaySource.Remote("http://old.example.com/ep1.mp3")
+        val offline = FakeDataSource(mapOf(source.uri() to UnknownHostException("old.example.com")))
+        assertIs<UnknownHostException>(assertFailsWith<IOException> { openRemote(source) { offline.open(it) } })
+        val missing = FakeDataSource(mapOf(source.uri() to IOException("Response code: 404")))
+        assertFalse(assertFailsWith<IOException> { openRemote(source) { missing.open(it) } } is InsecureConnectionException)
+        val slow = FakeDataSource(mapOf(source.uri() to SocketTimeoutException("read timed out")))
+        assertFalse(assertFailsWith<IOException> { openRemote(source) { slow.open(it) } } is InsecureConnectionException)
+        assertFalse(isInsecureFailure(IOException("wrapped", UnknownHostException("x"))))
     }
 
     @Test

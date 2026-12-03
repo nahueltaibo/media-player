@@ -27,13 +27,14 @@ class EpisodeDownloadsTest {
     private val cache = MediaCache(library, null, files, { 1 }, limitBytes = 250)
     private val allowed = MutableStateFlow(true)
     private val fetched = mutableListOf<String>()
-    private val failing = mutableSetOf<String>()
+    // Each failing address and how: an HTTP status, or a connection that failed.
+    private val failing = mutableMapOf<String, DownloadFailedException>()
     private var enforced = 0
 
     private inner class FakeDownload(private val url: String, private val dest: String) : FileDownload {
         override fun run() {
             fetched += url
-            if (url in failing) throw DownloadFailedException("connection refused", null)
+            failing[url]?.let { throw it }
             files.files[dest] = 100
         }
 
@@ -85,14 +86,29 @@ class EpisodeDownloadsTest {
     @Test
     fun aFailingHttpsUpgradeSaysItNeedsAnInsecureConnection() = runBlocking {
         val insecure = episode(3, "http://old.example.com/3.mp3")
-        failing += "https://old.example.com/3.mp3"
+        failing["https://old.example.com/3.mp3"] = DownloadFailedException("refused", null, connection = true)
         downloads.download(insecure).join()
         assertEquals(EpisodeDownload.Failed("This episode needs an insecure connection"), downloads.states.value[insecure.id])
         val gone = episode(4)
-        failing += "https://cdn.example.com/4.mp3"
+        failing["https://cdn.example.com/4.mp3"] = DownloadFailedException("connection refused", null, connection = true)
         downloads.download(gone).join()
         assertEquals(EpisodeDownload.Failed("Couldn't download: connection refused"), downloads.states.value[gone.id])
         assertFalse(downloads.isDownloaded(gone.id))
+    }
+
+    @Test
+    fun anUpgradedEnclosureThatIsMissingOrOfflineKeepsItsOwnMessage() = runBlocking {
+        val missing = episode(7, "http://old.example.com/7.mp3")
+        failing["https://old.example.com/7.mp3"] = DownloadFailedException("The host refused the download (404).", 404)
+        downloads.download(missing).join()
+        assertEquals(EpisodeDownload.Failed("Couldn't download: The host refused the download (404)."), downloads.states.value[missing.id])
+        val offline = episode(8, "http://old.example.com/8.mp3")
+        failing["https://old.example.com/8.mp3"] = DownloadFailedException("The host didn't answer. Check the connection.", null)
+        downloads.download(offline).join()
+        assertEquals(
+            EpisodeDownload.Failed("Couldn't download: The host didn't answer. Check the connection."),
+            downloads.states.value[offline.id],
+        )
     }
 
     @Test

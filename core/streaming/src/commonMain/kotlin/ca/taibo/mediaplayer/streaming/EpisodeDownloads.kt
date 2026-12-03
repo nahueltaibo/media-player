@@ -153,8 +153,9 @@ class EpisodeDownloads(
             EpisodeDownload.Queued
         } catch (e: DownloadFailedException) {
             log("Download of $id failed: ${e.message}")
-            // An http enclosure asked for over https: only cleartext might reach it.
-            EpisodeDownload.Failed(if (remote.upgraded) PlaySource.INSECURE_MESSAGE else "Couldn't download: ${e.message}")
+            // An http enclosure whose https connection itself failed: only cleartext might reach it.
+            val insecure = remote.upgraded && e.connection && e.status == null
+            EpisodeDownload.Failed(if (insecure) PlaySource.INSECURE_MESSAGE else "Couldn't download: ${e.message}")
         } finally {
             // Joined, so a last progress tick can't land after the outcome.
             withContext(NonCancellable) { progress.cancelAndJoin() }

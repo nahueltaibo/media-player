@@ -1,6 +1,11 @@
 package ca.taibo.mediaplayer.streaming
 
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /** An enclosure's https address failed where the feed gave http: only cleartext might reach it. */
 class InsecureConnectionException(cause: Throwable? = null) : IOException(PlaySource.INSECURE_MESSAGE, cause)
@@ -13,7 +18,23 @@ class InsecureConnectionException(cause: Throwable? = null) : IOException(PlaySo
 fun <T> openRemote(source: PlaySource.Remote, open: (String) -> T): T = try {
     open(source.uri())
 } catch (e: IOException) {
-    if (source.upgraded && e !is InsecureConnectionException) throw InsecureConnectionException(e) else throw e
+    if (source.upgraded && e !is InsecureConnectionException && isInsecureFailure(e)) throw InsecureConnectionException(e) else throw e
+}
+
+/**
+ * Whether [error] is the https connection itself failing: refused, a failed TLS handshake, or
+ * a redirect to http that cleartext rules block. Being offline (a name that didn't resolve), a
+ * timeout or an HTTP error status isn't: those keep their own messages.
+ */
+fun isInsecureFailure(error: Throwable): Boolean {
+    val chain = generateSequence(error) { it.cause }.take(10).toList()
+    if (chain.any { it is UnknownHostException || it is SocketTimeoutException || it is NoRouteToHostException }) return false
+    return chain.any {
+        it is SSLException ||
+            it is ConnectException ||
+            it.javaClass.simpleName == "CleartextNotPermittedException" ||
+            it.message?.contains("CLEARTEXT", ignoreCase = true) == true
+    }
 }
 
 /** Whether [error] or one of its causes says an insecure connection is needed. */

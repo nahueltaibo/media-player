@@ -53,7 +53,7 @@ private class NativeFileDownload(private val download: Download) : FileDownload 
         download.run()
     } catch (e: FfiDownloadException) {
         throw when (e) {
-            is FfiDownloadException.Failed -> DownloadFailedException(e.reason, e.status?.toInt())
+            is FfiDownloadException.Failed -> DownloadFailedException(e.reason, e.status?.toInt(), e.connection)
             is FfiDownloadException.Cancelled -> DownloadCancelledException()
         }
     }

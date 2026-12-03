@@ -32,6 +32,9 @@ pub enum DownloadError {
         reason: String,
         /// The HTTP status, when the host answered with an error.
         status: Option<u16>,
+        /// The connection itself failed: the host refused it or its TLS handshake failed. Not
+        /// set when the name didn't resolve (offline), on a timeout, an HTTP error or a disk error.
+        connection: bool,
     },
     /// [`Download::cancel`] stopped it; what came so far stays for the next try.
     #[error("The download was cancelled.")]
@@ -42,7 +45,35 @@ fn failed(reason: impl Into<String>) -> DownloadError {
     DownloadError::Failed {
         reason: reason.into(),
         status: None,
+        connection: false,
     }
+}
+
+/// Whether `error` is the host refusing the connection or a failed TLS handshake, as opposed to
+/// a name that didn't resolve, which is what being offline looks like.
+fn refused_or_tls(error: &reqwest::Error) -> bool {
+    if !error.is_connect() || error.is_timeout() {
+        return false;
+    }
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let text = cause.to_string().to_ascii_lowercase();
+        if text.contains("dns") || text.contains("lookup") || text.contains("resolve") {
+            return false;
+        }
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                std::io::ErrorKind::ConnectionRefused => return true,
+                std::io::ErrorKind::NetworkUnreachable
+                | std::io::ErrorKind::HostUnreachable
+                | std::io::ErrorKind::TimedOut => return false,
+                _ => {}
+            }
+        }
+        source = cause.source();
+    }
+    // A connect error that isn't name resolution or reachability: the TLS handshake.
+    true
 }
 
 /// How far a download is.
@@ -156,12 +187,15 @@ impl Download {
         if have > 0 {
             request = request.header("Range", format!("bytes={have}-"));
         }
-        let mut response = request.send().await.map_err(|e| {
-            failed(if e.is_timeout() {
+        let mut response = request.send().await.map_err(|e| DownloadError::Failed {
+            reason: if e.is_timeout() {
                 "The host is too slow right now."
             } else {
                 "The host didn't answer. Check the connection."
-            })
+            }
+            .to_owned(),
+            status: None,
+            connection: refused_or_tls(&e),
         })?;
         let status = response.status().as_u16();
         let resuming = match status {
@@ -173,6 +207,7 @@ impl Download {
                 return Err(DownloadError::Failed {
                     reason: format!("The host refused the download ({status})."),
                     status: Some(status),
+                    connection: false,
                 });
             }
         };
@@ -396,6 +431,35 @@ mod tests {
             result,
             Err(DownloadError::Failed {
                 status: Some(404),
+                connection: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_refused_connection_says_so_and_an_unknown_name_doesnt() {
+        let dir = tempfile::tempdir().unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dest = dir.path().join("y.mp3").to_string_lossy().into_owned();
+        let refused = Download::new(format!("http://127.0.0.1:{port}/a.mp3"), dest.clone()).run();
+        assert!(matches!(
+            refused,
+            Err(DownloadError::Failed {
+                status: None,
+                connection: true,
+                ..
+            })
+        ));
+        let offline = Download::new("http://no-such-host.invalid/a.mp3".to_owned(), dest).run();
+        assert!(matches!(
+            offline,
+            Err(DownloadError::Failed {
+                connection: false,
                 ..
             })
         ));

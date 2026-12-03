@@ -230,7 +230,7 @@ class MediaPlayerApp : Application(), LibraryHost {
         downloads = EpisodeDownloads(
             library, cache, File(files.dir, "downloads").absolutePath, downloadGate, ::fileDownload,
             CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            enforce = { cache.enforce(null, null, keep = followerRef?.busyHashes().orEmpty()) },
+            enforce = { followerRef?.enforceCache() ?: cache.enforce(null, null) },
             log = { Log.i("EpisodeDownloads", it) },
         )
         nextEpisodes = NextEpisodes(

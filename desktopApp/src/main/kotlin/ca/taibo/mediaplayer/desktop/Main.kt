@@ -143,7 +143,7 @@ fun main() {
     val downloads = EpisodeDownloads(
         library, cache, File(files.dir, "downloads").absolutePath, MutableStateFlow(true), ::fileDownload,
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        enforce = { cache.enforce(null, null, keep = followerRef?.busyHashes().orEmpty()) },
+        enforce = { followerRef?.enforceCache() ?: cache.enforce(null, null) },
     )
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)

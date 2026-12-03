@@ -282,12 +282,20 @@ class StreamFollower(
             pending.remove(it)
             deciles.remove(it)
         }
-        if (admitted) {
-            // A show's next episode stays too: watching on is the likeliest next play.
-            val next = setOfNotNull(current?.let(TmdbIds::nextEpisode), prefetched?.id)
-            val keep = (pending.values + listOfNotNull(prefetched)).map { it.stream.infoHash }.toSet()
-            cache.enforce(current, playing?.stream?.infoHash, keep, next)
-        }
+        if (admitted) enforceLocked()
+    }
+
+    /**
+     * Keeps the cache under its limit as [collect] does, sparing what plays, what downloads for
+     * the queue and what is about to play: for files that arrive another way, such as episodes.
+     */
+    suspend fun enforceCache() = lock.withLock { enforceLocked() }
+
+    private fun enforceLocked() {
+        // A show's next episode stays too: watching on is the likeliest next play.
+        val next = setOfNotNull(current?.let(TmdbIds::nextEpisode), prefetched?.id)
+        val keep = (pending.values + listOfNotNull(prefetched)).map { it.stream.infoHash }.toSet()
+        cache.enforce(current, playing?.stream?.infoHash, keep, next)
     }
 
     private companion object {

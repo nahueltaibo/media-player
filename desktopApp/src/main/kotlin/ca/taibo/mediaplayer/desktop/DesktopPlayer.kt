@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.UNSUPPORTED_FORMAT_MESSAGE
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.QueueSnapshot
@@ -229,6 +230,9 @@ class DesktopPlayer(
             }
             if (play) output.play()
             _state.value = _state.value.copy(error = null, ended = false)
+        } catch (e: AudioException.UnsupportedFormat) {
+            // Opus and other formats rodio has no decoder for.
+            _state.value = _state.value.copy(error = if (entry.track == null) UNSUPPORTED_FORMAT_MESSAGE else e.message, playing = false)
         } catch (e: AudioException) {
             _state.value = _state.value.copy(error = e.message, playing = false)
         } catch (e: IllegalStateException) {

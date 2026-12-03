@@ -106,4 +106,26 @@ class DesktopPlayerTest {
         assertTrue(state.ended && !state.playing)
         assertEquals(0, state.index)
     }
+
+    @Test
+    fun anOpusEpisodeSaysItsFormatIsntSupported() {
+        val player = player() ?: return
+        val opus = File("../engine/crates/mediaplayer-ffi/testdata/audio/tone.opus")
+        val episode = PodcastEpisode(MediaId("pod:ep:opus"), "Opus", MediaId("pod:1"))
+        files[episode.id] = opus.absolutePath
+        player.play(episode, 0, 1f)
+        waitFor { player.state.value.error != null }
+        assertEquals("This episode's format isn't supported here", player.state.value.error)
+    }
+
+    @Test
+    fun anM4aEpisodePlays() {
+        val player = player() ?: return
+        val m4a = File("../engine/crates/mediaplayer-ffi/testdata/audio/tone.m4a")
+        val episode = PodcastEpisode(MediaId("pod:ep:m4a"), "M4A", MediaId("pod:1"))
+        files[episode.id] = m4a.absolutePath
+        player.play(episode, 0, 1f)
+        waitFor { player.state.value.playing || player.state.value.error != null }
+        assertEquals(null, player.state.value.error)
+    }
 }

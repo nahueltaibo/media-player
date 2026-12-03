@@ -87,5 +87,5 @@ The app is private. It bundles FFmpeg (LGPL-2.1-or-later) for video audio; see [
 The app has three tabs in its bottom bar, on Android and desktop:
 
 - **Music** holds your folders and streamed albums: artists, albums, genres and playlists.
-- **Watch** holds your local movies and shows.
+- **Watch** holds your local movies and shows, plus what's trending this week.
 - **Listen** is for podcasts and audiobooks, and is still empty.

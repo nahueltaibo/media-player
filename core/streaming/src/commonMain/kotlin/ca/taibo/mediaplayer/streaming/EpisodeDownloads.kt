@@ -153,6 +153,7 @@ class EpisodeDownloads(
         // A cancel between starting and tracking found nothing to stop.
         if (!currentCoroutineContext().isActive) {
             download.cancel()
+            set(id, null)
             return
         }
         set(id, EpisodeDownload.Downloading(null))
@@ -189,6 +190,7 @@ class EpisodeDownloads(
         // Cancelled while it finished: it never shows as downloaded.
         if (!currentCoroutineContext().isActive) {
             cache.files.delete(dest)
+            set(id, null)
             return
         }
         val admitted = try {

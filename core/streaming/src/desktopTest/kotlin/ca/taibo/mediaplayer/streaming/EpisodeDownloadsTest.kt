@@ -204,4 +204,34 @@ class EpisodeDownloadsTest {
         downloads.remove(e.id)
         assertFalse("$dest.part" in files.files)
     }
+
+    @Test
+    fun aDownloadWhoseScopeEndsLeavesNoState() = runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ending = EpisodeDownloads(
+            library, cache, "/cache/downloads", allowed,
+            { _, dest ->
+                object : FileDownload {
+                    override fun run() {
+                        started.countDown()
+                        release.await()
+                        files.files[dest] = 100
+                    }
+                    override fun progress() = DownloadProgress(0, null)
+                    override fun cancel() = Unit
+                }
+            },
+            scope,
+        )
+        val e = episode(12)
+        val job = ending.download(e)
+        started.await()
+        job.cancel()
+        release.countDown()
+        job.join()
+        assertEquals(emptyMap(), ending.states.value)
+        assertFalse(ending.isDownloaded(e.id))
+    }
 }

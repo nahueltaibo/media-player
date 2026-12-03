@@ -50,15 +50,20 @@ fn failed(reason: impl Into<String>) -> DownloadError {
 }
 
 /// Whether `error` is the host refusing the connection or a failed TLS handshake, as opposed to
-/// a name that didn't resolve, which is what being offline looks like.
+/// a name that didn't resolve or a network that can't be reached, which is what offline looks like.
 fn refused_or_tls(error: &reqwest::Error) -> bool {
-    if !error.is_connect() || error.is_timeout() {
-        return false;
-    }
-    let mut source = std::error::Error::source(error);
+    error.is_connect()
+        && !error.is_timeout()
+        && refused_or_tls_cause(std::error::Error::source(error))
+}
+
+fn refused_or_tls_cause(mut source: Option<&(dyn std::error::Error + 'static)>) -> bool {
     while let Some(cause) = source {
         let text = cause.to_string().to_ascii_lowercase();
-        if text.contains("dns") || text.contains("lookup") || text.contains("resolve") {
+        if ["dns", "lookup", "resolve", "unreachable", "no route"]
+            .iter()
+            .any(|w| text.contains(w))
+        {
             return false;
         }
         if let Some(io) = cause.downcast_ref::<std::io::Error>() {
@@ -66,6 +71,7 @@ fn refused_or_tls(error: &reqwest::Error) -> bool {
                 std::io::ErrorKind::ConnectionRefused => return true,
                 std::io::ErrorKind::NetworkUnreachable
                 | std::io::ErrorKind::HostUnreachable
+                | std::io::ErrorKind::NetworkDown
                 | std::io::ErrorKind::TimedOut => return false,
                 _ => {}
             }
@@ -539,6 +545,34 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn an_unreachable_network_isnt_a_refusal() {
+        #[derive(Debug)]
+        struct Wrapped(std::io::Error);
+        impl std::fmt::Display for Wrapped {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("client error (Connect)")
+            }
+        }
+        impl std::error::Error for Wrapped {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let unreachable = Wrapped(std::io::Error::from(std::io::ErrorKind::NetworkUnreachable));
+        assert!(!refused_or_tls_cause(Some(&unreachable)));
+        let errno = Wrapped(std::io::Error::other(
+            "Network is unreachable (os error 101)",
+        ));
+        assert!(!refused_or_tls_cause(Some(&errno)));
+        let refused = Wrapped(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        assert!(refused_or_tls_cause(Some(&refused)));
+        let tls = Wrapped(std::io::Error::other(
+            "invalid peer certificate: UnknownIssuer",
+        ));
+        assert!(refused_or_tls_cause(Some(&tls)));
     }
 
     #[test]

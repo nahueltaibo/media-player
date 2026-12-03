@@ -23,12 +23,15 @@ fun <T> openRemote(source: PlaySource.Remote, open: (String) -> T): T = try {
 
 /**
  * Whether [error] is the https connection itself failing: refused, a failed TLS handshake, or
- * a redirect to http that cleartext rules block. Being offline (a name that didn't resolve), a
- * timeout or an HTTP error status isn't: those keep their own messages.
+ * a redirect to http that cleartext rules block. Being offline (a name that didn't resolve, or a
+ * network that can't be reached), a timeout or an HTTP error status isn't: those keep their own
+ * messages.
  */
 fun isInsecureFailure(error: Throwable): Boolean {
     val chain = generateSequence(error) { it.cause }.take(10).toList()
     if (chain.any { it is UnknownHostException || it is SocketTimeoutException || it is NoRouteToHostException }) return false
+    // Offline with no route: "Network is unreachable" (ENETUNREACH) arrives as a ConnectException.
+    if (chain.any { e -> UNREACHABLE.any { e.message?.contains(it, ignoreCase = true) == true } }) return false
     return chain.any {
         it is SSLException ||
             it is ConnectException ||
@@ -40,3 +43,5 @@ fun isInsecureFailure(error: Throwable): Boolean {
 /** Whether [error] or one of its causes says an insecure connection is needed. */
 fun needsInsecureConnection(error: Throwable?): Boolean =
     generateSequence(error) { it.cause }.take(10).any { it is InsecureConnectionException }
+
+private val UNREACHABLE = listOf("unreachable", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "No route to host")

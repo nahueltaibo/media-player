@@ -69,6 +69,12 @@ class RemoteSourceTest {
         val slow = FakeDataSource(mapOf(source.uri() to SocketTimeoutException("read timed out")))
         assertFalse(assertFailsWith<IOException> { openRemote(source) { slow.open(it) } } is InsecureConnectionException)
         assertFalse(isInsecureFailure(IOException("wrapped", UnknownHostException("x"))))
+        val unreachable = FakeDataSource(
+            mapOf(source.uri() to ConnectException("failed to connect to old.example.com/1.2.3.4 (port 443): connect failed: ENETUNREACH (Network is unreachable)")),
+        )
+        assertFalse(assertFailsWith<IOException> { openRemote(source) { unreachable.open(it) } } is InsecureConnectionException)
+        assertFalse(isInsecureFailure(ConnectException("Network is unreachable")))
+        assertTrue(isInsecureFailure(ConnectException("Connection refused")))
     }
 
     @Test

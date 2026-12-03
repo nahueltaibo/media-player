@@ -90,13 +90,8 @@ class DesktopPlayer(
         val s = _state.value
         if (s.current == null) return@change
         if (s.playing) output.pause() else {
-            when {
-                // An episode that ended stays stopped at its end; playing it again starts from its row.
-                output.status().finished && s.spoken -> _state.value = s.copy(ended = true, playing = false)
-                // Ended: start the track again rather than sit at its end.
-                output.status().finished -> load(0, play = true)
-                else -> output.play()
-            }
+            // Ended: start the track or episode again rather than sit at its end.
+            if (output.status().finished || s.ended) load(0, play = true) else output.play()
         }
         poll()
     }

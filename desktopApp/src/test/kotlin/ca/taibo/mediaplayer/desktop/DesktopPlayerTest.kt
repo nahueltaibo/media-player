@@ -105,6 +105,10 @@ class DesktopPlayerTest {
         val state = player.state.value
         assertTrue(state.ended && !state.playing)
         assertEquals(0, state.index)
+        // Play after the end starts it again.
+        player.playPause()
+        waitFor { player.state.value.playing }
+        assertTrue(player.state.value.playing && !player.state.value.ended)
     }
 
     @Test

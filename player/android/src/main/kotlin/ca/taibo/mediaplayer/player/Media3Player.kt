@@ -114,6 +114,8 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
 
     override fun playPause() = withController { c ->
         if (c.playbackState == Media3.STATE_IDLE) c.prepare()
+        // An item that played to its end starts again, as an ended episode stops there.
+        if (c.playbackState == Media3.STATE_ENDED) c.seekTo(c.currentMediaItemIndex, 0)
         if (c.isPlaying) c.pause() else c.play()
     }
 

@@ -31,3 +31,25 @@ class ListenSettings(private val library: MediaLibrary) {
 
 /** Podcasts and books: items played one at a time, with speed and skip controls. */
 val Playable.isSpoken: Boolean get() = kind == MediaKind.Podcast || kind == MediaKind.Audiobook
+
+/** An episode's date as a row shows it: "Jun 3" this year, "Jun 3, 2024" before. UTC, as feeds date episodes. */
+fun episodeDate(atMs: Long, nowMs: Long): String {
+    fun civil(ms: Long): Triple<Long, Int, Int> {
+        val days = ms.floorDiv(86_400_000L)
+        val z = days + 719_468
+        val era = z.floorDiv(146_097L)
+        val doe = z - era * 146_097
+        val yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        val mp = (5 * doy + 2) / 153
+        val day = (doy - (153 * mp + 2) / 5 + 1).toInt()
+        val month = (if (mp < 10) mp + 3 else mp - 9).toInt()
+        return Triple(yoe + era * 400 + if (month <= 2) 1 else 0, month, day)
+    }
+    val (year, month, day) = civil(atMs)
+    val name = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[month - 1]
+    return if (year == civil(nowMs).first) "$name $day" else "$name $day, $year"
+}
+
+/** What a player reports when it can't decode a spoken item, such as Opus on desktop. */
+const val UNSUPPORTED_FORMAT_MESSAGE = "This episode's format isn't supported here"

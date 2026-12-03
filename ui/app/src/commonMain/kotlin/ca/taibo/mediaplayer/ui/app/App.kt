@@ -5,10 +5,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -33,10 +30,8 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.graphics.vector.ImageVector
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.ui.design.AppTheme
-import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MiniPlayer
 import ca.taibo.mediaplayer.ui.design.MiniPlayerState
-import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.ThemeMode
 
 /** The three bottom tabs. Podcasts and audiobooks share Listen. */
@@ -108,7 +103,7 @@ fun App(services: AppServices, about: List<String>) {
                     route != null -> MusicPage(route, services, navigator, padding)
                     navigator.tab == Tab.Music -> MusicHome(services, navigator, padding, onSettings = { settingsOpen = true })
                     navigator.tab == Tab.Watch -> WatchHome(services, navigator, padding, onSettings = { settingsOpen = true })
-                    else -> ComingSoon(navigator.tab, padding, onSettings = { settingsOpen = true })
+                    else -> ListenHome(services, navigator, padding, onSettings = { settingsOpen = true })
                 }
             }
             AnimatedVisibility(navigator.nowPlayingOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
@@ -127,19 +122,6 @@ fun App(services: AppServices, about: List<String>) {
                     settingsOpen = false
                     navigator.open(Route.Diagnostics)
                 },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ComingSoon(tab: Tab, padding: PaddingValues, onSettings: () -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-        item { ScreenHeader(tab.label, onSettings) }
-        item {
-            EmptyState(
-                tab.icon, "Podcasts and audiobooks", "Subscriptions, new episodes and your books will fill this page.",
-                Modifier.padding(top = Space.xxl),
             )
         }
     }

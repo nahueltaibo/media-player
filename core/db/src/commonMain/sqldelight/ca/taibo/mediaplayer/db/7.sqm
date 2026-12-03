@@ -1,0 +1,8 @@
+-- Schema 8: podcast subscriptions, and a podcast's episodes found by date.
+CREATE TABLE subscription (
+    podcast_id TEXT NOT NULL PRIMARY KEY,
+    added_at INTEGER NOT NULL,
+    refreshed_at INTEGER
+);
+
+CREATE INDEX item_published ON item(parent_id, published_at);

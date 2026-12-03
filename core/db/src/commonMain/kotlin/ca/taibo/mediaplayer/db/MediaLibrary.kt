@@ -158,6 +158,9 @@ data class VideoMatch(
 /** A local episode of a show matched to TMDB show [showTmdbId]. */
 data class EpisodeToMatch(val id: MediaId, val showId: MediaId, val season: Int, val number: Int, val showTmdbId: Long)
 
+/** A podcast episode with how far it was played, for its row. */
+data class EpisodeRow(val episode: PodcastEpisode, val progress: PlaybackProgress?)
+
 /** A cached file, with when it was last played, or cached if never. */
 data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
 
@@ -170,6 +173,7 @@ class MediaLibrary(private val db: MediaDatabase) {
     private val queue get() = db.queueQueries
     private val stream get() = db.streamQueries
     private val settings get() = db.settingsQueries
+    private val podcasts get() = db.podcastQueries
 
     private val _streams = MutableStateFlow(true)
 
@@ -194,6 +198,11 @@ class MediaLibrary(private val db: MediaDatabase) {
             published_at = row.published_at, id = row.id,
         ).value
         if (updated == 0L) media.insertItem(row)
+        // An episode plays from its enclosure until it is downloaded.
+        if (item is PodcastEpisode) {
+            playback.removeSourcesOfKind(item.id.value, REMOTE_SOURCE)
+            item.enclosureUrl?.let { addSource(item.id, StoredSource(MediaSource.Remote(it), null, pinned = false, addedAtMs = nowMs)) }
+        }
         if (item is Book) {
             media.deleteChapters(item.id.value)
             item.chapters.forEach { media.insertChapter(item.id.value, it.startMs, it.title) }
@@ -241,8 +250,9 @@ class MediaLibrary(private val db: MediaDatabase) {
         media.engage(id.value)
     }
 
-    fun recentlyPlayed(limit: Long = 20): List<CatalogItem> =
-        playback.recentlyPlayed(streamsArg, limit).executeAsList().map { it.toItem() }
+    /** Of [kinds], most recent first. */
+    fun recentlyPlayed(limit: Long = 20, kinds: Set<MediaKind> = SPOKEN_AND_MUSIC): List<CatalogItem> =
+        playback.recentlyPlayed(kinds.flatMap(::rowKindsOf), streamsArg, limit).executeAsList().map { it.toItem() }
 
     /** Unfinished items with a saved position, newest first. */
     fun inProgress(limit: Long = 20): List<CatalogItem> =
@@ -392,7 +402,9 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     fun tracksIn(genre: String): Flow<List<Track>> = live { media.tracksByGenre(genre, it) }
 
-    fun recentlyPlayedFlow(limit: Long = 20): Flow<List<CatalogItem>> = live { playback.recentlyPlayed(it, limit) }
+    /** Music by default: episodes have Listen's own rows. */
+    fun recentlyPlayedFlow(limit: Long = 20, kinds: Set<MediaKind> = setOf(MediaKind.Music)): Flow<List<CatalogItem>> =
+        live { playback.recentlyPlayed(kinds.flatMap(::rowKindsOf), it, limit) }
 
     fun mostPlayed(kind: MediaKind, limit: Long = 20): Flow<List<CatalogItem>> {
         val rowKind = rowKindsOf(kind).last()
@@ -688,6 +700,60 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     private fun suggestionState(name: String) = SuggestionState.valueOf(name.replaceFirstChar(Char::uppercase))
 
+    // Podcasts.
+
+    /** Follows [podcast]; its episodes show in New episodes. */
+    fun subscribe(podcast: MediaId, nowMs: Long) = podcasts.subscribe(podcast.value, nowMs)
+
+    /** Stops following [podcast]. Episodes started or downloaded stay, for Continue listening. */
+    fun unsubscribe(podcast: MediaId) = db.transaction {
+        podcasts.unsubscribe(podcast.value)
+        podcasts.forgettableEpisodes(podcast.value).executeAsList().forEach {
+            media.deleteItem(it)
+            playback.removeSourcesOf(it)
+        }
+    }
+
+    fun isSubscribed(podcast: MediaId): Flow<Boolean> =
+        podcasts.isSubscribed(podcast.value).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
+
+    fun isSubscribedNow(podcast: MediaId): Boolean = podcasts.isSubscribed(podcast.value).executeAsOne() > 0
+
+    /** Subscribed podcasts, by title. */
+    fun subscriptions(): Flow<List<Podcast>> = podcasts.subscriptions().listFlow()
+
+    fun subscriptionList(): List<Podcast> = podcasts.subscriptions().executeAsList().map { it.toItem() as Podcast }
+
+    fun setRefreshed(podcast: MediaId, atMs: Long) = podcasts.setRefreshed(atMs, podcast.value)
+
+    /** Unplayed episodes of subscribed podcasts published since [sinceMs], newest first. */
+    fun newEpisodes(sinceMs: Long, limit: Long = 30): Flow<List<PodcastEpisode>> = podcasts.newEpisodes(sinceMs, limit).listFlow()
+
+    /** [podcast]'s episodes, newest first, with their progress. */
+    fun podcastEpisodes(podcast: MediaId): Flow<List<EpisodeRow>> =
+        podcasts.episodesOf(podcast.value).asFlow().mapToList(Dispatchers.Default).map { rows ->
+            rows.map {
+                val item = Item(
+                    it.id, it.kind, it.title, it.subtitle, it.subtitle_id, it.parent_id, it.parent_title, it.sort_title,
+                    it.number, it.disc_number, it.season_number, it.year, it.genre, it.duration_ms, it.artwork_url,
+                    it.overview, it.feed_url, it.enclosure_url, it.published_at, it.added_at, it.tmdb_id, it.poster_url,
+                    it.backdrop_url, it.cast_names, it.matched_at,
+                )
+                val progress = it.progress_position?.let { position ->
+                    PlaybackProgress(position, it.progress_duration, it.progress_played == 1L, it.progress_updated ?: 0)
+                }
+                EpisodeRow(item.toItem() as PodcastEpisode, progress)
+            }
+        }
+
+    /** Episodes and books started and not finished, most recent first. */
+    fun continueListening(limit: Long = 20): Flow<List<Playable>> = podcasts.continueListening(limit).listFlow()
+
+    /** [podcast]'s downloaded episodes and their files. */
+    fun downloadedEpisodes(podcast: MediaId): Flow<Map<MediaId, String>> =
+        podcasts.downloadedEpisodes(podcast.value).asFlow().mapToList(Dispatchers.Default)
+            .map { rows -> rows.associate { MediaId(it.item_id) to it.location } }
+
     private fun Suggestion.toSuggested() = SuggestedAlbum(
         MediaId(album_id), catalog_id, SuggestionOrigin.valueOf(origin.replaceFirstChar(Char::uppercase)), MediaId(seed_artist),
         artist_name, catalog_artist_id, title, year?.toInt(), kind, cover_url, score, suggestionState(state), checked_at, created_at,
@@ -706,7 +772,7 @@ class MediaLibrary(private val db: MediaDatabase) {
         is MediaSource.UserFile -> Triple("user", path, null)
         is MediaSource.CachedFile -> Triple("cache", path, null)
         is MediaSource.TorrentFile -> Triple("torrent", infoHash, fileIndex.toLong())
-        is MediaSource.Remote -> Triple("remote", url, null)
+        is MediaSource.Remote -> Triple(REMOTE_SOURCE, url, null)
         is MediaSource.Subtitle -> Triple(if (online) ONLINE_SUBTITLE_SOURCE else SUBTITLE_SOURCE, path, null)
     }
 
@@ -736,9 +802,9 @@ class MediaLibrary(private val db: MediaDatabase) {
                 artwork_url, parent_title, VideoQuality.parse(genre), overview, tmdb_id, poster_url, backdrop_url,
                 castOf(cast_names),
             )
-            PODCAST -> Podcast(id, title, subtitle, feed_url, artwork_url)
+            PODCAST -> Podcast(id, title, subtitle, feed_url, artwork_url, overview)
             PODCAST_EPISODE -> PodcastEpisode(
-                id, title, requireNotNull(parent), published_at, enclosure_url, duration, artwork_url,
+                id, title, requireNotNull(parent), published_at, enclosure_url, duration, artwork_url, parent_title, overview,
             )
             BOOK -> Book(
                 id, title, subtitle,
@@ -762,6 +828,8 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val BOOK = "book"
         const val SUBTITLE_SOURCE = "subtitle"
         const val ONLINE_SUBTITLE_SOURCE = "subtitle_online"
+        const val REMOTE_SOURCE = "remote"
+        val SPOKEN_AND_MUSIC = setOf(MediaKind.Music, MediaKind.Podcast, MediaKind.Audiobook)
 
         fun rowKindsOf(kind: MediaKind) = when (kind) {
             MediaKind.Music -> listOf(ARTIST, ALBUM, TRACK)
@@ -830,10 +898,10 @@ class MediaLibrary(private val db: MediaDatabase) {
                     EPISODE, parent = showId, parentTitle = showTitle, number = episodeNumber, season = seasonNumber,
                     duration = durationMs, genre = quality?.token(), overview = overview,
                 )
-                is Podcast -> row(PODCAST, subtitle = author, feed = feedUrl)
+                is Podcast -> row(PODCAST, subtitle = author, feed = feedUrl, overview = overview)
                 is PodcastEpisode -> row(
-                    PODCAST_EPISODE, parent = podcastId, duration = durationMs, enclosure = enclosureUrl,
-                    published = publishedAtMs,
+                    PODCAST_EPISODE, parent = podcastId, parentTitle = podcastTitle, duration = durationMs,
+                    enclosure = enclosureUrl, published = publishedAtMs, overview = overview,
                 )
                 is Book -> row(BOOK, subtitle = author, duration = durationMs)
             }

@@ -12,6 +12,14 @@ GitHub-hosted minutes on private repos cost money, so CI runs on our own runner 
 
 Runner setup and risks: [homelab bootstrap §13](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#13-ci-runners-for-private-repos).
 
+## Podcast Index keys
+
+The Listen tab's Trending row needs a Podcast Index key and secret. Builds read `PODCASTINDEX_API_KEY` and `PODCASTINDEX_API_SECRET` from the environment or `local.properties`, like `TMDB_API_KEY`. CI passes the repo secrets of the same names to the APK step only.
+
+- Never commit them. `local.properties` is gitignored.
+- The secret may hold any printable character, so `buildSrc/ApiKeys.kt` reads it verbatim and escapes it for `BuildConfig`.
+- Without them Trending is hidden and nothing else changes. The AI pipeline's QA builds have no keys, so QA checks that case.
+
 ## Testing on a device
 
 Pick the first device that works, in this order:

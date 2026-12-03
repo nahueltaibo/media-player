@@ -576,4 +576,15 @@ class CastingTest {
         assertTrue(renderer.log.isEmpty())
         assertEquals(episode, local.state.value.current?.item)
     }
+
+    @Test
+    fun anEpisodeThatEndedNoLongerHoldsMusicBack() = runTest {
+        val casting = casting()
+        casting.player.play(episode, 0, 1f)
+        runCurrent()
+        local.mutable.value = local.mutable.value.copy(playing = false, ended = true)
+        casting.connect(tv)
+        runCurrent()
+        assertEquals(CastSession.Connected(tv), casting.session.value)
+    }
 }

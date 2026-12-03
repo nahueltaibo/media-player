@@ -270,8 +270,9 @@ class Casting(
 
     private fun active(): Player = if (spokenSwitch?.isActive == true) local else remote.value ?: local
 
-    // A podcast or book plays here, or is about to.
-    private fun spokenHere(): Boolean = spokenSwitch?.isActive == true || local.state.value.spoken
+    // A podcast or book plays here, paused or about to; one that ended no longer holds casting back.
+    private fun spokenHere(): Boolean =
+        spokenSwitch?.isActive == true || local.state.value.let { it.spoken && !it.ended }
 
     /**
      * Plays a spoken item here. Music on a device stops there first, as [disconnect] would, and

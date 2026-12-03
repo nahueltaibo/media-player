@@ -12,6 +12,7 @@ import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.EpisodeDownloads
+import ca.taibo.mediaplayer.streaming.EpisodePlayer
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.NextEpisodes
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
@@ -73,7 +74,10 @@ class AppServices(
     val downloads: EpisodeDownloads? = null,
     /** The player plays local files only, so an episode downloads before it plays, as on desktop. */
     val downloadBeforePlay: Boolean = false,
-)
+) {
+    /** Plays podcast episodes, one request at a time. */
+    val episodes = EpisodePlayer(library, player, downloads, downloadBeforePlay)
+}
 
 /** The online side: the catalog, the engine and what ties them to the library. */
 class StreamingServices(

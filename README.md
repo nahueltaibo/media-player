@@ -81,3 +81,11 @@ Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_P
 ## Licenses
 
 The app is private. It bundles FFmpeg (LGPL-2.1-or-later) for video audio; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.
+
+## Tabs
+
+The app has three tabs in its bottom bar, on Android and desktop:
+
+- **Music** holds your folders and streamed albums: artists, albums, genres and playlists.
+- **Watch** holds your local movies and shows, plus what's trending this week.
+- **Listen** is for podcasts and audiobooks, and is still empty.

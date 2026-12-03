@@ -29,6 +29,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.graphics.vector.ImageVector
 import ca.taibo.mediaplayer.model.MediaKind
+import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.MiniPlayer
 import ca.taibo.mediaplayer.ui.design.MiniPlayerState
@@ -69,7 +70,7 @@ fun App(services: AppServices, about: List<String>) {
                             MiniPlayer(
                                 MiniPlayerState(
                                     current.item.title,
-                                    if (waiting) WAITING_FOR_WIFI else current.track?.artistName,
+                                    if (waiting) WAITING_FOR_WIFI else current.track?.artistName ?: (current.item as? PodcastEpisode)?.podcastTitle,
                                     playing.playing,
                                     playing.durationMs?.takeIf { it > 0 }?.let { playing.positionMs.toFloat() / it },
                                 ),

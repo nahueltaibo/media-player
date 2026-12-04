@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.music
 
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.streaming.BookResolver
 import ca.taibo.mediaplayer.streaming.CatalogIds
@@ -102,6 +103,7 @@ class StreamingTest {
         assertTrue(result.tracks.values.all { it == TrackAvailability.ReadyToStream })
         assertEquals(PlaySource.Stream("hash1", 3), sources.playable(tracks[2].id))
         assertEquals("magnet:good", library.torrent("hash1")?.link)
+        assertTrue(engine.modes.isNotEmpty() && engine.modes.all { it == SearchMode.Music })
         // A second resolve uses what was found, without searching.
         engine.hits = emptyList()
         assertIs<AlbumAvailability.Known>(resolver.resolve(album, tracks))

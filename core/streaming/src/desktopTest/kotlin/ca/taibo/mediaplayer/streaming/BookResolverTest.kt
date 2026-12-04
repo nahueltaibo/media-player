@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.streaming
 
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.engine.TorrentFileInfo
 import ca.taibo.mediaplayer.engine.TorrentHit
 import ca.taibo.mediaplayer.engine.TorrentInfo
@@ -65,6 +66,7 @@ class BookResolverTest {
         assertEquals("Elizabeth meets Darcy.", book.overview)
         assertEquals(listOf(pride.id), library.books().first().map { it.book.id })
         assertEquals(listOf("Jane Austen Pride and Prejudice", "Pride and Prejudice audiobook"), engine.queries)
+        assertEquals(listOf(SearchMode.Books, SearchMode.Books), engine.modes)
         assertEquals(BookAvailability.Found, resolver.availability(pride.id))
     }
 

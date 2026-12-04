@@ -92,10 +92,28 @@ class VideoTrackPicksTest {
     }
 
     @Test
-    fun aSubtitleOfUnknownLanguageClearsTheTitlesSubtitlePick() {
+    fun aPickOfUnknownLanguageChangesNothing() {
+        picks.pickedAudio(movie, "ru")
         picks.pickedSubtitlesOff(movie)
-        picks.pickedSubtitle(movie, null)
+        picks.pickedAudio(movie, "und")
+        picks.pickedSubtitle(movie, "und")
+        picks.pickedSubtitle(movie, "")
+        assertEquals(TrackPreference(audio = "ru", subtitlesOff = true), picks.preferenceFor(movie))
+    }
+
+    @Test
+    fun aLanguageCalledOffDoesntTurnSubtitlesOff() {
+        picks.pickedSubtitle(movie, "off")
         assertEquals(TrackPreference(), picks.preferenceFor(movie))
+    }
+
+    @Test
+    fun garbageDecodesToNothing() {
+        assertNull(TrackPick.decode(";;"))
+        assertNull(TrackPick.decode("audio="))
+        assertNull(TrackPick.decode("nonsense"))
+        assertEquals(TrackPick(subtitlesOff = true), TrackPick.decode("subtitle=OFF"))
+        assertEquals(TrackPick(audio = "en"), TrackPick.decode(";audio=EN;;subtitle="))
     }
 
     @Test
@@ -137,6 +155,10 @@ class VideoTrackPicksTest {
         assertTrue(sameLanguage("fre", "fr"))
         assertTrue(sameLanguage("ger", "deu"))
         assertTrue(sameLanguage("pt-br", "por"))
+        assertTrue(sameLanguage("iw", "heb"))
+        assertTrue(sameLanguage("in", "id"))
+        assertTrue(sameLanguage("nb", "no"))
+        assertTrue(sameLanguage("nob", "nor"))
         assertFalse(sameLanguage("en", "es"))
         assertFalse(sameLanguage("und", "und"))
         assertFalse(sameLanguage(null, null))

@@ -15,14 +15,14 @@ data class TrackPick(val audio: String? = null, val subtitle: String? = null, va
             .joinToString(";").ifEmpty { null }
 
     companion object {
-        private const val OFF = "off"
+        internal const val OFF = "off"
 
         fun decode(text: String?): TrackPick? {
             val fields = text?.split(';')?.mapNotNull { part ->
-                part.split('=', limit = 2).takeIf { it.size == 2 && it[1].isNotBlank() }?.let { it[0].trim() to it[1].trim() }
+                part.split('=', limit = 2).takeIf { it.size == 2 && it[1].isNotBlank() }?.let { it[0].trim() to it[1].trim().lowercase() }
             }?.toMap() ?: return null
             val subtitle = fields["subtitle"]
-            return TrackPick(fields["audio"], subtitle?.takeIf { it != OFF }, subtitle == OFF)
+            return TrackPick(fields["audio"], subtitle?.takeIf { it != OFF }, subtitle == OFF).takeIf { it != TrackPick() }
         }
     }
 }
@@ -93,8 +93,12 @@ fun sameLanguage(a: String?, b: String?): Boolean {
 fun languageBase(code: String?): String? {
     val base = code?.trim()?.lowercase()?.substringBefore('-')?.substringBefore('_')
         ?.takeIf { it.isNotEmpty() && it !in unknownLanguages } ?: return null
-    return if (base.length == 3) iso639Two[base] ?: base else base
+    val two = if (base.length == 3) iso639Two[base] ?: base else base
+    return legacyCodes[two] ?: two
 }
+
+// Old codes Media3 and some containers still use, and Norwegian's written forms as one language.
+private val legacyCodes = mapOf("iw" to "he", "in" to "id", "ji" to "yi", "nb" to "no", "nn" to "no")
 
 private val unknownLanguages = setOf("und", "mul", "zxx", "mis")
 
@@ -106,7 +110,7 @@ private val iso639Two: Map<String, String> = mapOf(
     "fra" to "fr", "fre" to "fr", "glg" to "gl", "heb" to "he", "hin" to "hi", "hrv" to "hr", "hun" to "hu",
     "hye" to "hy", "arm" to "hy", "ind" to "id", "isl" to "is", "ice" to "is", "ita" to "it", "jpn" to "ja",
     "kat" to "ka", "geo" to "ka", "kor" to "ko", "lav" to "lv", "lit" to "lt", "mkd" to "mk", "mac" to "mk",
-    "msa" to "ms", "may" to "ms", "nld" to "nl", "dut" to "nl", "nor" to "no", "nob" to "nb", "nno" to "nn",
+    "msa" to "ms", "may" to "ms", "nld" to "nl", "dut" to "nl", "nor" to "no", "nob" to "no", "nno" to "no", "yid" to "yi",
     "pol" to "pl", "por" to "pt", "ron" to "ro", "rum" to "ro", "rus" to "ru", "slk" to "sk", "slo" to "sk",
     "slv" to "sl", "spa" to "es", "sqi" to "sq", "alb" to "sq", "srp" to "sr", "swe" to "sv", "tam" to "ta",
     "tel" to "te", "tha" to "th", "tur" to "tr", "ukr" to "uk", "urd" to "ur", "vie" to "vi", "ben" to "bn",
@@ -123,18 +127,18 @@ private val iso639Two: Map<String, String> = mapOf(
 class VideoTrackPicks(private val library: MediaLibrary) {
     fun preferenceFor(item: Playable): TrackPreference = TrackPreference.of(read(titleKey(item)), read(LAST))
 
-    /** The user picked audio in [language] while [item] played. */
+    /** The user picked audio in [language] while [item] played. One of unknown language changes nothing. */
     fun pickedAudio(item: Playable, language: String) {
         val code = clean(language) ?: return
         update(titleKey(item)) { it.copy(audio = code) }
         update(LAST) { it.copy(audio = code) }
     }
 
-    /** The user picked a subtitle in [language]; one of unknown language clears the title's subtitle pick. */
-    fun pickedSubtitle(item: Playable, language: String?) {
-        val code = language?.let(::clean)
+    /** The user picked a subtitle in [language]. One of unknown language changes nothing. */
+    fun pickedSubtitle(item: Playable, language: String) {
+        val code = clean(language) ?: return
         update(titleKey(item)) { it.copy(subtitle = code, subtitlesOff = false) }
-        if (code != null) update(LAST) { it.copy(subtitle = code) }
+        update(LAST) { it.copy(subtitle = code) }
     }
 
     /** The user turned subtitles off. Only this title keeps it, so others still get their subtitles. */
@@ -145,7 +149,8 @@ class VideoTrackPicks(private val library: MediaLibrary) {
     private fun update(key: String, change: (TrackPick) -> TrackPick) =
         library.saveSetting(key, change(read(key) ?: TrackPick()).encode())
 
-    private fun clean(language: String): String? = language.trim().lowercase().takeIf { languageBase(it) != null && ';' !in it && '=' !in it }
+    private fun clean(language: String): String? = language.trim().lowercase()
+        .takeIf { languageBase(it) != null && it != TrackPick.OFF && ';' !in it && '=' !in it }
 
     companion object {
         const val PREFIX = "video.tracks:"

@@ -579,13 +579,14 @@ class VideoSession(
 
     private fun userPickedSubtitle(language: String?, off: Boolean) {
         autoText = false
-        preference = if (off) {
-            preference.copy(subtitle = null, subtitlesOff = true, subtitleWhenForeign = false)
-        } else {
-            preference.copy(subtitle = language, subtitlesOff = false, subtitleWhenForeign = false)
+        if (off) {
+            preference = preference.copy(subtitle = null, subtitlesOff = true, subtitleWhenForeign = false)
+            savePick { pickedSubtitlesOff(it) }
+        } else if (language != null) {
+            preference = preference.copy(subtitle = language, subtitlesOff = false, subtitleWhenForeign = false)
+            savePick { pickedSubtitle(it, language) }
         }
-        savePick { if (off) pickedSubtitlesOff(it) else pickedSubtitle(it, language) }
-        Log.i(TAG, "Saved subtitle ${if (off) "off" else language ?: "of unknown language"}")
+        Log.i(TAG, if (off || language != null) "Saved subtitle ${language ?: "off"}" else "Subtitle of unknown language picked, not saved")
     }
 
     private fun audioLanguage(): String? = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->

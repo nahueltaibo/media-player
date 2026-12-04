@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.ProgressStore
 import ca.taibo.mediaplayer.model.BookPart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
  * four minutes, for music), so skipped tracks don't count toward Recently and Most played. A
  * book's parts count as the book, by its place in the whole book: one play when it finishes.
  */
-class PlayHistory(private val library: MediaLibrary, private val now: () -> Long) {
+class PlayHistory(private val library: ProgressStore, private val now: () -> Long) {
     private var counted: Any? = null
     private var lastKey: Any? = null
 

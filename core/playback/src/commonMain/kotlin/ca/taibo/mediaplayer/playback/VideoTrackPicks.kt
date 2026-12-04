@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SettingsStore
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
@@ -124,7 +124,7 @@ private val iso639Two: Map<String, String> = mapOf(
  * The tracks each movie and show plays with, kept as the user picks them; an episode uses its
  * show's. Blocks on the database.
  */
-class VideoTrackPicks(private val library: MediaLibrary) {
+class VideoTrackPicks(private val library: SettingsStore) {
     fun preferenceFor(item: Playable): TrackPreference = TrackPreference.of(read(titleKey(item)), read(LAST))
 
     /** The user picked audio in [language] while [item] played. One of unknown language changes nothing. */

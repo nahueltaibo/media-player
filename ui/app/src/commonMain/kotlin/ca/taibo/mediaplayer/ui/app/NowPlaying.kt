@@ -102,7 +102,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                 modifier = Modifier.weight(1f).padding(horizontal = Space.s),
             )
             if (!spoken) {
-                services.casting?.let { CastButton(it) }
+                CastButton(services.casting)
                 IconButton(onClick = { navigator.queueOpen = true }) {
                     Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = c.text)
                 }
@@ -145,7 +145,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
             SpokenControls(state, services, book, chapter)
         } else {
             Controls(state, services)
-            services.sleepTimer?.let { timer ->
+            services.sleepTimer.let { timer ->
                 Row(Modifier.fillMaxWidth().padding(top = Space.s), horizontalArrangement = Arrangement.Center) {
                     SleepTimerChip(timer, state, null, null)
                 }
@@ -158,8 +158,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
 @Composable
 private fun LikeButton(services: AppServices, entry: QueueEntry) {
     val liked by remember(entry.item.id) { services.library.isLiked(entry.item.id) }.collectAsState(false)
-    val scope = rememberCoroutineScope()
-    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.setLiked(entry.item.id, !liked, services.now()) } }) {
+    IconButton(onClick = { services.actions.setLiked(entry.item.id, !liked) }) {
         Icon(
             if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = if (liked) "Remove from Liked" else "Like",
@@ -336,7 +335,7 @@ private fun SpokenControls(state: PlayerState, services: AppServices, book: Book
             )
         }
     }
-    services.sleepTimer?.let { timer ->
+    services.sleepTimer.let { timer ->
         val left = if (book != null && chapter != null) {
             (chapterLength(book, chapter) ?: 0L) - ((state.bookPositionMs ?: 0L) - book.chapters[chapter].startMs)
         } else {

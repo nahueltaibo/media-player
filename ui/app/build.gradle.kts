@@ -21,6 +21,7 @@ kotlin {
             api(project(":core:playback"))
             api(project(":core:streaming"))
             api(project(":core:cast"))
+            api(project(":core:app"))
             implementation(libs.navigationevent.compose)
             implementation(libs.coil.compose)
             implementation(libs.reorderable)
@@ -30,6 +31,10 @@ kotlin {
         }
         getByName("desktopMain").dependencies {
             implementation(libs.coil.network)
+        }
+        getByName("desktopTest").dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.coroutines.test)
         }
     }
 }

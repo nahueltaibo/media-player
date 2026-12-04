@@ -29,8 +29,8 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.streaming.TmdbIds
-import ca.taibo.mediaplayer.streaming.VideoAvailability
-import ca.taibo.mediaplayer.streaming.VideoResolver
+import ca.taibo.mediaplayer.video.VideoAvailability
+import ca.taibo.mediaplayer.video.VideoResolver
 import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
@@ -71,7 +71,7 @@ internal fun VideoVersionSheet(
         if (message == null) {
             onChanged(withContext(Dispatchers.IO) { resolver.known(target) })
             // The open video moves to the new torrent from where it was; a retry that kept it doesn't interrupt.
-            val video = services.video
+            val video = services.video?.playback
             val open = video?.state?.value
             val item = open?.item
             val changed = withContext(Dispatchers.IO) { inUse() } != before

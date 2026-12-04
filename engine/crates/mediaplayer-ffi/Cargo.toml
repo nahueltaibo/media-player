@@ -17,9 +17,8 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 encoding_rs.workspace = true
 futures-util.workspace = true
+mediaplayer-catalog.workspace = true
 reqwest.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
 # io-util drives the engine's async file reader from the desktop decoder thread.
 tokio = { workspace = true, features = ["io-util"] }

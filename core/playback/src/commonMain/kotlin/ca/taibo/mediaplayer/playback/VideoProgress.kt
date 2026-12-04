@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.ProgressStore
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.profile
@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
  * Saves where a video is: every [everyMs] while it plays, when it pauses or ends, and when it
  * closes or another starts. It records one play once the profile's "played" mark is passed.
  */
-class VideoProgress(private val library: MediaLibrary, private val now: () -> Long, private val everyMs: Long = 10_000) {
+class VideoProgress(private val library: ProgressStore, private val now: () -> Long, private val everyMs: Long = 10_000) {
     private var last: VideoState? = null
     private var savedAt = 0L
     private var counted: MediaId? = null

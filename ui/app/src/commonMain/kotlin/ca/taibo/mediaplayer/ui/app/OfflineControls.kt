@@ -16,7 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.model.Track
-import ca.taibo.mediaplayer.streaming.OfflineProgress
+import ca.taibo.mediaplayer.music.OfflineProgress
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO

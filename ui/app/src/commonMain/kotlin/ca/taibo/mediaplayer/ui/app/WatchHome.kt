@@ -69,9 +69,9 @@ import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.timeLeft
-import ca.taibo.mediaplayer.streaming.WatchBrowse
-import ca.taibo.mediaplayer.streaming.WatchEntry
-import ca.taibo.mediaplayer.streaming.WatchResults
+import ca.taibo.mediaplayer.video.WatchBrowse
+import ca.taibo.mediaplayer.video.WatchEntry
+import ca.taibo.mediaplayer.video.WatchResults
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.EmptyState
@@ -276,7 +276,6 @@ private fun LazyListScope.videoShelf(
 @Composable
 internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
-    val scope = rememberCoroutineScope()
     val style = CardStyle.Wide
     Column(
         Modifier.width(style.width).clip(RoundedCornerShape(8.dp)).combinedClickable(
@@ -288,7 +287,7 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
                 }
             },
             onLongClick = {
-                if (item is Playable) scope.launch { toggleWatched(item, saved, services) }
+                if (item is Playable) services.actions.setPlayed(listOf(item.id), saved?.played != true)
             },
         ),
     ) {
@@ -338,12 +337,9 @@ private fun cardLine(item: CatalogItem, saved: PlaybackProgress?): String? {
     }
 }
 
-internal suspend fun toggleWatched(item: Playable, saved: PlaybackProgress?, services: AppServices) =
-    withContext(Dispatchers.Default) { services.library.setPlayed(item.id, saved?.played != true, services.now()) }
-
 @Composable
 internal fun rememberWatchBrowse(services: AppServices): WatchBrowse =
-    remember(services) { WatchBrowse(services.library, { services.tmdb?.catalog() }, onKey = { services.tmdb?.reportKey(it) }) }
+    remember(services) { WatchBrowse(services.library, { services.tmdb.catalog() }, onKey = { services.tmdb.reportKey(it) }) }
 
 @Composable
 private fun SearchBox(query: String, onChange: (String) -> Unit, onSearch: () -> Unit) {

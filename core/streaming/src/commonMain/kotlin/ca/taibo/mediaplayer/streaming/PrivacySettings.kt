@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.streaming
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SettingsStore
 import ca.taibo.mediaplayer.engine.PrivacyMode
 
 /** The system's key store, for secrets that never go into plain preferences. */
@@ -31,7 +31,7 @@ data class SavedPrivacy(
  * The privacy mode the engine starts with. Host, port and username are preferences; the proxy
  * password and the WireGuard configuration, which holds a private key, live in [secrets].
  */
-class PrivacySettings(private val library: MediaLibrary, private val secrets: SecretStore) {
+class PrivacySettings(private val library: SettingsStore, private val secrets: SecretStore) {
     val secretsAvailable get() = secrets.available
 
     fun saved(): SavedPrivacy {

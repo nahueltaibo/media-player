@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.ui.app
 
+import ca.taibo.mediaplayer.app.StreamingServices
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,10 +48,10 @@ import ca.taibo.mediaplayer.engine.CatalogAlbum
 import ca.taibo.mediaplayer.engine.CatalogArtist
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.model.Album
-import ca.taibo.mediaplayer.streaming.AlbumAvailability
-import ca.taibo.mediaplayer.streaming.CatalogIds
-import ca.taibo.mediaplayer.streaming.TrackAvailability
-import ca.taibo.mediaplayer.streaming.saveCatalogAlbum
+import ca.taibo.mediaplayer.music.AlbumAvailability
+import ca.taibo.mediaplayer.music.CatalogIds
+import ca.taibo.mediaplayer.music.TrackAvailability
+import ca.taibo.mediaplayer.music.saveCatalogAlbum
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard

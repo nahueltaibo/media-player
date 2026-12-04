@@ -19,6 +19,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates.
+mediaplayer-catalog = { path = "crates/mediaplayer-catalog" }
 torrentplayer-bench = { path = "crates/torrentplayer-bench" }
 torrentplayer-course = { path = "crates/torrentplayer-course" }
 torrentplayer-media = { path = "crates/torrentplayer-media" }

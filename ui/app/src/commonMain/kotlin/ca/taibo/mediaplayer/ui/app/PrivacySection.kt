@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.ui.app
 
+import ca.taibo.mediaplayer.app.StreamingServices
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -116,7 +117,7 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
         }
         PrivacyKind.WireGuard -> {
             OutlinedButton(onClick = {
-                scope.launch { services.pickTextFile()?.let { wireGuard = it } ?: run { message = "That file couldn't be read." } }
+                scope.launch { services.pickers.textFile()?.let { wireGuard = it } ?: run { message = "That file couldn't be read." } }
             }) {
                 Icon(Icons.Filled.FileOpen, contentDescription = null)
                 Text("Import configuration", modifier = Modifier.padding(start = Space.xs))

@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  * screen to show, or null when it was added or the picker was cancelled.
  */
 internal suspend fun AppServices.pickAndAddFolder(kind: FolderKind): String? {
-    val uri = pickFolder() ?: return null
+    val uri = pickers.folder() ?: return null
     return withContext(Dispatchers.Default) {
         when (val result = library.addFolder(uri, kind, now(), ::foldersOverlap)) {
             AddFolderResult.Added -> {
@@ -29,12 +29,12 @@ internal suspend fun AppServices.pickAndAddFolder(kind: FolderKind): String? {
             }
             is AddFolderResult.Overlaps -> {
                 // The same folder picked again shares its access with the saved one, so that stays.
-                if (result.existingUri != uri) releaseFolder(uri)
-                val existing = "${result.existingKind.label} folder “${folderLabel(result.existingUri)}”"
+                if (result.existingUri != uri) pickers.releaseFolder(uri)
+                val existing = "${result.existingKind.label} folder “${pickers.folderLabel(result.existingUri)}”"
                 if (result.existingUri == uri) {
-                    "“${folderLabel(uri)}” is already your $existing."
+                    "“${pickers.folderLabel(uri)}” is already your $existing."
                 } else {
-                    "Can't add “${folderLabel(uri)}”: it overlaps your $existing. " +
+                    "Can't add “${pickers.folderLabel(uri)}”: it overlaps your $existing. " +
                         "A folder can't be inside another one or hold one."
                 }
             }

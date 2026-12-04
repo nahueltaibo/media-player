@@ -18,7 +18,7 @@ The Listen tab's Trending row needs a Podcast Index key and secret. Builds read 
 
 - Never commit them. `local.properties` is gitignored.
 - The secret may hold any printable character, so `buildSrc/ApiKeys.kt` reads it verbatim (a `\` in `local.properties` stays a `\`, unlike Java properties files) and escapes it for `BuildConfig`.
-- Without them Trending is hidden and nothing else changes. The AI pipeline's QA builds have no keys, so QA checks that case.
+- Without them Trending is hidden and nothing else changes. AI pipeline builds have them only once they're in the dispatcher's keys file (see below).
 
 ## Testing on a device
 

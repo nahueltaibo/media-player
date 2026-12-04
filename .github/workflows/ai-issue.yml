@@ -10,6 +10,12 @@ on:
     types: [submitted]
   pull_request:
     types: [closed]
+  # Repairs AI PRs when CI fails or main moves under them.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  push:
+    branches: [main]
 
 permissions:
   contents: read

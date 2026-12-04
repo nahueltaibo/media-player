@@ -115,8 +115,11 @@ class BookResolver(
         log("${book.id}: ${list.size} chapters from its file")
     }
 
-    /** Writes [book]'s row from the catalog, keeping the chapters and length it already has. */
-    private fun save(book: Book): Book {
+    /**
+     * Writes [book]'s row from the catalog, keeping the chapters and length it already has, as
+     * before keeping it offline. Books and search list it once it has parts.
+     */
+    fun save(book: Book): Book {
         val existing = library.item(book.id) as? Book
         val merged = existing?.copy(
             title = book.title,

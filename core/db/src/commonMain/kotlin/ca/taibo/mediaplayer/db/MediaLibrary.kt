@@ -96,6 +96,8 @@ data class TorrentCandidate(
 object OfflineKey {
     fun album(id: MediaId) = id.value
 
+    fun book(id: MediaId) = id.value
+
     fun playlist(id: Long) = "playlist:$id"
 }
 

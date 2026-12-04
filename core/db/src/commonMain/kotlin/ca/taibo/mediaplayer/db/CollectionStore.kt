@@ -3,6 +3,8 @@ package ca.taibo.mediaplayer.db
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOne
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +44,12 @@ interface CollectionStore {
 
     /** Tracks of every kept album and playlist. */
     fun keptTracks(): List<Track>
+
+    /** Parts of every kept book. */
+    fun keptParts(): List<BookPart>
+
+    /** Every kept book, without its chapters, including those with no parts yet. */
+    fun keptBooks(): List<Book>
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -109,4 +117,8 @@ internal class SqlCollections(rows: LibraryRows) : SqlStore(rows), CollectionSto
         this.collection.isKept(collection).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
 
     override fun keptTracks(): List<Track> = collection.keptTracks().executeAsList().map { it.toItem() as Track }
+
+    override fun keptParts(): List<BookPart> = collection.keptParts().executeAsList().map { it.toItem() as BookPart }
+
+    override fun keptBooks(): List<Book> = collection.keptBooks().executeAsList().map { it.toItem(chapters = false) as Book }
 }

@@ -1,5 +1,8 @@
 package ca.taibo.mediaplayer.music
 
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.streaming.BookResolver
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.streaming.FakeFiles
 import ca.taibo.mediaplayer.streaming.FakeStreaming
 import ca.taibo.mediaplayer.streaming.MediaCache
@@ -385,6 +388,46 @@ class StreamingTest {
     }
 
     @Test
+    fun aKeptCatalogBookIsFoundThenDownloadsEveryPartAndIsNeverEvicted() = runTest {
+        val books = BookResolver(library, engine, sources, { clock }, opening = EmptyCoroutineContext)
+        val book = books.save(Book(CatalogIds.book("OL66554W"), "Pride and Prejudice", "Jane Austen"))
+        engine.torrentsByLink["magnet:pp"] = TorrentInfo(
+            "pp", "Pride and Prejudice",
+            listOf(
+                TorrentFileInfo(0, "Pride and Prejudice/01.mp3", 100, audio = true, video = false),
+                TorrentFileInfo(1, "Pride and Prejudice/02.mp3", 100, audio = true, video = false),
+            ),
+        )
+        engine.hits = listOf(hit("Jane Austen - Pride and Prejudice", "magnet:pp"))
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 150)
+        val follower = StreamFollower(engine, sources, cache, { clock })
+        val keeper = OfflineKeeper(library, resolver, follower, sources, books) { clock }
+        val key = OfflineKey.book(book.id)
+
+        assertEquals(OfflineProgress(0, 0), keeper.bookProgress(book.id), "no copy yet")
+        keeper.setKept(key, true)
+        keeper.sync()
+        val parts = library.keptParts()
+        assertEquals(2, parts.size)
+        assertTrue(engine.downloads.containsAll(listOf("pp" to 0, "pp" to 1)))
+        assertEquals(OfflineProgress(0, 2), keeper.bookProgress(book.id))
+
+        (0..1).forEach {
+            engine.progress["pp" to it] = 100
+            files.files["/engine/pp/$it.flac"] = 100
+        }
+        follower.collect()
+        // 200 bytes against a 150 limit, all kept.
+        cache.enforce(playing = null, playingHash = null)
+        assertTrue(keeper.bookProgress(book.id).complete)
+        assertTrue(library.cacheEntries().all { it.pinned })
+
+        keeper.setKept(key, false)
+        cache.enforce(playing = null, playingHash = null)
+        assertEquals(1, parts.count { sources.playable(it.id) is PlaySource.Local })
+    }
+
+        @Test
     fun cacheEvictsLeastRecentlyPlayedFirstAndNeverThePlayingItem() {
         val cache = MediaCache(library, engine, files, { clock }, limitBytes = 250)
         val ids = (1..4).map { MediaId("mb:track:x:$it") }

@@ -18,9 +18,7 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
-import ca.taibo.mediaplayer.engine.fileDownload
 import ca.taibo.mediaplayer.engine.openMusicCatalog
-import ca.taibo.mediaplayer.engine.openPodcastCatalog
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
@@ -28,7 +26,6 @@ import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerChapterReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
-import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
@@ -40,11 +37,9 @@ import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.Discovery
 import ca.taibo.mediaplayer.streaming.DiscoveryLog
-import ca.taibo.mediaplayer.streaming.EpisodeDownloads
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.OfflineKeeper
-import ca.taibo.mediaplayer.streaming.PodcastIndexAccess
 import ca.taibo.mediaplayer.streaming.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -53,6 +48,7 @@ import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.streaming.TmdbAccess
 import ca.taibo.mediaplayer.streaming.VideoMatcher
+import ca.taibo.mediaplayer.streaming.removeEpisodeFiles
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -93,17 +89,11 @@ fun main() {
     val catalogDir = File(dataDir, "catalog").absolutePath
     val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
     VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
-    // Podcasts need the engine library but not the torrent engine.
-    val podcastIndex = PodcastIndexAccess(secrets, builtInKey("podcastindex.key"), builtInKey("podcastindex.secret")) { key, secret ->
-        openPodcastCatalog(catalogDir, key, secret)
-    }
-    val podcasts = runCatching { podcastIndex.catalog() }.getOrNull()
-        ?.let { Podcasts(library, podcastIndex::catalog, System::currentTimeMillis) }
-    podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
+    scope.launch(Dispatchers.IO) { files.removeEpisodeFiles() }
     // The player comes after the cache, which must never evict what it plays.
     var playerRef: Player? = null
     var followerRef: StreamFollower? = null
-    // Outside the engine, so downloaded episodes stay under the limit without it.
+    // Outside the engine, so cached files stay under the limit without it.
     val cache = MediaCache(
         library, engine.getOrNull(), files, System::currentTimeMillis,
         playing = { setOfNotNull(followerRef?.playingItem(), playerRef?.state?.value?.current?.item?.id) },
@@ -144,12 +134,6 @@ fun main() {
         it.keeper.follow(scope)
         ArtistPhotos(library, it.catalog).follow(scope)
     }
-    // A desktop can't tell mobile data from Wi-Fi, so downloads never wait.
-    val downloads = EpisodeDownloads(
-        library, cache, File(files.dir, "downloads").absolutePath, MutableStateFlow(true), ::fileDownload,
-        CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        enforce = { followerRef?.enforceCache() ?: cache.enforce(null, null) },
-    )
     PlayHistory(library, System::currentTimeMillis).follow(player, scope)
     QueueSaver(library, System::currentTimeMillis).follow(player, scope)
     ListenProgress(library, System::currentTimeMillis).follow(player, scope)
@@ -167,11 +151,6 @@ fun main() {
         casting = casting,
         tmdb = tmdb,
         background = scope,
-        podcasts = podcasts,
-        podcastIndex = podcastIndex,
-        downloads = downloads,
-        // The audio output plays files and torrents, not web addresses.
-        downloadBeforePlay = true,
         sleepTimer = SleepTimer(
             player, scope, System::currentTimeMillis,
             chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,

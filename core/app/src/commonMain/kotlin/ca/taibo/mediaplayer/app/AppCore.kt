@@ -4,9 +4,11 @@ import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.cast.DeviceFinder
 import ca.taibo.mediaplayer.cast.MediaPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.engine.BookCatalog
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.engine.PrivacyMode
 import ca.taibo.mediaplayer.engine.Streaming
+import ca.taibo.mediaplayer.engine.openBookCatalog
 import ca.taibo.mediaplayer.engine.openMusicCatalog
 import ca.taibo.mediaplayer.engine.openSubtitleSearch
 import ca.taibo.mediaplayer.engine.openVideoCatalog
@@ -24,6 +26,7 @@ import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.music.AlbumResolver
+import ca.taibo.mediaplayer.streaming.BookMatcher
 import ca.taibo.mediaplayer.music.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.CacheFiles
 import ca.taibo.mediaplayer.music.Discovery
@@ -87,6 +90,8 @@ class Platform(
     val listenLog: (String) -> Unit = {},
     /** Starts the engine in a folder; tests swap it. */
     val startEngine: (dir: String, privacy: PrivacyMode) -> Streaming = ::startStreaming,
+    /** Opens Open Library with its answers kept in a folder; tests swap it. */
+    val openBooks: (cacheDir: String) -> BookCatalog = { openBookCatalog(it) },
 )
 
 /** What an app that plays video adds to [Platform]. */
@@ -146,6 +151,8 @@ class AppCore(
     val casting: Casting,
     val sources: SourceResolver,
     val tmdb: TmdbAccess,
+    /** Open Library, opened on first use; null when the engine library didn't load. */
+    val books: () -> BookCatalog?,
     val sleepTimer: SleepTimer,
     /** Null when the engine didn't load: the catalog and streaming stay hidden. */
     val streaming: StreamingServices?,
@@ -164,6 +171,10 @@ fun buildAppCore(p: Platform): AppCore {
     val privacy = PrivacySettings(library, p.secrets)
     val tmdb = TmdbAccess(p.secrets, p.tmdbKey) { openVideoCatalog(it, p.catalogDir) }
     VideoMatcher(library, tmdb::catalog, now, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+    // Open Library needs no key, so local books get its covers and descriptions by default.
+    val books by lazy { runCatching { p.openBooks(p.catalogDir) }.getOrNull() }
+    val bookCatalog = { books }
+    BookMatcher(library, bookCatalog, now).follow(scope)
     val started = runCatching { p.startEngine(p.engineDir, privacy.mode()) }
     val engine = started.getOrNull()
     val engineError = started.exceptionOrNull()?.let { it.cause?.message ?: it.message ?: "unknown error" }
@@ -253,5 +264,5 @@ fun buildAppCore(p: Platform): AppCore {
         player, scope, now, log = p.listenLog,
         chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
     )
-    return AppCore(library, p.scanner, player, casting, sources, tmdb, sleepTimer, streaming, video, engineError, scope, now)
+    return AppCore(library, p.scanner, player, casting, sources, tmdb, bookCatalog, sleepTimer, streaming, video, engineError, scope, now)
 }

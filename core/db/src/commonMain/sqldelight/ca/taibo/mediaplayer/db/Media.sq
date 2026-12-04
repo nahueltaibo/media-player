@@ -4,6 +4,7 @@
 -- book_part (one file of a book, number its order) to book. feed_url, enclosure_url and
 -- published_at are left from an older version and stay empty. tmdb_id and what follows it come
 -- from TMDB for videos; matched_at is when TMDB was last asked, and a null tmdb_id then means no match.
+-- For a local book, matched_at is when Open Library was last asked for its cover and description.
 CREATE TABLE item (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -405,6 +406,27 @@ setSeasonMatch:
 UPDATE item SET tmdb_id = :tmdb_id, title = :title, sort_title = :sort_title, overview = :overview,
     poster_url = :poster_url, matched_at = :matched_at
 WHERE kind = 'season' AND parent_id = :show AND number = :number;
+
+-- Open Library matching.
+
+-- Local books missing a cover or a description that Open Library hasn't been asked about, then
+-- those last asked before :retry_before. Catalog books come from Open Library already.
+booksToMatch:
+SELECT * FROM item WHERE kind = 'book' AND id LIKE 'local:%'
+    AND (artwork_url IS NULL OR overview IS NULL)
+    AND (matched_at IS NULL OR matched_at < :retry_before)
+ORDER BY matched_at IS NOT NULL, sort_title;
+
+-- Changes as books needing a match come and go, to wake the matcher.
+unmatchedBooks:
+SELECT count(*) FROM item WHERE kind = 'book' AND id LIKE 'local:%'
+    AND (artwork_url IS NULL OR overview IS NULL) AND matched_at IS NULL;
+
+-- Fills only what the book lacks: a cover or description from its files stays.
+setBookMatch:
+UPDATE item SET artwork_url = coalesce(artwork_url, :artwork_url), overview = coalesce(overview, :overview),
+    matched_at = :matched_at
+WHERE id = :id;
 
 setShowTitleOfEpisodes:
 UPDATE item SET parent_title = :title WHERE kind = 'episode' AND parent_id = :show;

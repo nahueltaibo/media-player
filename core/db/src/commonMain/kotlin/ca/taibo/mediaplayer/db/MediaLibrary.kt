@@ -309,6 +309,23 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
         media.setShowTitleOfEpisodes(title, show.value)
     }
 
+    // Open Library matching.
+
+    /** Local books missing a cover or description never matched, then those last tried before [retryBeforeMs]. */
+    fun booksToMatch(retryBeforeMs: Long): List<Book> =
+        media.booksToMatch(retryBeforeMs).executeAsList().map { it.toItem(chapters = false) as Book }
+
+    /** Emits whenever the number of local books never matched changes, as a scan adds some. */
+    fun unmatchedBooks(): Flow<Long> = media.unmatchedBooks().asFlow().mapToOne(Dispatchers.Default)
+
+    /**
+     * Saves what Open Library has for a local book: [coverUrl] and [overview] fill only what it
+     * lacks, and null for both records a miss. Either way it isn't asked again until it ages.
+     */
+    fun saveBookMatch(id: MediaId, coverUrl: String?, overview: String?, atMs: Long) {
+        media.setBookMatch(coverUrl, overview, atMs, id.value)
+    }
+
     /** Unfinished movies and episodes, last watched first. */
     fun continueWatching(limit: Long = 20): Flow<List<Playable>> = playback.continueWatching(limit).listFlow()
 

@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.model.Track
@@ -14,6 +15,7 @@ import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.RepeatMode
 import ca.taibo.mediaplayer.playback.skipInBook
+import ca.taibo.mediaplayer.playback.withPartDuration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -213,6 +215,11 @@ class DesktopPlayer(
         val i = _state.value.queue.indexOfFirst { it.key == entry.key }
         if (i < 0) return@change
         moveTo(i, positionMs)
+    }
+
+    override fun updatePartDuration(id: MediaId, durationMs: Long) = change {
+        unshuffled = withPartDuration(unshuffled, id, durationMs)
+        _state.value = _state.value.let { it.copy(queue = withPartDuration(it.queue, id, durationMs)) }
     }
 
     override fun pauseAtEndOfItem(on: Boolean) = change { pauseAtEnd = on }

@@ -4,6 +4,7 @@ import app.cash.sqldelight.Query
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOne
+import app.cash.sqldelight.coroutines.mapToOneOrNull
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Book
@@ -212,6 +213,12 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
     }
 
     fun item(id: MediaId): CatalogItem? = media.item(id.value).executeAsOneOrNull()?.toItem()
+
+    /** [item], again whenever its row or a book's chapters change, as a measured part length moves them. */
+    fun itemFlow(id: MediaId): Flow<CatalogItem?> = combine(
+        media.item(id.value).asFlow().mapToOneOrNull(Dispatchers.Default),
+        media.chapters(id.value).asFlow().mapToList(Dispatchers.Default),
+    ) { row, _ -> row?.toItem() }
 
     /** An album's tracks, a show's seasons and episodes or a book's parts, in order. */
     fun children(parent: MediaId): List<CatalogItem> = media.children(parent.value).executeAsList().map { it.toItem() }

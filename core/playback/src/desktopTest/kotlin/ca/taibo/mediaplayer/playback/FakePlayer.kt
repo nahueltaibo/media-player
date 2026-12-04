@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,11 @@ internal class FakePlayer : Player {
         calls += "seekToEntry ${entry.key} $positionMs"
         val s = mutable.value
         mutable.value = s.copy(index = s.queue.indexOf(entry), positionMs = positionMs)
+    }
+
+    override fun updatePartDuration(id: MediaId, durationMs: Long) {
+        calls += "updatePartDuration $id $durationMs"
+        mutable.value = mutable.value.copy(queue = withPartDuration(mutable.value.queue, id, durationMs))
     }
 
     override fun pauseAtEndOfItem(on: Boolean) {

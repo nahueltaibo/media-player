@@ -12,6 +12,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.BookTimeline
@@ -291,6 +292,13 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
         val target = (c.currentPosition + deltaMs).coerceAtLeast(0)
         val duration = c.duration.takeIf { it != C.TIME_UNSET }
         c.seekTo(duration?.let { target.coerceAtMost(it) } ?: target)
+    }
+
+    override fun updatePartDuration(id: MediaId, durationMs: Long) {
+        scope.launch {
+            queueItems.setPartDuration(id, durationMs)
+            refresh()
+        }
     }
 
     override fun setSpeed(speed: Float) = withController { c ->

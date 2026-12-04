@@ -60,6 +60,7 @@ import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -135,14 +136,15 @@ internal fun chapterLength(book: Book, index: Int): Long? {
 internal fun chapterAt(book: Book, positionMs: Long): Int =
     if (book.chapters.isEmpty()) -1 else book.chapters.indexOfLast { it.startMs <= positionMs }.coerceAtLeast(0)
 
-/** The book [state] is playing, loaded with its chapters, or null when no book is queued. */
+/**
+ * The book [state] is playing, loaded with its chapters, or null when no book is queued. It follows
+ * the library, so chapters moved by a part's measured length show at once.
+ */
 @Composable
 internal fun playingBook(services: AppServices, state: PlayerState): Book? {
     val id = state.bookParts?.firstOrNull()?.bookId
-    val book by produceState<Book?>(null, id) {
-        value = id?.let { withContext(Dispatchers.Default) { services.library.item(it) as? Book } }
-    }
-    return book?.takeIf { it.id == id }
+    val book by remember(id) { id?.let { services.library.itemFlow(it) } ?: flowOf(null) }.collectAsState(null)
+    return (book as? Book)?.takeIf { it.id == id }
 }
 
 /**
@@ -156,9 +158,9 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
     val scope = rememberCoroutineScope()
     val state by services.player.state.collectAsState()
     var refresh by remember { mutableStateOf(0) }
-    val book by produceState<Book?>(null, route.id) {
-        value = withContext(Dispatchers.Default) { library.item(route.id) as? Book }
-    }
+    // Followed, so chapters moved by a part's measured length show without reopening the page.
+    val item by remember(route.id) { library.itemFlow(route.id) }.collectAsState(null)
+    val book = item as? Book
     // A book that played to its end isn't current any more: Play starts it over through BookPlayer.
     val queued = state.bookParts?.firstOrNull()?.bookId == route.id && !state.ended
     // Stored progress while the book isn't playing; the player's own while it is.

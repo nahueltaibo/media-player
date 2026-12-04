@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.flow.StateFlow
@@ -152,6 +153,13 @@ interface Player {
      */
     fun seekToEntry(entry: QueueEntry, positionMs: Long)
 
+    /**
+     * Gives queued book part [id] the length [durationMs] the player measured, over the estimate
+     * it was queued with, so positions across the book count it from now on. The part keeps
+     * playing where it is.
+     */
+    fun updatePartDuration(id: MediaId, durationMs: Long)
+
     /** Pauses when the current item ends instead of going on to the next, until turned off. */
     fun pauseAtEndOfItem(on: Boolean)
 
@@ -172,6 +180,12 @@ interface Player {
 
     /** Whether [setSkipSilence] works here. */
     val skipSilenceSupported: Boolean
+}
+
+/** [entries] with book part [id]'s length set to [durationMs]; anything else stays as it is. */
+fun withPartDuration(entries: List<QueueEntry>, id: MediaId, durationMs: Long): List<QueueEntry> = entries.map { e ->
+    val part = e.item as? BookPart
+    if (part != null && part.id == id) e.copy(item = part.copy(durationMs = durationMs)) else e
 }
 
 /**
@@ -206,6 +220,7 @@ class UnavailablePlayer : Player {
     override fun play(item: Playable, startMs: Long, speed: Float) = Unit
     override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) = Unit
     override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+    override fun updatePartDuration(id: MediaId, durationMs: Long) = Unit
     override fun pauseAtEndOfItem(on: Boolean) = Unit
     override fun skip(deltaMs: Long) = Unit
     override fun setSpeed(speed: Float) = Unit

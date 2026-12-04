@@ -73,6 +73,7 @@ private class LocalPlayer : Player {
     }
 
     override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+    override fun updatePartDuration(id: MediaId, durationMs: Long) = Unit
     override fun pauseAtEndOfItem(on: Boolean) = Unit
     override fun skip(deltaMs: Long) = Unit
     override fun setSpeed(speed: Float) = Unit

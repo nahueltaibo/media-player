@@ -2,18 +2,25 @@ package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.db.ProgressStore
 import ca.taibo.mediaplayer.db.PlaybackProgress
+import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.PlaybackProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * Saves where a book is: every [everyMs] while it plays, when it pauses or
  * ends, and when another item replaces it. Plays are [PlayHistory]'s to count, so this only
  * saves progress. Music isn't followed. A book's progress is the book's, across its parts, so
  * going on to the next part isn't a change of item.
+ *
+ * A book found in a torrent starts with estimated part lengths. As each part plays, the length the
+ * player measures replaces the estimate, in the library and in the player's queue. Until then its
+ * total is only an estimate, so such a book counts as played only at the end of its last part.
  */
 class ListenProgress(private val library: ProgressStore, private val now: () -> Long, private val everyMs: Long = 10_000) {
     private var last: PlayerState? = null
@@ -49,8 +56,29 @@ class ListenProgress(private val library: ProgressStore, private val now: () -> 
 
     private fun PlayerState.spokenTarget(): ListenTarget? = if (spoken) listenTarget() else null
 
+    /**
+     * Saves the length the player measured for the playing part of a catalog book when it differs
+     * from the one queued. Returns the part and its length for the player's queue, else null.
+     */
+    fun measure(state: PlayerState): Pair<MediaId, Long>? {
+        val part = state.current?.item as? BookPart ?: return null
+        val measured = state.durationMs?.takeIf { it > 0 } ?: return null
+        if (!isCatalog(part)) return null
+        if (part.durationMs?.let { abs(it - measured) < SAME_LENGTH_MS } == true) return null
+        if (!library.setPartDuration(part.id, measured)) return null
+        return part.id to measured
+    }
+
+    private fun isPlayed(state: PlayerState, target: ListenTarget): Boolean {
+        val parts = state.bookParts
+        if (parts == null || !isCatalog(parts.first())) return target.profile.isPlayed(target.positionMs, target.durationMs)
+        // Estimated parts make the total uncertain: only the last part, by its own length, counts.
+        if (state.index != parts.lastIndex) return false
+        return target.profile.isPlayed(state.positionMs, state.durationMs ?: parts.last().durationMs)
+    }
+
     private fun save(state: PlayerState, target: ListenTarget): PlaybackProgress? {
-        val played = state.ended || target.profile.isPlayed(target.positionMs, target.durationMs)
+        val played = state.ended || isPlayed(state, target)
         // Before the player reports a position, a save would wipe the spot it is resuming from. A book
         // counts its place across the book, so a pause at a part's start still saves.
         if (!played && target.positionMs < MIN_SAVED_MS) return null
@@ -64,11 +92,23 @@ class ListenProgress(private val library: ProgressStore, private val now: () -> 
     }
 
     fun follow(player: Player, scope: CoroutineScope): Job = scope.launch {
-        player.state.collect { withContext(Dispatchers.Default) { onState(it) } }
+        player.state.collect { state ->
+            val measured = withContext(Dispatchers.Default) {
+                onState(state)
+                measure(state)
+            }
+            measured?.let { (id, ms) -> player.updatePartDuration(id, ms) }
+        }
     }
 
     companion object {
         private const val MIN_SAVED_MS = 1_000L
+
+        /** Lengths this close are the same file's: containers and decoders differ by a few frames. */
+        private const val SAME_LENGTH_MS = 1_000L
+
+        /** A part of a book found online, whose length may be an estimate until it plays. */
+        private fun isCatalog(part: BookPart) = !part.bookId.value.startsWith("local:")
 
         /**
          * Where [progress] resumes: a little before where it stopped, so a sentence isn't lost,

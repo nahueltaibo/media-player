@@ -45,6 +45,7 @@ internal suspend fun AppServices.pickAndAddFolder(kind: FolderKind): String? {
 internal val FolderKind.title get() = when (this) {
     FolderKind.Music -> "Music"
     FolderKind.Watch -> "Watch"
+    FolderKind.Listen -> "Audiobook"
 }
 
 internal val FolderKind.label get() = title.lowercase()

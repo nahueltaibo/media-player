@@ -669,14 +669,16 @@ class VideoSession(
 
     override fun selectSubtitle(id: String?) = withPlayer { exo ->
         if (onDevice) return@withPlayer castSelect(text = id ?: "")
-        pendingSubtitle = null
-        val found = id?.let { find(it, C.TRACK_TYPE_TEXT) }
-        if (found == null) {
+        if (id == null) {
+            pendingSubtitle = null
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-        } else {
-            showText(exo, found.first, found.second)
+            return@withPlayer userPickedSubtitle(null, off = true)
         }
-        userPickedSubtitle(id?.let { options(C.TRACK_TYPE_TEXT).firstOrNull { it.id == id }?.language }, off = found == null)
+        // An id from before a reload names no track now.
+        val found = find(id, C.TRACK_TYPE_TEXT) ?: return@withPlayer
+        pendingSubtitle = null
+        showText(exo, found.first, found.second)
+        userPickedSubtitle(options(C.TRACK_TYPE_TEXT).firstOrNull { it.id == id }?.language, off = false)
     }
 
     override suspend fun showSubtitle(path: String): Boolean = withContext(Dispatchers.Main) {

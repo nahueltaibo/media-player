@@ -7,13 +7,19 @@ import java.util.logging.Level
 import java.util.logging.Logger
 
 class FileFolderReader : FolderReader {
-    override fun audioFiles(folder: String): List<AudioFile> {
+    override fun audioFiles(folder: String, extraExtensions: Set<String>): List<AudioFile> {
+        val root = File(folder)
         val out = mutableListOf<AudioFile>()
-        File(folder).walkTopDown().filter { it.isDirectory }.forEach { dir ->
+        root.walkTopDown().filter { it.isDirectory }.forEach { dir ->
             val files = dir.listFiles()?.filter { it.isFile } ?: return@forEach
-            val cover = pickCover(files.map { it.name })?.let { File(dir, it).path }
-            files.filter { isAudioName(it.name) }.forEach {
-                out += AudioFile(it.path, it.name, it.length(), it.lastModified(), cover)
+            val names = files.map { it.name }
+            val cover = pickCover(names)?.let { File(dir, it).path }
+            val path = dir.relativeTo(root).invariantSeparatorsPath.split('/').filter { it.isNotEmpty() }
+            val bookCover = pickBookCover(names)?.let { File(dir, it).path } ?: dir.parentFile
+                ?.takeIf { path.isNotEmpty() && isPartFolder(path.last()) }
+                ?.let { parent -> pickBookCover(parent.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty())?.let { File(parent, it).path } }
+            files.filter { isAudioName(it.name, extraExtensions) }.forEach {
+                out += AudioFile(it.path, it.name, it.length(), it.lastModified(), cover, folders = path, bookCoverUri = bookCover)
             }
         }
         return out

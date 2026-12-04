@@ -18,16 +18,24 @@ import java.util.concurrent.TimeUnit
 
 /** Walks a folder picked with the system folder picker (a document tree URI). */
 class SafFolderReader(private val context: Context) : FolderReader {
-    override fun audioFiles(folder: String): List<AudioFile> {
+    override fun audioFiles(folder: String, extraExtensions: Set<String>): List<AudioFile> {
         val tree = Uri.parse(folder)
         val out = mutableListOf<AudioFile>()
-        walk(tree, DocumentsContract.getTreeDocumentId(tree), emptyList(), out)
+        walk(tree, DocumentsContract.getTreeDocumentId(tree), emptyList(), null, extraExtensions, out)
         return out
     }
 
     private data class Child(val id: String, val name: String, val mime: String, val size: Long, val modified: Long)
 
-    private fun walk(tree: Uri, documentId: String, path: List<String>, out: MutableList<AudioFile>) {
+    /** [parentImage] is the book cover of the folder above, inside the picked one. */
+    private fun walk(
+        tree: Uri,
+        documentId: String,
+        path: List<String>,
+        parentImage: String?,
+        extraExtensions: Set<String>,
+        out: MutableList<AudioFile>,
+    ) {
         val children = mutableListOf<Child>()
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
         val columns = arrayOf(
@@ -44,12 +52,14 @@ class SafFolderReader(private val context: Context) : FolderReader {
             ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.id).toString() }
         val names = children.map { it.name }
         fun uriOf(child: Child) = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString()
+        val ownImage = pickBookCover(names.filter { name -> children.any { it.name == name && it.mime != Document.MIME_TYPE_DIR } })
+            ?.let { name -> uriOf(children.first { it.name == name }) }
         for (child in children) {
             if (child.mime == Document.MIME_TYPE_DIR) {
-                walk(tree, child.id, path + child.name, out)
+                walk(tree, child.id, path + child.name, ownImage, extraExtensions, out)
                 continue
             }
-            val type = mediaTypeOf(child.name, child.mime) ?: continue
+            val type = mediaTypeOf(child.name, child.mime, extraExtensions) ?: continue
             val subtitles = if (type == MediaFileType.Video) {
                 sidecarsOf(child.name, names).map { name -> uriOf(children.first { it.name == name }) }
             } else {
@@ -64,6 +74,7 @@ class SafFolderReader(private val context: Context) : FolderReader {
                 isVideo = type == MediaFileType.Video,
                 subtitles = subtitles,
                 folders = path,
+                bookCoverUri = ownImage ?: parentImage?.takeIf { path.isNotEmpty() && isPartFolder(path.last()) },
             )
         }
     }

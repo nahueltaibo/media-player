@@ -5,7 +5,9 @@ import ca.taibo.mediaplayer.model.Chapter
 /**
  * An audio or video file found in a picked folder. [coverUri] is a cover image next to it, if any.
  * A video carries the URIs of its sidecar [subtitles], and [folders] names the folders from the
- * picked one down to the file's, which can name a show and season.
+ * picked one down to the file's, which can name a show and season, or group a book's files.
+ * [bookCoverUri] is a cover or any image in the file's folder, else, for a part folder such as
+ * `Book/CD 1/`, in the folder above it, where such a book keeps its cover.
  */
 data class AudioFile(
     val uri: String,
@@ -16,11 +18,16 @@ data class AudioFile(
     val isVideo: Boolean = false,
     val subtitles: List<String> = emptyList(),
     val folders: List<String> = emptyList(),
+    val bookCoverUri: String? = null,
 )
 
 /** Lists audio files, and videos where the platform plays them, in a picked folder and its subfolders. */
 interface FolderReader {
-    fun audioFiles(folder: String): List<AudioFile>
+    /**
+     * Every audio and video file in [folder] and below. A name ending in one of [extraExtensions],
+     * such as `m4b` for audiobooks, counts as audio whatever its MIME type.
+     */
+    fun audioFiles(folder: String, extraExtensions: Set<String> = emptySet()): List<AudioFile>
 
     fun readBytes(uri: String): ByteArray?
 
@@ -83,7 +90,8 @@ internal val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "oga", 
 
 internal val coverNames = listOf("cover", "folder", "front", "album")
 
-internal fun isAudioName(name: String) = name.substringAfterLast('.', "").lowercase() in audioExtensions
+internal fun isAudioName(name: String, extraExtensions: Set<String> = emptySet()) =
+    name.substringAfterLast('.', "").lowercase().let { it in audioExtensions || it in extraExtensions }
 
 internal val videoExtensions = setOf("mp4", "mkv", "webm", "m4v", "mov", "avi")
 
@@ -92,11 +100,14 @@ internal val subtitleExtensions = setOf("srt", "vtt")
 /**
  * Whether a file is audio, video or neither. The extension decides first, because some
  * providers report `.m4a` as `video/mp4`; the [mime] type decides only for unknown extensions.
+ * [extraExtensions] count as audio too: a provider may call an `.m4b` `audio/mp4`, `video/mp4`
+ * or `application/octet-stream`.
  */
-internal fun mediaTypeOf(name: String, mime: String): MediaFileType? {
+internal fun mediaTypeOf(name: String, mime: String, extraExtensions: Set<String> = emptySet()): MediaFileType? {
     val ext = name.substringAfterLast('.', "").lowercase()
     return when {
         ext in audioExtensions -> MediaFileType.Audio
+        ext in extraExtensions -> MediaFileType.Audio
         ext in videoExtensions -> MediaFileType.Video
         ext in subtitleExtensions -> null
         mime.startsWith("audio/") -> MediaFileType.Audio
@@ -125,11 +136,18 @@ internal fun sidecarsOf(video: String, names: Collection<String>): List<String> 
 
 /** The cover image among a folder's file names, preferring cover.jpg over folder.jpg and so on. */
 internal fun pickCover(names: Collection<String>): String? = names
-    .filter { it.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+    .filter { it.substringAfterLast('.', "").lowercase() in imageExtensions }
     .map { it to coverNames.indexOf(it.substringBeforeLast('.').lowercase()) }
     .filter { it.second >= 0 }
     .minByOrNull { it.second }
     ?.first
+
+/** A book's cover among a folder's file names: the [pickCover] one, else the first image. */
+internal fun pickBookCover(names: Collection<String>): String? = pickCover(names) ?: names
+    .filter { it.substringAfterLast('.', "").lowercase() in imageExtensions }
+    .minWithOrNull(naturalOrder)
+
+private val imageExtensions = setOf("jpg", "jpeg", "png", "webp")
 
 /** "3/12" and "3" both mean 3. */
 internal fun parseNumber(value: String?): Int? = value?.trim()?.substringBefore('/')?.trim()?.toIntOrNull()

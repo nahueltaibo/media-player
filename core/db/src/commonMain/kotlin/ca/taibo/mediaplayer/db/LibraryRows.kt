@@ -80,7 +80,7 @@ internal class LibraryRows(val db: MediaDatabase) {
             BOOK -> Book(
                 id, title, subtitle,
                 if (chapters) media.chapters(id.value).executeAsList().map { Chapter(it.title, it.start_ms) } else emptyList(),
-                duration, artwork_url, overview,
+                duration, artwork_url, overview, year?.toInt(),
             )
             BOOK_PART -> BookPart(
                 id, title, requireNotNull(parent), parent_title, subtitle, number?.toInt() ?: 0, duration, artwork_url,

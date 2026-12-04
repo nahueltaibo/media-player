@@ -456,7 +456,7 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
                     EPISODE, parent = showId, parentTitle = showTitle, number = episodeNumber, season = seasonNumber,
                     duration = durationMs, genre = quality?.token(), overview = overview,
                 )
-                is Book -> row(BOOK, subtitle = author, duration = durationMs, overview = overview)
+                is Book -> row(BOOK, subtitle = author, year = year, duration = durationMs, overview = overview)
                 is BookPart -> row(
                     BOOK_PART, subtitle = author, parent = bookId, parentTitle = bookTitle, number = number, duration = durationMs,
                 )

@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.music
 
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower

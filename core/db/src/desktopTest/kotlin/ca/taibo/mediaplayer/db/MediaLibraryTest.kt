@@ -81,7 +81,7 @@ class MediaLibraryTest {
         library.upsert(show, 1)
         library.upsert(Episode(MediaId("tmdb:ep:2"), "Half Loop", show.id, 1, 2), 1)
         library.upsert(Episode(MediaId("tmdb:ep:1"), "Good News About Hell", show.id, 1, 1), 1)
-        val book = Book(MediaId("ol:dune"), "Dune", "Frank Herbert", listOf(Chapter("One", 0), Chapter("Two", 60_000)))
+        val book = Book(MediaId("ol:dune"), "Dune", "Frank Herbert", listOf(Chapter("One", 0), Chapter("Two", 60_000)), year = 1965)
         library.upsert(book, 1)
 
         assertEquals(listOf(1, 2), library.children(show.id).map { (it as Episode).episodeNumber })

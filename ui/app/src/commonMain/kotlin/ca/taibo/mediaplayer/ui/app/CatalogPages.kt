@@ -49,7 +49,7 @@ import ca.taibo.mediaplayer.engine.CatalogArtist
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.music.AlbumAvailability
-import ca.taibo.mediaplayer.music.CatalogIds
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.music.TrackAvailability
 import ca.taibo.mediaplayer.music.saveCatalogAlbum
 import ca.taibo.mediaplayer.ui.design.AppTheme

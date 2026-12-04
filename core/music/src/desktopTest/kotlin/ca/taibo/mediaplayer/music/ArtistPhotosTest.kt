@@ -13,6 +13,7 @@ import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel

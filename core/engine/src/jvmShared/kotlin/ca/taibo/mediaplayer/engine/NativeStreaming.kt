@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.engine
 
+import ca.taibo.mediaplayer.engine.catalog.ffi.BookHit as FfiBookHit
 import ca.taibo.mediaplayer.engine.catalog.ffi.Catalog
 import ca.taibo.mediaplayer.engine.catalog.ffi.CatalogAlbum as FfiCatalogAlbum
 import ca.taibo.mediaplayer.engine.catalog.ffi.CatalogAlbumDetail as FfiCatalogAlbumDetail
@@ -14,6 +15,7 @@ import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
 import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
 import ca.taibo.mediaplayer.engine.ffi.SearchMode as FfiSearchMode
+import ca.taibo.mediaplayer.engine.catalog.ffi.OpenLibrary
 import ca.taibo.mediaplayer.engine.catalog.ffi.OpenSubtitles
 import ca.taibo.mediaplayer.engine.catalog.ffi.SubtitleException as FfiSubtitleException
 import ca.taibo.mediaplayer.engine.catalog.ffi.SubtitleQuery as FfiSubtitleQuery
@@ -287,6 +289,29 @@ actual fun openMusicCatalog(cacheDir: String?): MusicCatalog = try {
 
 actual fun openVideoCatalog(apiKey: String, cacheDir: String?): VideoCatalog = try {
     NativeVideoCatalog(catalogCall { TmdbCatalog(apiKey, cacheDir) })
+} catch (e: CatalogException) {
+    throw e
+} catch (e: Throwable) {
+    throw EngineUnavailableException(e)
+}
+
+private class NativeBookCatalog(private val ol: OpenLibrary) : BookCatalog {
+    override fun search(query: String) = catalogCall { ol.search(query).map { it.toHit() } }
+
+    override fun cancelSearch() = ol.cancelSearch()
+
+    override fun lookup(title: String, author: String?) = catalogCall { ol.lookup(title, author).map { it.toHit() } }
+
+    override fun work(workId: String) = catalogCall {
+        val w = ol.work(workId)
+        BookDetail(w.workId, w.title, w.description, w.coverUrl)
+    }
+}
+
+private fun FfiBookHit.toHit() = BookHit(workId, title, author, year, coverUrl)
+
+actual fun openBookCatalog(cacheDir: String?): BookCatalog = try {
+    NativeBookCatalog(catalogCall { OpenLibrary(cacheDir) })
 } catch (e: CatalogException) {
     throw e
 } catch (e: Throwable) {

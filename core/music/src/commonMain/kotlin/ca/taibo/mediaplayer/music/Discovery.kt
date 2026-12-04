@@ -16,6 +16,7 @@ import ca.taibo.mediaplayer.engine.TorrentHit
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import kotlin.math.pow
 
 /** Totals the background checks keep, to tune the pool size, the daily caps and the track bar. */

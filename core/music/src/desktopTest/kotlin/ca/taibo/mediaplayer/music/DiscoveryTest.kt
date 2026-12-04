@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.music
 
 import ca.taibo.mediaplayer.streaming.BackgroundRun
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.streaming.FakeFiles
 import ca.taibo.mediaplayer.streaming.FakeStreaming
 import ca.taibo.mediaplayer.streaming.PlaySource

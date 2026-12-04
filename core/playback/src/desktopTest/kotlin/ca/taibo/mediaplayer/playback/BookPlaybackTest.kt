@@ -59,6 +59,16 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun aPauseBeforeThePartReportsItsPositionSavesNothing() {
+        val progress = ListenProgress(library, { clock })
+        // Resuming in the second part: the player opens it at 0 before it seeks.
+        progress.onState(at(1, 0))
+        clock += 1_000
+        assertNull(progress.onState(at(1, 0, playing = false)))
+        assertNull(library.progress(bookId))
+    }
+
+    @Test
     fun aFinishedBookCountsOnePlay() {
         val history = PlayHistory(library) { clock }
         var plays = 0

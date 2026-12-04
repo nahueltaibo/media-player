@@ -40,8 +40,9 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
 
     private fun save(state: PlayerState, target: ListenTarget): PlaybackProgress? {
         val played = state.ended || target.profile.isPlayed(target.positionMs, target.durationMs)
-        // Before the player reports a position, a save would wipe the spot it is resuming from.
-        if (!played && target.positionMs < MIN_SAVED_MS) return null
+        // Before the player reports a position, a save would wipe the spot it is resuming from. In a
+        // book that is the start of the part it opens, so the part's own position counts too.
+        if (!played && (target.positionMs < MIN_SAVED_MS || state.positionMs < MIN_SAVED_MS)) return null
         savedAt = now()
         return PlaybackProgress(if (played) 0 else target.positionMs, target.durationMs, played, now())
             .also { library.saveProgress(target.id, it) }

@@ -4,6 +4,9 @@ import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.TorrentFileInfo
 import ca.taibo.mediaplayer.engine.TorrentHit
 import ca.taibo.mediaplayer.engine.TorrentInfo
+import ca.taibo.mediaplayer.library.AudioFile
+import ca.taibo.mediaplayer.library.ChapterReader
+import ca.taibo.mediaplayer.library.FileChapters
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Chapter
@@ -13,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BookResolverTest {
@@ -130,6 +134,61 @@ class BookResolverTest {
         val book = library.item(pride.id) as Book
         assertEquals(listOf(0L, 120_000L), book.chapters.map { it.startMs })
         assertEquals(240_000L, book.durationMs)
+    }
+
+    @Test
+    fun measuredLengthsMoveTheChaptersAndSurviveAReResolve() = runBlocking {
+        engine.hits = listOf(
+            torrent("three", "Pride and Prejudice", audio(0, "P/01 One.mp3"), audio(1, "P/02 Two.mp3"), audio(2, "P/03 Three.mp3")),
+        )
+        resolver.resolve(pride)
+        val first = parts()[0].id
+        assertTrue(library.setPartDuration(first, 75_000))
+        assertFalse(library.setPartDuration(first, 75_000), "nothing changed")
+        val measured = library.item(pride.id) as Book
+        assertEquals(listOf(Chapter("One", 0), Chapter("Two", 75_000), Chapter("Three", 135_000)), measured.chapters)
+        assertEquals(195_000L, measured.durationMs)
+
+        // A rescan-style write of the part keeps the measured length, and the same torrent found again keeps it all.
+        library.upsert(parts()[0].copy(durationMs = 60_000), clock)
+        resolver.resolve(pride, force = true)
+        assertEquals(listOf(75_000L, 60_000L, 60_000L), parts().map { it.durationMs })
+        val again = library.item(pride.id) as Book
+        assertEquals(measured.chapters, again.chapters)
+        assertEquals(again.chapters.size, again.chapters.map { it.startMs }.toSet().size, "chapter starts stay unique")
+    }
+
+    @Test
+    fun aLocalPartKeepsItsScannedLength() {
+        val book = Book(ca.taibo.mediaplayer.model.MediaId("local:book:1"), "Emma", "Jane Austen")
+        val part = BookPart(ca.taibo.mediaplayer.model.MediaId("local:part:1"), "Emma", book.id, book.title, book.author, 0, 60_000)
+        library.upsert(book, 1)
+        library.upsert(part, 1)
+        assertFalse(library.setPartDuration(part.id, 61_000))
+        library.upsert(part.copy(durationMs = 62_000), 2)
+        assertEquals(62_000L, (library.item(part.id) as BookPart).durationMs, "a rescan's length wins for local parts")
+    }
+
+    @Test
+    fun aCachedM4bGetsItsOwnChapters() = runBlocking {
+        val read = mutableListOf<String>()
+        val reader = object : ChapterReader {
+            override fun read(file: AudioFile): FileChapters {
+                read += file.uri
+                return FileChapters(3_600_000, listOf(Chapter("Opening", 1_200), Chapter("", 1_800_000), Chapter("Late", 9_000_000)))
+            }
+        }
+        val withChapters = BookResolver(library, engine, sources, { clock }, reader, opening = EmptyCoroutineContext)
+        engine.hits = listOf(torrent("m4b", "Pride and Prejudice [M4B]", audio(0, "Pride and Prejudice.m4b", 9_600_000)))
+        withChapters.resolve(pride)
+        val part = parts().single()
+
+        withChapters.cached(part.id, "/cache/ol_part_OL66554W_0.m4b")
+        assertEquals(listOf("file:///cache/ol_part_OL66554W_0.m4b"), read)
+        val book = library.item(pride.id) as Book
+        assertEquals(listOf(Chapter("Opening", 0), Chapter("Chapter 2", 1_800_000)), book.chapters)
+        assertEquals(3_600_000L, (library.item(part.id) as BookPart).durationMs)
+        assertEquals(3_600_000L, book.durationMs)
     }
 
     @Test

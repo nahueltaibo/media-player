@@ -14,6 +14,7 @@ import ca.taibo.mediaplayer.engine.openSubtitleSearch
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
+import ca.taibo.mediaplayer.library.ChapterReader
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
@@ -61,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** What an app supplies to [buildAppCore]: its storage, its players and what its device can tell. */
 class Platform(
@@ -91,6 +93,8 @@ class Platform(
     val listenLog: (String) -> Unit = {},
     /** Starts the engine in a folder; tests swap it. */
     val startEngine: (dir: String, privacy: PrivacyMode) -> Streaming = ::startStreaming,
+    /** Reads a streamed M4B's own chapters once cached; null where the platform can't. */
+    val bookChapters: ChapterReader? = null,
     /** Opens Open Library with its answers kept in a folder; tests swap it. */
     val openBooks: (cacheDir: String) -> BookCatalog = { openBookCatalog(it) },
 )
@@ -198,17 +202,20 @@ fun buildAppCore(p: Platform): AppCore {
         )
     }
 
-    // The cache and the follower need each other; the follower comes second.
+    // The cache and the follower need each other; the follower comes second, as does the book resolver.
     var followerRef: StreamFollower? = null
+    var booksRef: BookResolver? = null
     // Outside the engine, so cached files stay under the limit without it. What plays is never evicted.
     val cache = MediaCache(
         library, engine, p.files, now, log = { p.log("MediaCache", it) },
         playing = { setOfNotNull(followerRef?.playingItem(), player.state.value.current?.item?.id) },
+        admitted = { id, path -> booksRef?.let { books -> scope.launch(Dispatchers.IO) { books.cached(id, path) } } },
     )
     var videoResolver: StreamingVideoResolver? = null
     val streaming = engine?.let {
         val resolver = AlbumResolver(library, engine, sources, now)
-        val bookResolver = BookResolver(library, engine, sources, now, log = p.listenLog)
+        val bookResolver = BookResolver(library, engine, sources, now, p.bookChapters, log = p.listenLog)
+        booksRef = bookResolver
         // A stall moves a TMDB video to its next torrent, a track to its album's.
         val follower = StreamFollower(
             engine, sources, cache, now,

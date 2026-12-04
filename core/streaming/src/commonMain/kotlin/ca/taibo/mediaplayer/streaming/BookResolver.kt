@@ -9,6 +9,8 @@ import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.engine.TorrentFileInfo
 import ca.taibo.mediaplayer.engine.TorrentHit
 import ca.taibo.mediaplayer.engine.TorrentInfo
+import ca.taibo.mediaplayer.library.AudioFile
+import ca.taibo.mediaplayer.library.ChapterReader
 import ca.taibo.mediaplayer.library.isPartFolder
 import ca.taibo.mediaplayer.library.naturalOrder
 import ca.taibo.mediaplayer.library.partTitleOf
@@ -47,13 +49,17 @@ sealed interface BookAvailability {
  * books, only the folder named after this one. Its files become `book_part` rows in natural order,
  * each with a length estimated from its size until the player measures it, and one chapter each.
  *
- * Moving to another torrent rewrites the parts and chapters; finding the same one again keeps them.
+ * Moving to another torrent rewrites the parts and chapters; finding the same one again keeps
+ * them, with any lengths the player measured. A book that is one file gets that file's own
+ * chapters once it is cached, through [chapters].
  */
 class BookResolver(
     private val library: MediaLibrary,
     private val streaming: Streaming,
     private val sources: SourceResolver,
     private val now: () -> Long,
+    /** Reads an M4B's own chapters; null where the platform can't. */
+    private val chapters: ChapterReader? = null,
     private val opening: CoroutineContext = Dispatchers.IO,
     private val log: (String) -> Unit = {},
 ) {
@@ -81,6 +87,32 @@ class BookResolver(
             if (known is BookAvailability.NotFound && finding != null && !due(finding)) return@withLock known
         }
         search(stored, workId)
+    }
+
+    /**
+     * Reads the chapters of a catalog book that is one file, now cached at [path], as an M4B holds
+     * them. Writing them replaces the one fallback chapter; a book of several parts keeps one
+     * chapter per part. Blocks on the file.
+     */
+    fun cached(part: MediaId, path: String) {
+        val reader = chapters ?: return
+        val stored = library.item(part) as? BookPart ?: return
+        if (CatalogIds.workId(stored.bookId) == null) return
+        val book = library.item(stored.bookId) as? Book ?: return
+        if (library.children(book.id).size != 1) return
+        val read = runCatching { reader.read(AudioFile("file://$path", path.substringAfterLast('/'), 0, 0)) }.getOrElse {
+            log("${book.id}: couldn't read the chapters of its file: ${it.message}")
+            return
+        }
+        read.durationMs?.let { library.setPartDuration(part, it) }
+        val length = read.durationMs ?: stored.durationMs ?: Long.MAX_VALUE
+        val own = read.chapters.filter { it.startMs in 0 until length }.sortedBy { it.startMs }.distinctBy { it.startMs }
+        if (own.size < 2) return
+        // The file's start belongs to its first chapter, though that is marked a little later.
+        val list = own.mapIndexed { i, c -> Chapter(c.title.trim().ifEmpty { "Chapter ${i + 1}" }, if (i == 0) 0 else c.startMs) }
+        val current = library.item(book.id) as? Book ?: return
+        library.upsert(current.copy(chapters = list), now())
+        log("${book.id}: ${list.size} chapters from its file")
     }
 
     /** Writes [book]'s row from the catalog, keeping the chapters and length it already has. */

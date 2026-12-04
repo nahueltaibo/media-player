@@ -113,14 +113,16 @@ WHERE t.kind = 'track' AND coalesce(t.parent_id, '') NOT IN (SELECT album_id FRO
 
 -- Updates in place rather than INSERT OR REPLACE, which would give the row a new rowid and
 -- leave its search entry behind. A video rescan keeps what TMDB matched: its title, year and overview.
--- A book rescan keeps a stored overview and cover when the scan has none.
+-- A book rescan keeps a stored overview and cover when the scan has none. A catalog book part keeps
+-- its stored length: the resolver's estimate until the player measures the file through setDuration.
 updateItem:
 UPDATE item SET kind = :kind, title = CASE WHEN tmdb_id IS NULL THEN :title ELSE title END,
     subtitle = :subtitle, subtitle_id = :subtitle_id, parent_id = :parent_id, parent_title = :parent_title,
     sort_title = CASE WHEN tmdb_id IS NULL THEN :sort_title ELSE sort_title END,
     number = :number, disc_number = :disc_number, season_number = :season_number,
     year = CASE WHEN tmdb_id IS NULL THEN :year ELSE year END,
-    genre = :genre, duration_ms = :duration_ms,
+    genre = :genre,
+    duration_ms = CASE WHEN :kind = 'book_part' AND id LIKE 'ol:%' THEN coalesce(duration_ms, :duration_ms) ELSE :duration_ms END,
     artwork_url = CASE WHEN :kind = 'book' THEN coalesce(:artwork_url, artwork_url) ELSE :artwork_url END,
     overview = CASE WHEN :kind IN ('movie', 'show', 'season', 'episode', 'book') THEN coalesce(:overview, overview) ELSE :overview END,
     feed_url = :feed_url, enclosure_url = :enclosure_url, published_at = :published_at
@@ -165,6 +167,10 @@ ORDER BY coalesce(disc_number, 0), coalesce(number, 0), sort_title;
 
 deleteItem:
 DELETE FROM item WHERE id = ?;
+
+-- The one way a catalog book part's stored length changes: the player measured its file.
+setDuration:
+UPDATE item SET duration_ms = :duration_ms WHERE id = :id;
 
 setArtwork:
 UPDATE item SET artwork_url = ? WHERE id = ?;

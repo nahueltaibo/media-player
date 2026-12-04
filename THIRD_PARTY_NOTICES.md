@@ -26,7 +26,6 @@ The configure flags, with Android NDK 27.1.12297006 and minSdk 26:
 Plus, per ABI:
 
 - **arm64-v8a** (`aarch64-linux-android`): `--arch=aarch64 --cpu=armv8-a`
-- **armeabi-v7a** (`armv7a-linux-androideabi`): `--arch=arm --cpu=armv7-a --extra-cflags="-march=armv7-a -mfloat-abi=softfp" --extra-ldflags=-Wl,--fix-cortex-a8`
 - **x86_64** (`x86_64-linux-android`): `--arch=x86_64 --cpu=x86-64 --disable-asm`
 
 ## Media3 FFmpeg extension

@@ -9,7 +9,7 @@ This is a rebuild. The previous plugin-based app lives on the [`legacy`](https:/
 You need JDK 17, the Android SDK (platform 37) with NDK 27.1.12297006, Rust (`rust-toolchain.toml` pins the version) and cargo-ndk. The FFmpeg audio decoder also needs `bash`, `make`, `curl`, `git` and `xz` on Linux or macOS, or Docker on Windows.
 
 ```powershell
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+rustup target add aarch64-linux-android x86_64-linux-android
 ```
 
 ```powershell

@@ -128,6 +128,7 @@ private class FakeFinder(private val renderer: FakeRenderer?, device: CastDevice
     override val kind = DeviceKind.Dlna
     override val devices = MutableStateFlow(listOf(device))
     var searching = false
+    var rescans = 0
 
     override fun startSearch() {
         searching = true
@@ -135,6 +136,10 @@ private class FakeFinder(private val renderer: FakeRenderer?, device: CastDevice
 
     override fun stopSearch() {
         searching = false
+    }
+
+    override fun rescan() {
+        rescans++
     }
 
     override suspend fun connect(device: CastDevice): Renderer = renderer ?: throw IOException("unreachable")
@@ -330,6 +335,49 @@ class CastingTest {
         assertTrue(finder.searching)
         casting.stopSearch()
         assertFalse(finder.searching)
+    }
+
+    @Test
+    fun refreshAsksTheNetworkAgain() = runTest {
+        val finder = FakeFinder(renderer, tv)
+        val casting = casting(finder)
+        casting.startSearch()
+        casting.rescan()
+        assertEquals(1, finder.rescans)
+    }
+
+    @Test
+    fun aDeviceFoundBeforeHoldsItsPlaceUntilItAnswers() = runTest {
+        val finder = FakeFinder(renderer, tv)
+        val casting = casting(finder)
+        runCurrent()
+        casting.stopSearch()
+        finder.devices.value = emptyList()
+        casting.startSearch()
+        runCurrent()
+        assertEquals(listOf(tv), casting.missing.value)
+        finder.devices.value = listOf(tv)
+        runCurrent()
+        assertEquals(emptyList(), casting.missing.value)
+    }
+
+    @Test
+    fun aDeviceThatNeverAnswersDropsOff() = runTest {
+        val finder = FakeFinder(renderer, tv)
+        val casting = casting(finder)
+        runCurrent()
+        finder.devices.value = emptyList()
+        casting.startSearch()
+        advanceTimeBy(14_000)
+        assertEquals(listOf(tv), casting.missing.value)
+        advanceTimeBy(2_000)
+        assertEquals(emptyList(), casting.missing.value)
+        casting.rescan()
+        runCurrent()
+        assertEquals(listOf(tv), casting.missing.value)
+        casting.stopSearch()
+        runCurrent()
+        assertEquals(emptyList(), casting.missing.value)
     }
 
     private val sintel = VideoMeta("Sintel", 888_000)

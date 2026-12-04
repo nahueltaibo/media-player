@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import ca.taibo.mediaplayer.cast.DeviceKind
 import ca.taibo.mediaplayer.cast.VideoCastState
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.delay
 
 /**
  * Opens the device picker; shows when playback is on another device. With [onPick] it picks for
@@ -83,6 +85,7 @@ internal fun castTarget(casting: Casting?): String? {
 private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismiss: () -> Unit) {
     val c = AppTheme.colors
     val devices by casting.devices.collectAsState()
+    val missing by casting.missing.collectAsState()
     val session by casting.session.collectAsState()
     val video by casting.videoCast.collectAsState()
     val volume by casting.volume.collectAsState()
@@ -94,6 +97,14 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
         casting.startSearch()
         onDispose { casting.stopSearch() }
     }
+    // Each Refresh restarts the wait before the hint about missing devices shows.
+    var scans by remember { mutableStateOf(0) }
+    var hint by remember { mutableStateOf(false) }
+    LaunchedEffect(scans) {
+        hint = false
+        delay(HINT_DELAY_MS)
+        hint = true
+    }
     // Why a pick was refused, such as a podcast playing.
     val notices = remember { SnackbarHostState() }
     LaunchedEffect(casting) { casting.notices.collect { notices.showSnackbar(it) } }
@@ -102,7 +113,15 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
             Modifier.fillMaxWidth().padding(horizontal = Space.screen).padding(bottom = Space.xxl),
             verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            Text("Play on", style = AppTheme.type.section, color = c.text)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Play on", style = AppTheme.type.section, color = c.text, modifier = Modifier.weight(1f))
+                IconButton(onClick = {
+                    casting.rescan()
+                    scans++
+                }) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Look for devices again", tint = c.text)
+                }
+            }
             SnackbarHost(notices)
             val here = if (forVideo) {
                 video is VideoCastState.Local || video is VideoCastState.Lost
@@ -114,7 +133,13 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
                 if (forVideo) casting.endVideo() else casting.disconnect()
             }
             val blocked = !forVideo && videoDevice != null
-            devices.forEach { device ->
+            // A device found before keeps its place, dimmed, while the search waits for it.
+            val rows = (devices.map { it to true } + missing.map { it to false }).sortedBy { it.first.name.lowercase() }
+            rows.forEach { (device, found) ->
+                if (!found) {
+                    DeviceRow(iconOf(device), device.name, "Looking for it…", selected = false, busy = true, enabled = false) {}
+                    return@forEach
+                }
                 val selected = if (forVideo) {
                     (video as? VideoCastState.Casting)?.device == device
                 } else {
@@ -136,7 +161,7 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
                     style = AppTheme.type.caption, color = c.accentInk,
                 )
             }
-            if (devices.isEmpty()) {
+            if (devices.isEmpty() && missing.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.muted)
                     Text("Looking for devices on your network…", style = AppTheme.type.caption, color = c.muted)
@@ -150,6 +175,14 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
                 (session as? CastSession.Lost)?.let {
                     Text("Couldn't keep playing on ${it.device.name}: ${it.message}", style = AppTheme.type.caption, color = c.accentInk)
                 }
+            }
+            if (hint) {
+                Text(
+                    "Don't see your device? Check that it's on and on the same network as this device, then tap Refresh. " +
+                        "Some TVs stop answering on standby until they're turned on.",
+                    style = AppTheme.type.caption,
+                    color = c.muted,
+                )
             }
             val v = volume
             // The volume follows the music's device only; a video's is the TV remote's.
@@ -227,3 +260,6 @@ private fun describe(device: CastDevice): String {
     }
     return listOfNotNull(kind, device.model).joinToString(" · ")
 }
+
+// Long enough for most devices to answer a search.
+private const val HINT_DELAY_MS = 8_000L

@@ -99,16 +99,35 @@ class GoogleCastFinder(private val context: Context, private val scope: Coroutin
         override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
     }
 
+    // Read and written on the main thread, so a stop that lands while Cast starts up wins.
+    private var searching = false
+
     override fun startSearch() {
         scope.launch(Dispatchers.Main) {
-            castContext() ?: return@launch
-            router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
-            refresh()
+            searching = true
+            scan()
         }
     }
 
+    override fun rescan() {
+        scope.launch(Dispatchers.Main) { if (searching) scan() }
+    }
+
     override fun stopSearch() {
-        scope.launch(Dispatchers.Main) { if (cast != null) router.removeCallback(callback) }
+        scope.launch(Dispatchers.Main) {
+            searching = false
+            if (cast != null) router.removeCallback(callback)
+        }
+    }
+
+    // Passive discovery can serve Play services' stale cache, which may lack a TV. An active scan
+    // queries the network now; the router ends it on its own after about 30 seconds.
+    private suspend fun scan() {
+        castContext() ?: return
+        if (!searching) return
+        router.removeCallback(callback)
+        router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+        refresh()
     }
 
     override suspend fun connect(device: CastDevice): Renderer = withContext(Dispatchers.Main) {

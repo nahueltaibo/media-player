@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -90,9 +92,48 @@ class Casting(
 
     val player: Player = ForwardingPlayer()
 
-    fun startSearch() = finders.forEach { it.startSearch() }
+    // Every device found since the app started, so a slow one can hold its place in the list.
+    private val seen = MutableStateFlow<List<CastDevice>>(emptyList())
+    private val expecting = MutableStateFlow(false)
+    private var expectJob: Job? = null
 
-    fun stopSearch() = finders.forEach { it.stopSearch() }
+    init {
+        scope.launch {
+            devices.collect { now -> seen.update { old -> old.filterNot { o -> now.any { it.sameAs(o) } } + now } }
+        }
+    }
+
+    /** Devices found before that haven't answered yet, listed for a short while after a search starts. */
+    val missing: StateFlow<List<CastDevice>> =
+        combine(devices, seen, expecting) { now, seen, expecting ->
+            if (!expecting) emptyList() else seen.filter { s -> now.none { it.sameAs(s) } }.sortedBy { it.name.lowercase() }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    fun startSearch() {
+        finders.forEach { it.startSearch() }
+        expect()
+    }
+
+    /** Asks the network again, as when the user misses a device. */
+    fun rescan() {
+        finders.forEach { it.rescan() }
+        expect()
+    }
+
+    fun stopSearch() {
+        finders.forEach { it.stopSearch() }
+        expectJob?.cancel()
+        expecting.value = false
+    }
+
+    private fun expect() {
+        expectJob?.cancel()
+        expecting.value = true
+        expectJob = scope.launch {
+            delay(EXPECT_MS)
+            expecting.value = false
+        }
+    }
 
     /** Moves playback to [device], from here or from another device. */
     fun connect(device: CastDevice) {
@@ -356,3 +397,8 @@ class Casting(
         const val SPOKEN_NOTICE = "Casting podcasts isn't supported yet"
     }
 }
+
+// How long a device found before keeps its place while a search waits for it to answer.
+private const val EXPECT_MS = 15_000L
+
+private fun CastDevice.sameAs(other: CastDevice) = kind == other.kind && id == other.id

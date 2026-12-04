@@ -13,10 +13,13 @@ import ca.taibo.mediaplayer.model.profile
  */
 data class ListenTarget(val id: MediaId, val positionMs: Long, val durationMs: Long?, val profile: PlaybackProfile)
 
-/** The [ListenTarget] of the current entry, or null when nothing is queued. */
+/**
+ * The [ListenTarget] of the current entry, or null when nothing is queued. A part in a queue that
+ * isn't one whole book has no place in its book, so it has none either: its offset isn't the book's.
+ */
 fun PlayerState.listenTarget(): ListenTarget? {
     val item: Playable = current?.item ?: return null
-    if (item is BookPart) return ListenTarget(item.bookId, bookPositionMs ?: positionMs, bookDurationMs, item.profile)
+    if (item is BookPart) return ListenTarget(item.bookId, bookPositionMs ?: return null, bookDurationMs, item.profile)
     return ListenTarget(item.id, positionMs, durationMs ?: item.durationMs, item.profile)
 }
 

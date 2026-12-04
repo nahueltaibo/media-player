@@ -59,13 +59,33 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun aPauseBeforeThePartReportsItsPositionSavesNothing() {
+    fun aPauseAtAPartsStartIsSavedAsTheBooksPlace() {
         val progress = ListenProgress(library, { clock })
-        // Resuming in the second part: the player opens it at 0 before it seeks.
         progress.onState(at(1, 0))
         clock += 1_000
-        assertNull(progress.onState(at(1, 0, playing = false)))
-        assertNull(library.progress(bookId))
+        assertEquals(20_000, progress.onState(at(1, 0, playing = false))?.positionMs)
+    }
+
+    @Test
+    fun markingTheBookFinishedWhilePlayingIsntOverwritten() {
+        val progress = ListenProgress(library, { clock })
+        progress.onState(at(0, 5_000))
+        clock += 1_000
+        library.setPlayed(bookId, true, clock)
+        clock += 10_000
+        assertNull(progress.onState(at(0, 15_000)))
+        assertNull(progress.onState(at(0, 15_500, playing = false)))
+        assertEquals(true, library.progress(bookId)?.played)
+    }
+
+    @Test
+    fun aPartInAMixedQueueSavesNothing() {
+        val song = ca.taibo.mediaplayer.model.Track(MediaId("local:track:1"), "Song", null, null, null, null)
+        val state = PlayerState(queue + QueueEntry(99, song), 1, playing = true, positionMs = 5_000, durationMs = 20_000)
+        assertNull(state.bookPositionMs)
+        assertNull(state.listenTarget())
+        val history = PlayHistory(library) { clock }
+        assertEquals(false, history.onState(state.copy(positionMs = 20_000)))
     }
 
     @Test

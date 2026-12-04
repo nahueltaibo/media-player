@@ -18,6 +18,8 @@ import kotlinx.coroutines.withContext
 class ListenProgress(private val library: MediaLibrary, private val now: () -> Long, private val everyMs: Long = 10_000) {
     private var last: PlayerState? = null
     private var savedAt = 0L
+    // When the current item started being followed: a "played" mark made after it wins over its position.
+    private var startedAt = 0L
 
     /** Feeds one state; returns what it saved, if anything. */
     fun onState(state: PlayerState): PlaybackProgress? {
@@ -29,6 +31,7 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
         if (target == null) return null
         if (before?.id != target.id) {
             savedAt = now()
+            startedAt = now()
             return null
         }
         val paused = previous.playing && !state.playing
@@ -40,9 +43,11 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
 
     private fun save(state: PlayerState, target: ListenTarget): PlaybackProgress? {
         val played = state.ended || target.profile.isPlayed(target.positionMs, target.durationMs)
-        // Before the player reports a position, a save would wipe the spot it is resuming from. In a
-        // book that is the start of the part it opens, so the part's own position counts too.
-        if (!played && (target.positionMs < MIN_SAVED_MS || state.positionMs < MIN_SAVED_MS)) return null
+        // Before the player reports a position, a save would wipe the spot it is resuming from. A book
+        // counts its place across the book, so a pause at a part's start still saves.
+        if (!played && target.positionMs < MIN_SAVED_MS) return null
+        // Marked played (Mark finished) while it was playing: the mark stays.
+        if (!played && library.progress(target.id)?.let { it.played && it.updatedAtMs >= startedAt } == true) return null
         savedAt = now()
         return PlaybackProgress(if (played) 0 else target.positionMs, target.durationMs, played, now())
             .also { library.saveProgress(target.id, it) }

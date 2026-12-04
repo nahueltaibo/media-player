@@ -220,13 +220,46 @@ class BookResolverTest {
     }
 
     @Test
-    fun titlesMatchWithoutApostrophesOrSubtitles() {
+    fun titlesMatchWithoutApostrophesOrAGenericSubtitle() {
         val hits = listOf(
             TorrentHit("J.K. Rowling - Harry Potter and the Philosophers Stone [MP3]", "a", null, null, 5, false, 0),
-            TorrentHit("Dune (Unabridged) M4B", "b", null, null, 5, false, 0),
+            TorrentHit("Jane Austen - Emma (Unabridged) M4B", "b", null, null, 5, false, 0),
         )
         assertEquals(listOf("a"), BookResolver.candidates(hits, "Harry Potter and the Philosopher's Stone").map { it.link })
-        assertEquals(listOf("b"), BookResolver.candidates(hits, "Dune: Book One of the Dune Chronicles").map { it.link })
+        assertEquals(listOf("b"), BookResolver.candidates(hits, "Emma: A Novel").map { it.link })
+    }
+
+    @Test
+    fun aSeriesSubtitleIsNeverDropped() {
+        fun hit(title: String) = TorrentHit(title, title, null, null, 5, false, 0)
+        val games = listOf(hit("Suzanne Collins - The Hunger Games (Book 1) MP3"))
+        assertTrue(BookResolver.candidates(games, "The Hunger Games: Mockingjay").isEmpty())
+        val mockingjay = hit("Suzanne Collins - The Hunger Games 3 - Mockingjay M4B")
+        assertEquals(listOf(mockingjay), BookResolver.candidates(games + mockingjay, "The Hunger Games: Mockingjay"))
+        assertTrue(BookResolver.candidates(listOf(hit("Star Wars - Lost Stars MP3")), "Star Wars: Thrawn").isEmpty())
+        assertTrue(BookResolver.candidates(listOf(hit("2001 Nights MP3")), "2001: A Space Odyssey").isEmpty())
+        // Three words of main title name one book, so its subtitle may go.
+        val long = hit("Harry Potter and the Philosophers Stone MP3")
+        assertEquals(listOf(long), BookResolver.candidates(listOf(long), "Harry Potter and the Philosopher's Stone: Book 1"))
+        // Where a release has the whole title, the main title alone isn't asked for.
+        val whole = hit("Emma A Novel MP3")
+        assertEquals(listOf(whole), BookResolver.candidates(listOf(hit("Emma MP3"), whole), "Emma: A Novel"))
+    }
+
+    @Test
+    fun aPackOfSeveralBooksInNumberedFoldersIsntOneBook() {
+        val files = listOf(audio(0, "Book 1/01.mp3"), audio(1, "Book 2/01.mp3"), audio(2, "Book 3/01.mp3"))
+        assertTrue(BookResolver.bookFiles(files, "Pride and Prejudice", "Jane Austen Complete (Pride and Prejudice, Emma, Persuasion)").isEmpty())
+        val discs = listOf(audio(0, "Disc One/01.mp3"), audio(1, "CD 2/01.mp3"))
+        assertEquals(2, BookResolver.bookFiles(discs, "Pride and Prejudice", "Pride and Prejudice").size)
+    }
+
+    @Test
+    fun theChosenTorrentStaysWhateverTheCaseOfItsHash() = runBlocking {
+        engine.torrentsByLink["magnet:up"] = TorrentInfo("ABCDEF", "Pride and Prejudice", listOf(audio(0, "01.mp3")))
+        engine.hits = listOf(TorrentHit("Pride and Prejudice MP3", "magnet:up", "abcdef", null, 5, false, 0))
+        assertEquals(BookAvailability.Found, resolver.resolve(pride))
+        assertEquals(setOf("ABCDEF"), engine.added.keys)
     }
 
     @Test

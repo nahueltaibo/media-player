@@ -145,14 +145,16 @@ class BookResolver(
         now() - finding.checkedAtMs > if (finding.searchFailed) RETRY_FAILED_MS else RETRY_MISSING_MS
 
     private suspend fun search(book: Book, workId: String): BookAvailability {
-        val title = mainTitle(book.title)
+        // Searched by the main title only where a release named that way may be the book.
+        val title = if (titleMatchers(book.title).size > 1) mainTitle(book.title) else book.title
         val queries = listOfNotNull(book.author?.let { "$it $title" }, "$title audiobook").distinct()
         val answers = queries.map { q -> blocking { runCatching { streaming.search(q, SearchMode.Books) }.getOrNull() } }
         val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.let(::interleave)
         val ranked = candidates(hits.orEmpty(), book.title)
         log("${book.id}: ${hits?.size ?: "no"} results, ${ranked.size} titled like the book")
         // Torrents already added belong to whoever added them; the rest this search tried go when it ends.
-        val before = blocking { runCatching { streaming.torrents().toSet() }.getOrDefault(emptySet()) }
+        // Hashes are compared lowercase: the engine and search results may differ in case.
+        val before = blocking { runCatching { streaming.torrents().map { it.lowercase() }.toSet() }.getOrDefault(emptySet()) }
         val tried = mutableSetOf<String>()
         var kept: String? = null
         try {
@@ -160,7 +162,7 @@ class BookResolver(
             var opens = 0
             for (batch in ranked.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
                 batch.mapNotNullTo(tried) { it.infoHash?.lowercase() }
-                val opened = coroutineScope { batch.map { c -> async { open(c.link)?.also { tried += it.infoHash } } }.awaitAll() }
+                val opened = coroutineScope { batch.map { c -> async { open(c.link)?.also { tried += it.infoHash.lowercase() } } }.awaitAll() }
                 for ((i, candidate) in batch.withIndex()) {
                     opens++
                     val info = opened[i]
@@ -173,7 +175,8 @@ class BookResolver(
                         log("${book.id}: ${info.name} holds no audio for the book")
                         continue
                     }
-                    kept = info.infoHash
+                    // Kept from here, though writing it fails: its parts may already point at it.
+                    kept = info.infoHash.lowercase()
                     write(book, workId, info, files, candidate.title)
                     log("${book.id}: streaming ${files.size} parts from ${info.name}")
                     return BookAvailability.Found
@@ -257,11 +260,34 @@ class BookResolver(
         private fun words(text: String) = text.lowercase().replace(APOSTROPHES, "").replace("&", " and ")
             .split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
 
-        /** The title without its subtitle: "Dune: Book One" is "Dune". Releases often leave the subtitle out. */
+        /** The title without its subtitle: "Emma: A Novel" is "Emma". */
         fun mainTitle(title: String): String = title.substringBefore(':').trim().ifEmpty { title }
 
-        /** The words a release must hold to be this book: the main title's, without little words like "and". */
-        private fun titleWords(title: String): Set<String> = words(mainTitle(title)).let { all -> (all - STOP_WORDS).ifEmpty { all } }
+        /** Subtitle words that say what kind of book it is, not which one. */
+        private val GENERIC_SUBTITLE = setOf(
+            "novel", "novella", "memoir", "story", "stories", "tale", "tales", "romance", "thriller", "mystery",
+            "biography", "autobiography", "history", "play", "poem", "poems", "true", "unabridged",
+        )
+
+        private fun significant(text: String): Set<String> = words(text).let { all -> (all - STOP_WORDS).ifEmpty { all } }
+
+        /**
+         * The word sets a release must hold to be this book, strictest first: the whole title's,
+         * without little words like "and". Releases often leave out a subtitle, so the main title
+         * alone follows, but only where that can't name another book: when the subtitle only says
+         * what kind of book it is ("A Novel", "A Memoir"), or the main title has three significant
+         * words or more. "The Hunger Games: Mockingjay" or "Star Wars: Thrawn" never match by their
+         * main title, and "2001: A Space Odyssey" needs all of its words.
+         */
+        fun titleMatchers(title: String): List<Set<String>> {
+            val full = significant(title)
+            val main = mainTitle(title)
+            if (main == title.trim()) return listOf(full)
+            val subtitle = words(title.substringAfter(':')) - STOP_WORDS
+            val mainWords = significant(main)
+            val relaxed = subtitle.all { it in GENERIC_SUBTITLE } || (mainWords - STOP_WORDS).size >= 3
+            return if (relaxed && mainWords != full) listOf(full, mainWords) else listOf(full)
+        }
 
         /**
          * Several searches' results as one list in the engine's order: each search's first, then
@@ -272,8 +298,9 @@ class BookResolver(
 
         /** Results titled like the book, live ones first, in the engine's order otherwise. */
         fun candidates(hits: List<TorrentHit>, title: String): List<TorrentHit> {
-            val wanted = titleWords(title)
-            val titled = hits.filter { words(it.title).containsAll(wanted) }
+            val titled = titleMatchers(title).asSequence()
+                .map { wanted -> hits.filter { words(it.title).containsAll(wanted) } }
+                .firstOrNull { it.isNotEmpty() }.orEmpty()
             val (alive, dead) = titled.partition { (it.seeders ?: 0) > 0 || it.webSeed }
             return (alive + dead).take(MAX_CANDIDATES)
         }
@@ -313,6 +340,12 @@ class BookResolver(
         ).withIndex().associate { (i, w) -> w to (i + 1).toString() }
         private val WORD = Regex("\\p{L}+")
 
+        private val SIDE = Regex("""(?i)side\s*[-_.]?\s*[a-z0-9]""")
+
+        /** A folder holding one part of a book: `CD 1`, `Disc One`, `Part Two`, `Side A`, or the torrent's top. */
+        private fun discLike(folder: String) =
+            folder.isEmpty() || isPartFolder(folder) || isPartFolder(sortKey(folder)) || SIDE.matches(folder.trim())
+
         /** A path to sort by: number words as digits, so `Disc Three` comes before `Disc Ten`. */
         private fun sortKey(path: String) = WORD.replace(path) { NUMBER_WORDS[it.value.lowercase()] ?: it.value }
 
@@ -320,8 +353,9 @@ class BookResolver(
          * The book's audio files in playing order. A torrent of one book gives them all; in a pack,
          * every file under the folder whose name holds the title, with the fewest other words:
          * "Pride and Prejudice" over "Pride and Prejudice and Zombies", its `Disc One` and `Disc
-         * Two` alike. A pack whose folders don't name the book counts when the torrent's [name]
-         * does. Empty when there is no audio, or nothing names the book.
+         * Two` alike. A torrent whose folders don't name the book counts when its [name] does and
+         * its folders are only discs or parts, as one book split up; a pack of `Book 1`, `Book 2`
+         * doesn't. Empty when there is no audio, or nothing names the book.
          */
         fun bookFiles(files: List<TorrentFileInfo>, title: String, name: String = ""): List<TorrentFileInfo> {
             val audio = files.filter { it.audio }
@@ -329,21 +363,24 @@ class BookResolver(
             val chosen = if (audio.map { bookDir(it.path) }.toSet().size == 1) {
                 audio
             } else {
-                val wanted = titleWords(title)
+                val matchers = titleMatchers(title)
                 // The folder naming the book, as its path, and how many other words its name has.
-                fun match(file: TorrentFileInfo): Pair<String, Int>? {
+                fun match(file: TorrentFileInfo, wanted: Set<String>): Pair<String, Int>? {
                     val folders = file.path.split('/').dropLast(1)
                     return folders.indices
                         .filter { words(folders[it]).containsAll(wanted) }
                         .map { i -> folders.take(i + 1).joinToString("/") to words(folders[i]).count { it !in wanted && it !in STOP_WORDS } }
                         .minByOrNull { it.second }
                 }
-                val scored = audio.mapNotNull { f -> match(f)?.let { f to it } }
-                val best = scored.minOfOrNull { it.second.second }
+                val scored = matchers.asSequence()
+                    .map { wanted -> audio.mapNotNull { f -> match(f, wanted)?.let { f to it } } }
+                    .firstOrNull { it.isNotEmpty() }
+                val best = scored?.minOf { it.second.second }
+                val discsOnly = audio.all { discLike(it.path.substringBeforeLast('/', "").substringAfterLast('/')) }
                 when {
                     // Two folders as well named are two books: the one with more files is the whole one.
-                    best != null -> scored.filter { it.second.second == best }.groupBy { it.second.first }.values.maxBy { it.size }.map { it.first }
-                    words(name).containsAll(wanted) -> audio
+                    scored != null -> scored.filter { it.second.second == best }.groupBy { it.second.first }.values.maxBy { it.size }.map { it.first }
+                    discsOnly && matchers.any { words(name).containsAll(it) } -> audio
                     else -> return emptyList()
                 }
             }

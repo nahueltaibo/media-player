@@ -83,8 +83,9 @@ internal class FakeStreaming : Streaming {
         stoppedPrefetches += infoHash to file
     }
 
+    // As the engine does, any case of a hash names the same torrent.
     override fun remove(infoHash: String) {
-        added.remove(infoHash)
+        added.keys.removeAll { it.equals(infoHash, ignoreCase = true) }
     }
 
     override fun torrents() = added.keys.toList()

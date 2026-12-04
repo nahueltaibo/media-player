@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -191,6 +192,70 @@ class BookResolverTest {
         assertEquals(listOf(Chapter("Opening", 0), Chapter("Chapter 2", 1_800_000)), book.chapters)
         assertEquals(3_600_000L, (library.item(part.id) as BookPart).durationMs)
         assertEquals(3_600_000L, book.durationMs)
+    }
+
+    @Test
+    fun aBookSplitIntoDiscFoldersKeepsEveryDiscInOrderWithTheirNames() {
+        val files = listOf(
+            audio(0, "Pride and Prejudice/Disc Two/Track 01.mp3"),
+            audio(1, "Pride and Prejudice/Disc One/Track 02.mp3"),
+            audio(2, "Pride and Prejudice/Disc Three/Track 01.mp3"),
+            audio(3, "Pride and Prejudice/Disc One/Track 01.mp3"),
+            audio(4, "Pride and Prejudice/Disc Two/Track 02.mp3"),
+        )
+        val book = BookResolver.bookFiles(files, "Pride and Prejudice")
+        assertEquals(listOf(3, 1, 0, 4, 2), book.map { it.index })
+        assertEquals(
+            listOf("Disc One · Track 01", "Disc One · Track 02", "Disc Two · Track 01", "Disc Two · Track 02", "Disc Three · Track 01"),
+            BookResolver.partTitles(book.map { it.path }),
+        )
+        assertEquals(listOf("Intro", "Chapter 1"), BookResolver.partTitles(listOf("B/CD 1/01 Intro.mp3", "B/CD 2/02 Chapter 1.mp3")))
+    }
+
+    @Test
+    fun aPackWithoutFoldersNamedForTheBookCountsWhenItsNameDoes() {
+        val files = listOf(audio(0, "Side A/01.mp3"), audio(1, "Side B/01.mp3"))
+        assertEquals(listOf(0, 1), BookResolver.bookFiles(files, "Pride and Prejudice", "Pride and Prejudice (1995 radio)").map { it.index })
+        assertTrue(BookResolver.bookFiles(files, "Pride and Prejudice", "Emma").isEmpty())
+    }
+
+    @Test
+    fun titlesMatchWithoutApostrophesOrSubtitles() {
+        val hits = listOf(
+            TorrentHit("J.K. Rowling - Harry Potter and the Philosophers Stone [MP3]", "a", null, null, 5, false, 0),
+            TorrentHit("Dune (Unabridged) M4B", "b", null, null, 5, false, 0),
+        )
+        assertEquals(listOf("a"), BookResolver.candidates(hits, "Harry Potter and the Philosopher's Stone").map { it.link })
+        assertEquals(listOf("b"), BookResolver.candidates(hits, "Dune: Book One of the Dune Chronicles").map { it.link })
+    }
+
+    @Test
+    fun theSecondSearchsBestIsTriedBeforeTheFirstsWeakest() = runBlocking {
+        val weak = (1..6).map { torrent("w$it", "Pride and Prejudice notes $it", TorrentFileInfo(0, "notes.pdf", 10, audio = false, video = false)) }
+        val best = torrent("best", "Pride and Prejudice [M4B]", audio(0, "Pride and Prejudice.m4b"))
+        engine.byQuery["Jane Austen Pride and Prejudice"] = weak
+        engine.byQuery["Pride and Prejudice audiobook"] = listOf(best)
+        assertEquals(BookAvailability.Found, resolver.resolve(pride))
+        assertEquals(setOf("best"), engine.added.keys, "the tried torrents that didn't fit are gone")
+    }
+
+    @Test
+    fun torrentsOpenedByASearchThatFailsMidwayAreRemovedButNotTheUsers() = runBlocking {
+        val users = torrent("users", "Pride and Prejudice (music)", TorrentFileInfo(0, "x.pdf", 10, audio = false, video = false))
+        engine.open("magnet:users", 1)
+        engine.hits = listOf(
+            users,
+            torrent("first", "Pride and Prejudice notes", TorrentFileInfo(0, "x.pdf", 10, audio = false, video = false)),
+            torrent("second", "Pride and Prejudice MP3", audio(0, "01.mp3")),
+        )
+        engine.onOpen = { if (it == "magnet:second") throw kotlin.coroutines.cancellation.CancellationException("left the page") }
+        assertFailsWith<kotlin.coroutines.cancellation.CancellationException> { resolver.resolve(pride) }
+        assertEquals(setOf("users"), engine.added.keys)
+        assertTrue(parts().isEmpty())
+
+        engine.onOpen = { if (it == "magnet:second") error("engine failed") }
+        assertFailsWith<IllegalStateException> { resolver.resolve(pride, force = true) }
+        assertEquals(setOf("users"), engine.added.keys)
     }
 
     @Test

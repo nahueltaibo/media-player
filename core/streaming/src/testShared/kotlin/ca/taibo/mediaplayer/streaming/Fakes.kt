@@ -28,8 +28,14 @@ internal class FakeStreaming : Streaming {
     /** Live peers per torrent; unset ones have 3 while data comes. */
     val peers = mutableMapOf<String, Int>()
 
+    /** Runs as each torrent opens, after it is added, as an engine call failing midway would. */
+    var onOpen: (String) -> Unit = {}
+
     override fun open(link: String, timeoutSecs: Int): TorrentInfo =
-        (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also { added[it.infoHash] = it }
+        (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also {
+            added[it.infoHash] = it
+            onOpen(link)
+        }
 
     override fun added(infoHash: String) = added[infoHash]
 

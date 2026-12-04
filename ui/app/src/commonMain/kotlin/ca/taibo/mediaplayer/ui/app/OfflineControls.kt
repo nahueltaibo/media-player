@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
  * [beforeKeep] runs first, off the main thread, as a catalog book's page saves the book.
  */
 @Composable
-internal fun KeepOfflineButton(key: String, services: AppServices, beforeKeep: () -> Unit = {}) {
+internal fun KeepOfflineButton(key: String, services: AppServices, beforeKeep: suspend () -> Unit = {}) {
     val keeper = services.streaming?.keeper ?: return
     val kept by remember(key) { keeper.isKept(key) }.collectAsState(false)
     val scope = rememberCoroutineScope()

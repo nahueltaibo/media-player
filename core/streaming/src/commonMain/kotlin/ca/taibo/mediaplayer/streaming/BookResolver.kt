@@ -21,6 +21,7 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -79,7 +80,7 @@ class BookResolver(
      */
     suspend fun resolve(book: Book, force: Boolean = false): BookAvailability = lock.withLock {
         val workId = requireNotNull(CatalogIds.workId(book.id)) { "${book.id} isn't an Open Library book" }
-        val stored = save(book)
+        val stored = saveLocked(book)
         if (!force) {
             val known = availability(book.id)
             if (known == BookAvailability.Found) return@withLock known
@@ -110,8 +111,10 @@ class BookResolver(
         if (own.size < 2) return
         // The file's start belongs to its first chapter, though that is marked a little later.
         val list = own.mapIndexed { i, c -> Chapter(c.title.trim().ifEmpty { "Chapter ${i + 1}" }, if (i == 0) 0 else c.startMs) }
-        val current = library.item(book.id) as? Book ?: return
-        library.upsert(current.copy(chapters = list), now())
+        library.batch {
+            val current = library.item(book.id) as? Book ?: return@batch
+            library.upsert(current.copy(chapters = list), now())
+        }
         log("${book.id}: ${list.size} chapters from its file")
     }
 
@@ -119,16 +122,22 @@ class BookResolver(
      * Writes [book]'s row from the catalog, keeping the chapters and length it already has, as
      * before keeping it offline. Books and search list it once it has parts.
      */
-    fun save(book: Book): Book {
-        val existing = library.item(book.id) as? Book
-        val merged = existing?.copy(
-            title = book.title,
-            author = book.author ?: existing.author,
-            artworkUrl = book.artworkUrl ?: existing.artworkUrl,
-            overview = book.overview ?: existing.overview,
-            year = book.year ?: existing.year,
-        ) ?: book.copy(chapters = emptyList(), durationMs = null)
-        library.upsert(merged, now())
+    suspend fun save(book: Book): Book = lock.withLock { saveLocked(book) }
+
+    // One transaction, so a measured length or chapters written meanwhile aren't written over.
+    private fun saveLocked(book: Book): Book {
+        var merged = book
+        library.batch {
+            val existing = library.item(book.id) as? Book
+            merged = existing?.copy(
+                title = book.title,
+                author = book.author ?: existing.author,
+                artworkUrl = book.artworkUrl ?: existing.artworkUrl,
+                overview = book.overview ?: existing.overview,
+                year = book.year ?: existing.year,
+            ) ?: book.copy(chapters = emptyList(), durationMs = null)
+            library.upsert(merged, now())
+        }
         return merged
     }
 
@@ -136,43 +145,55 @@ class BookResolver(
         now() - finding.checkedAtMs > if (finding.searchFailed) RETRY_FAILED_MS else RETRY_MISSING_MS
 
     private suspend fun search(book: Book, workId: String): BookAvailability {
-        val queries = listOfNotNull(book.author?.let { "$it ${book.title}" }, "${book.title} audiobook").distinct()
+        val title = mainTitle(book.title)
+        val queries = listOfNotNull(book.author?.let { "$it $title" }, "$title audiobook").distinct()
         val answers = queries.map { q -> blocking { runCatching { streaming.search(q, SearchMode.Books) }.getOrNull() } }
-        val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.flatten()?.distinctBy { it.link }
+        val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.let(::interleave)
         val ranked = candidates(hits.orEmpty(), book.title)
         log("${book.id}: ${hits?.size ?: "no"} results, ${ranked.size} titled like the book")
-        var unreachable = 0
-        var tried = 0
-        for (batch in ranked.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
-            val opened = coroutineScope { batch.map { c -> async { open(c.link) } }.awaitAll() }
-            for ((i, candidate) in batch.withIndex()) {
-                tried++
-                val info = opened[i]
-                if (info == null) {
-                    unreachable++
-                    continue
+        // Torrents already added belong to whoever added them; the rest this search tried go when it ends.
+        val before = blocking { runCatching { streaming.torrents().toSet() }.getOrDefault(emptySet()) }
+        val tried = mutableSetOf<String>()
+        var kept: String? = null
+        try {
+            var unreachable = 0
+            var opens = 0
+            for (batch in ranked.take(MAX_TRIES).chunked(PARALLEL_OPENS)) {
+                batch.mapNotNullTo(tried) { it.infoHash?.lowercase() }
+                val opened = coroutineScope { batch.map { c -> async { open(c.link)?.also { tried += it.infoHash } } }.awaitAll() }
+                for ((i, candidate) in batch.withIndex()) {
+                    opens++
+                    val info = opened[i]
+                    if (info == null) {
+                        unreachable++
+                        continue
+                    }
+                    val files = bookFiles(info.files, book.title, info.name)
+                    if (files.isEmpty()) {
+                        log("${book.id}: ${info.name} holds no audio for the book")
+                        continue
+                    }
+                    kept = info.infoHash
+                    write(book, workId, info, files, candidate.title)
+                    log("${book.id}: streaming ${files.size} parts from ${info.name}")
+                    return BookAvailability.Found
                 }
-                val files = bookFiles(info.files, book.title)
-                if (files.isEmpty()) {
-                    log("${book.id}: ${info.name} holds no audio for the book")
-                    drop(info.infoHash)
-                    continue
-                }
-                opened.drop(i + 1).filterNotNull().map { it.infoHash }.filter { it != info.infoHash }.forEach(::drop)
-                write(book, workId, info, files, candidate.title)
-                log("${book.id}: streaming ${files.size} parts from ${info.name}")
-                return BookAvailability.Found
             }
+            // A failed search, or torrents that never answered, may work soon; no fit won't.
+            val failed = hits == null || (opens > 0 && unreachable == opens)
+            library.saveFinding(book.id, Finding(found = false, infoHash = null, checkedAtMs = now(), searchFailed = failed))
+            return BookAvailability.NotFound(failed)
+        } finally {
+            // Also when cancelled or failed midway. A timed-out open may have left its torrent
+            // behind, so every candidate's known hash goes too.
+            withContext(NonCancellable) { (tried - before - setOfNotNull(kept)).forEach(::drop) }
         }
-        // A failed search, or torrents that never answered, may work soon; no fit won't.
-        val failed = hits == null || (tried > 0 && unreachable == tried)
-        library.saveFinding(book.id, Finding(found = false, infoHash = null, checkedAtMs = now(), searchFailed = failed))
-        return BookAvailability.NotFound(failed)
     }
 
     private suspend fun open(link: String): TorrentInfo? = blocking {
-        runCatching { sources.open(link, OPEN_TIMEOUT_SECS) }.getOrElse { e ->
-            if (e !is StreamException) throw e
+        try {
+            sources.open(link, OPEN_TIMEOUT_SECS)
+        } catch (_: StreamException) {
             null
         }
     }
@@ -200,9 +221,10 @@ class BookResolver(
             if (same) return@batch
             existing.forEach { library.remove(it.id) }
             val kbps = bitrateOf(release)
+            val titles = partTitles(files.map { it.path })
             val parts = files.mapIndexed { i, f ->
                 BookPart(
-                    CatalogIds.part(workId, i), partTitleOf(f.path.substringAfterLast('/')), book.id, book.title, book.author, i,
+                    CatalogIds.part(workId, i), titles[i], book.id, book.title, book.author, i,
                     estimateMs(f.sizeBytes, kbps), book.artworkUrl,
                 )
             }
@@ -229,11 +251,24 @@ class BookResolver(
         private val KBPS = Regex("""(?i)(\d{2,3})\s*k(?:bps|b/s|bit)""")
         private val STOP_WORDS = setOf("a", "an", "the", "and", "of", "in", "on", "to", "for")
 
-        private fun words(text: String) =
-            text.lowercase().replace("&", " and ").split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+        private val APOSTROPHES = Regex("['’`]")
 
-        /** The words a release must hold to be this book: the title's, without little words like "and". */
-        private fun titleWords(title: String): Set<String> = words(title).let { all -> (all - STOP_WORDS).ifEmpty { all } }
+        // "Philosopher's" and "Philosophers" are one word, as releases spell it either way.
+        private fun words(text: String) = text.lowercase().replace(APOSTROPHES, "").replace("&", " and ")
+            .split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+
+        /** The title without its subtitle: "Dune: Book One" is "Dune". Releases often leave the subtitle out. */
+        fun mainTitle(title: String): String = title.substringBefore(':').trim().ifEmpty { title }
+
+        /** The words a release must hold to be this book: the main title's, without little words like "and". */
+        private fun titleWords(title: String): Set<String> = words(mainTitle(title)).let { all -> (all - STOP_WORDS).ifEmpty { all } }
+
+        /**
+         * Several searches' results as one list in the engine's order: each search's first, then
+         * each one's second and so on, so one search's weak results don't push out another's best.
+         */
+        fun interleave(answers: List<List<TorrentHit>>): List<TorrentHit> =
+            (0 until (answers.maxOfOrNull { it.size } ?: 0)).flatMap { i -> answers.mapNotNull { it.getOrNull(i) } }.distinctBy { it.link }
 
         /** Results titled like the book, live ones first, in the engine's order otherwise. */
         fun candidates(hits: List<TorrentHit>, title: String): List<TorrentHit> {
@@ -241,6 +276,16 @@ class BookResolver(
             val titled = hits.filter { words(it.title).containsAll(wanted) }
             val (alive, dead) = titled.partition { (it.seeders ?: 0) > 0 || it.webSeed }
             return (alive + dead).take(MAX_CANDIDATES)
+        }
+
+        /**
+         * Part titles from the files' names. Where two would read the same, as `Track 01` in each
+         * disc's folder, each names its folder too: `Disc One · Track 01`.
+         */
+        fun partTitles(paths: List<String>): List<String> {
+            val titles = paths.map { partTitleOf(it.substringAfterLast('/')) }
+            if (titles.toSet().size == titles.size) return titles
+            return paths.zip(titles) { path, t -> path.substringBeforeLast('/', "").substringAfterLast('/').let { if (it.isEmpty()) t else "$it · $t" } }
         }
 
         /** The release's bitrate, as "64kbps" names it, else [DEFAULT_KBPS]. */
@@ -262,29 +307,47 @@ class BookResolver(
             return if (isPartFolder(dir.substringAfterLast('/'))) dir.substringBeforeLast('/', "") else dir
         }
 
+        private val NUMBER_WORDS = listOf(
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+            "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+        ).withIndex().associate { (i, w) -> w to (i + 1).toString() }
+        private val WORD = Regex("\\p{L}+")
+
+        /** A path to sort by: number words as digits, so `Disc Three` comes before `Disc Ten`. */
+        private fun sortKey(path: String) = WORD.replace(path) { NUMBER_WORDS[it.value.lowercase()] ?: it.value }
+
         /**
          * The book's audio files in playing order. A torrent of one book gives them all; in a pack,
-         * only the folder whose name holds the title, with the fewest other words: "Pride and
-         * Prejudice" over "Pride and Prejudice and Zombies". Empty when there is no audio, or no
-         * folder of a pack is named after the book.
+         * every file under the folder whose name holds the title, with the fewest other words:
+         * "Pride and Prejudice" over "Pride and Prejudice and Zombies", its `Disc One` and `Disc
+         * Two` alike. A pack whose folders don't name the book counts when the torrent's [name]
+         * does. Empty when there is no audio, or nothing names the book.
          */
-        fun bookFiles(files: List<TorrentFileInfo>, title: String): List<TorrentFileInfo> {
+        fun bookFiles(files: List<TorrentFileInfo>, title: String, name: String = ""): List<TorrentFileInfo> {
             val audio = files.filter { it.audio }
             if (audio.isEmpty()) return emptyList()
             val chosen = if (audio.map { bookDir(it.path) }.toSet().size == 1) {
                 audio
             } else {
                 val wanted = titleWords(title)
-                fun extra(file: TorrentFileInfo): Int? = file.path.split('/').dropLast(1)
-                    .map(::words)
-                    .filter { it.containsAll(wanted) }
-                    .minOfOrNull { folder -> folder.count { it !in wanted && it !in STOP_WORDS } }
-                val scored = audio.mapNotNull { f -> extra(f)?.let { f to it } }
-                val best = scored.minOfOrNull { it.second } ?: return emptyList()
-                // Two folders as well named are two books: the one with more files is the whole one.
-                scored.filter { it.second == best }.map { it.first }.groupBy { bookDir(it.path) }.values.maxBy { it.size }
+                // The folder naming the book, as its path, and how many other words its name has.
+                fun match(file: TorrentFileInfo): Pair<String, Int>? {
+                    val folders = file.path.split('/').dropLast(1)
+                    return folders.indices
+                        .filter { words(folders[it]).containsAll(wanted) }
+                        .map { i -> folders.take(i + 1).joinToString("/") to words(folders[i]).count { it !in wanted && it !in STOP_WORDS } }
+                        .minByOrNull { it.second }
+                }
+                val scored = audio.mapNotNull { f -> match(f)?.let { f to it } }
+                val best = scored.minOfOrNull { it.second.second }
+                when {
+                    // Two folders as well named are two books: the one with more files is the whole one.
+                    best != null -> scored.filter { it.second.second == best }.groupBy { it.second.first }.values.maxBy { it.size }.map { it.first }
+                    words(name).containsAll(wanted) -> audio
+                    else -> return emptyList()
+                }
             }
-            return chosen.sortedWith(compareBy(naturalOrder) { it.path })
+            return chosen.sortedWith(compareBy(naturalOrder) { sortKey(it.path) })
         }
     }
 }

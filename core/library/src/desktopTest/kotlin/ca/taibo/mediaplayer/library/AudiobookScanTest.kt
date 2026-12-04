@@ -21,6 +21,7 @@ class AudiobookScanTest {
     private val chaptered = mutableMapOf<String, FileChapters>()
     private val logged = mutableListOf<String>()
     private var reads = 0
+    private val unreadable = mutableSetOf<String>()
 
     private val folders = object : FolderReader {
         override fun audioFiles(folder: String, extraExtensions: Set<String>) =
@@ -32,6 +33,7 @@ class AudiobookScanTest {
     private val tags = object : TagReader {
         override fun read(file: AudioFile): AudioTags {
             reads++
+            if (file.uri in unreadable) error("can't read ${file.name}")
             return tagged[file.uri] ?: AudioTags()
         }
         override fun embeddedArtwork(file: AudioFile): ByteArray? = null
@@ -181,6 +183,21 @@ class AudiobookScanTest {
         scanner.scan()
         assertEquals(4, reads)
         assertEquals(30_000, book("dune").durationMs)
+    }
+
+    @Test
+    fun aPartThatFailedToReadIsTriedAgainNextScan() = runTest {
+        addFolder("/books", FolderKind.Listen)
+        add("/books/Dune/01.mp3", AudioTags(album = "Dune", durationMs = 20_000))
+        add("/books/Dune/02.mp3", AudioTags(album = "Dune", durationMs = 20_000))
+        unreadable += "/books/Dune/02.mp3"
+        assertEquals(1, scanner.scan().failed)
+        assertEquals(1, parts(book("dune")).size)
+        // The read error passed: the next scan reads the book again and gets both parts.
+        unreadable.clear()
+        assertEquals(0, scanner.scan().failed)
+        assertEquals(2, parts(book("dune")).size)
+        assertEquals(40_000, book("dune").durationMs)
     }
 
     @Test

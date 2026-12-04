@@ -167,6 +167,9 @@ class LibraryScanner(
     /** Reads every file of [book] and writes it whole. Returns the parts written and the files that failed. */
     private fun readBook(folder: String, book: BookGroup): Pair<Int, Int> {
         var failed = 0
+        // Files with no length: remembered, so the book isn't read again until one changes. A read
+        // error may pass, as a provider's IO can, so that file is tried again next scan.
+        val noLength = mutableListOf<AudioFile>()
         val parts = book.files.mapNotNull { file ->
             val read = runCatching {
                 val tagged = tags.read(file)
@@ -174,6 +177,7 @@ class LibraryScanner(
                 val duration = tagged.durationMs?.takeIf { it > 0 } ?: own.durationMs?.takeIf { it > 0 }
                 if (duration == null) {
                     log("Skipped ${file.name}: its length is unknown")
+                    noLength += file
                     null
                 } else {
                     PartRead(file, tagged, duration, own)
@@ -185,11 +189,9 @@ class LibraryScanner(
             if (read == null) failed++
             read
         }
-        // Remembered, so the next scan doesn't read the book again until the file changes.
-        val skipped = book.files.filter { f -> parts.none { it.file == f } }
-        if (skipped.isNotEmpty()) {
+        if (noLength.isNotEmpty()) {
             library.batch {
-                skipped.forEach {
+                noLength.forEach {
                     library.saveScannedFile(folder, ScannedFile(it.uri, it.sizeBytes, it.modifiedAtMs, MediaId(SKIPPED_PREFIX + partId(it).value)))
                 }
             }

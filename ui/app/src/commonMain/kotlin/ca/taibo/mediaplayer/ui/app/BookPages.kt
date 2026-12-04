@@ -1,0 +1,347 @@
+package ca.taibo.mediaplayer.ui.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.db.BookRow
+import ca.taibo.mediaplayer.db.PlaybackProgress
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.playback.PlayerState
+import ca.taibo.mediaplayer.playback.SleepOption
+import ca.taibo.mediaplayer.playback.SleepState
+import ca.taibo.mediaplayer.playback.SleepTimer
+import ca.taibo.mediaplayer.playback.runtime
+import ca.taibo.mediaplayer.playback.timeLeft
+import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val BOOK_COLUMNS = 3
+
+/** The Books grid: cover, title, author and how far each was listened. */
+internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator) {
+    if (books.isEmpty()) return
+    item { SectionTitle("Books") }
+    items(books.distinctBy { it.book.id }.chunked(BOOK_COLUMNS), key = { row -> "books-" + row.first().book.id.value }) { row ->
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            row.forEach { r ->
+                Box(Modifier.weight(1f)) { BookTile(r) { navigator.open(Route.Book(r.book.id, r.book.title)) } }
+            }
+            repeat(BOOK_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun BookTile(row: BookRow, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    val book = row.book
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Box {
+            Artwork(
+                book.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(8.dp),
+                fallback = null, placeholder = Icons.Filled.AutoStories,
+            )
+            val fraction = bookFraction(row.progress, book.durationMs)
+            if (row.progress?.played == true) {
+                Icon(
+                    Icons.Filled.CheckCircle, contentDescription = "Finished", tint = c.accent,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(Space.xs).size(24.dp).clip(CircleShape).background(c.bg),
+                )
+            } else if (fraction != null) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(Space.xs).size(28.dp).clip(CircleShape).background(c.bg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        progress = { fraction }, modifier = Modifier.size(22.dp), color = c.accent, trackColor = c.line, strokeWidth = 3.dp,
+                    )
+                }
+            }
+        }
+        Text(
+            book.title, style = AppTheme.type.caption, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = Space.xs),
+        )
+        book.author?.let { Text(it, style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
+}
+
+/** How far into the book [progress] is, 0..1, or null when it wasn't started. */
+private fun bookFraction(progress: PlaybackProgress?, durationMs: Long?): Float? {
+    if (progress == null || progress.played || progress.positionMs <= 0) return null
+    val total = progress.durationMs ?: durationMs ?: return null
+    return if (total > 0) (progress.positionMs.toFloat() / total).coerceIn(0f, 1f) else null
+}
+
+/** A chapter's length: up to the next chapter, or the book's end for the last. */
+internal fun chapterLength(book: Book, index: Int): Long? {
+    val start = book.chapters.getOrNull(index)?.startMs ?: return null
+    val end = book.chapters.getOrNull(index + 1)?.startMs ?: book.durationMs ?: return null
+    return (end - start).coerceAtLeast(0)
+}
+
+/** The chapter playing at [positionMs] across the book, or -1 without chapters. */
+internal fun chapterAt(book: Book, positionMs: Long): Int =
+    if (book.chapters.isEmpty()) -1 else book.chapters.indexOfLast { it.startMs <= positionMs }.coerceAtLeast(0)
+
+/** The book [state] is playing, loaded with its chapters, or null when no book is queued. */
+@Composable
+internal fun playingBook(services: AppServices, state: PlayerState): Book? {
+    val id = state.bookParts?.firstOrNull()?.bookId
+    val book by produceState<Book?>(null, id) {
+        value = id?.let { withContext(Dispatchers.Default) { services.library.item(it) as? Book } }
+    }
+    return book?.takeIf { it.id == id }
+}
+
+/**
+ * A book's page: cover, title, author, length and time left, Play or Resume, Mark finished, and
+ * its chapters with their lengths. The chapter playing is highlighted, and a tap plays from one.
+ */
+@Composable
+internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navigator, padding: PaddingValues) {
+    val c = AppTheme.colors
+    val library = services.library
+    val scope = rememberCoroutineScope()
+    val state by services.player.state.collectAsState()
+    var refresh by remember { mutableStateOf(0) }
+    val book by produceState<Book?>(null, route.id) {
+        value = withContext(Dispatchers.Default) { library.item(route.id) as? Book }
+    }
+    val queued = state.bookParts?.firstOrNull()?.bookId == route.id
+    // Stored progress while the book isn't playing; the player's own while it is.
+    val stored by produceState<PlaybackProgress?>(null, route.id, queued, state.playing, refresh) {
+        value = withContext(Dispatchers.Default) { library.progress(route.id) }
+    }
+    val shown = book
+    val position = if (queued) state.bookPositionMs ?: 0 else stored?.takeUnless { it.played }?.positionMs ?: 0
+    val played = !queued && stored?.played == true
+    val current = shown?.let { if (queued || position > 0) chapterAt(it, position) else -1 } ?: -1
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = navigator::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = c.text) }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(shown?.artworkUrl, Modifier.size(140.dp), RoundedCornerShape(10.dp), placeholder = Icons.Filled.AutoStories)
+                Column(Modifier.weight(1f).padding(start = Space.l)) {
+                    Text(shown?.title ?: route.title, style = AppTheme.type.section, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    shown?.author?.let { Text(it, style = AppTheme.type.body, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    val duration = (if (queued) state.bookDurationMs else null) ?: shown?.durationMs
+                    val length = duration?.let(::runtime)
+                    val left = when {
+                        played -> "Finished"
+                        position > 0 -> timeLeft(position, duration)
+                        else -> null
+                    }
+                    Text(
+                        listOfNotNull(length, left).joinToString(" · "), style = AppTheme.type.caption, color = c.muted,
+                        modifier = Modifier.padding(top = Space.xs),
+                    )
+                }
+            }
+        }
+        shown?.overview?.let { item { Text(it, style = AppTheme.type.body, color = c.text, modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.s)) } }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.m),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val playingThis = queued && state.playing
+                Button(onClick = {
+                    if (queued) services.player.playPause() else scope.launch { playBook(services, route.id) }
+                }) {
+                    Text(
+                        when {
+                            playingThis -> "Pause"
+                            queued || position > 0 -> "Resume"
+                            else -> "Play"
+                        },
+                    )
+                }
+                OutlinedButton(onClick = {
+                    scope.launch(Dispatchers.Default) {
+                        library.setPlayed(route.id, !played, services.now())
+                        refresh++
+                    }
+                }) { Text(if (played) "Mark unfinished" else "Mark finished") }
+            }
+        }
+        if (shown != null) {
+            item { SectionTitle("Chapters") }
+            itemsIndexed(shown.chapters, key = { i, ch -> "chapter-$i-${ch.startMs}" }) { i, chapter ->
+                ChapterRow(chapter.title, chapterLength(shown, i), highlighted = i == current) {
+                    scope.launch { playChapter(services, shown, i) }
+                }
+            }
+        }
+        item { Spacer(Modifier.padding(bottom = Space.xl)) }
+    }
+}
+
+@Composable
+internal fun ChapterRow(title: String, lengthMs: Long?, highlighted: Boolean, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.screen, vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title, style = AppTheme.type.title, color = if (highlighted) c.accentInk else c.text, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        lengthMs?.let { Text(runtime(it), style = AppTheme.type.caption, color = c.muted, modifier = Modifier.padding(start = Space.s)) }
+    }
+}
+
+/** The playing book's chapters; a tap plays from one. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChaptersSheet(book: Book, current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    val c = AppTheme.colors
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
+        Text("Chapters", style = AppTheme.type.section, color = c.text, modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.s))
+        LazyColumn {
+            itemsIndexed(book.chapters, key = { i, ch -> "sheet-$i-${ch.startMs}" }) { i, chapter ->
+                ChapterRow(chapter.title, chapterLength(book, i), highlighted = i == current) { onPick(i) }
+            }
+            item { Spacer(Modifier.padding(bottom = Space.xl)) }
+        }
+    }
+}
+
+/**
+ * The sleep timer button: the time left while one is set, and a sheet of choices for what plays.
+ * [chapterLeftMs] is the time left in the book's chapter, shown for End of chapter.
+ */
+@Composable
+internal fun SleepTimerChip(timer: SleepTimer, state: PlayerState, book: Book?, chapterLeftMs: Long?) {
+    val set by timer.state.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    AssistChip(
+        onClick = { open = true },
+        label = { Text(sleepLabel(set, chapterLeftMs, timer)) },
+        leadingIcon = { Icon(Icons.Filled.Bedtime, contentDescription = null) },
+    )
+    if (open) {
+        SleepTimerSheet(
+            SleepOption.choicesFor(state), set,
+            onPick = {
+                open = false
+                timer.set(it, book?.chapters.orEmpty())
+            },
+            onCancel = {
+                open = false
+                timer.cancel()
+            },
+            onDismiss = { open = false },
+        )
+    }
+}
+
+@Composable
+private fun sleepLabel(set: SleepState?, chapterLeftMs: Long?, timer: SleepTimer): String {
+    if (set == null) return "Sleep timer"
+    val endsAt = set.endsAtMs
+    if (endsAt != null) {
+        var left by remember(endsAt) { mutableStateOf(timer.remainingMs() ?: 0L) }
+        LaunchedEffect(endsAt) {
+            while (true) {
+                left = timer.remainingMs() ?: 0L
+                delay(1_000)
+            }
+        }
+        return formatTime(left)
+    }
+    return when (set.option) {
+        SleepOption.EndOfChapter -> chapterLeftMs?.let { "Chapter end · ${formatTime(it)}" } ?: set.option.label
+        else -> set.option.label
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerSheet(
+    choices: List<SleepOption>,
+    set: SleepState?,
+    onPick: (SleepOption) -> Unit,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = AppTheme.colors
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
+        Text("Sleep timer", style = AppTheme.type.section, color = c.text, modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.s))
+        choices.forEach { option ->
+            Text(
+                option.label,
+                style = AppTheme.type.title,
+                color = if (set?.option == option) c.accentInk else c.text,
+                modifier = Modifier.fillMaxWidth().clickable { onPick(option) }.padding(horizontal = Space.screen, vertical = Space.m),
+            )
+        }
+        if (set != null) {
+            Text(
+                "Turn off",
+                style = AppTheme.type.title,
+                color = c.muted,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onCancel).padding(horizontal = Space.screen, vertical = Space.m),
+            )
+        }
+        Spacer(Modifier.padding(bottom = Space.xl))
+    }
+}

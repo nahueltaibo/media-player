@@ -48,6 +48,9 @@ sealed interface Route {
     /** A podcast's page. [hit] is set when it came from search or Trending and may not be in the library yet. */
     data class Podcast(val id: MediaId, val title: String, val hit: PodcastHit? = null) : Route
 
+    /** A book's page, with its chapters. */
+    data class Book(val id: MediaId, val title: String) : Route
+
     /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
     data object Diagnostics : Route
 }

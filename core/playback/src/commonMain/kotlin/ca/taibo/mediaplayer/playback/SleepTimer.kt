@@ -86,6 +86,9 @@ class SleepTimer(
 
     fun cancel() = cancel(quiet = false)
 
+    /** The time left on a timed option, by the timer's clock; null for the others or when none is set. */
+    fun remainingMs(): Long? = _state.value?.endsAtMs?.let { (it - now()).coerceAtLeast(0) }
+
     private fun cancel(quiet: Boolean) {
         val was = _state.value
         job?.cancel()

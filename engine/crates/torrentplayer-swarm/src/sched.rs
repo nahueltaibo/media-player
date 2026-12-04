@@ -2064,9 +2064,9 @@ mod tests {
             },
         );
         s.want_range(0, s.meta.total_len);
-        s.tick(Instant::now(), true);
-        seed(&mut s, 1);
         let now = Instant::now();
+        s.tick(now, true);
+        seed(&mut s, 1);
         assert_eq!(
             s.fill(1, now).len(),
             32,
@@ -2106,7 +2106,8 @@ mod tests {
             },
         );
         s.want_range(0, s.meta.total_len);
-        s.tick(Instant::now(), true);
+        let t0 = Instant::now();
+        s.tick(t0, true);
         for key in 1..=40 {
             seed(&mut s, key);
         }
@@ -2123,7 +2124,7 @@ mod tests {
         );
         // A measured peer bursting at 4 MiB/s still gets only its share.
         s.peers.get_mut(&1).unwrap().rate.add(4 * MIB);
-        s.tick(Instant::now() + Duration::from_secs(1), false);
+        s.tick(t0 + Duration::from_secs(1), false);
         assert_eq!(
             s.target_queue(&s.peers[&1]),
             4,

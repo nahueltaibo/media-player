@@ -261,8 +261,16 @@ internal fun CatalogBookPage(route: Route.CatalogBook, services: AppServices, na
     val hit = route.hit
     val id = CatalogIds.book(hit.workId)
     val stored by remember(id) { services.library.itemFlow(id) }.collectAsState(null)
-    val hasParts by produceState(false, stored) { value = withContext(Dispatchers.IO) { services.library.children(id).isNotEmpty() } }
-    if (hasParts) return BookPage(Route.Book(id, hit.title), services, navigator, padding)
+    // Unknown until the library answers: a book that has parts is the library's page, without a flash of this one.
+    val hasParts by produceState<Boolean?>(null, stored) { value = withContext(Dispatchers.IO) { services.library.children(id).isNotEmpty() } }
+    when (hasParts) {
+        null -> return LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+            item { PageBar(hit.title, navigator) }
+            item { Spinner() }
+        }
+        true -> return BookPage(Route.Book(id, hit.title), services, navigator, padding)
+        false -> Unit
+    }
 
     val browse = remember(services) { BookBrowse(services.library) { services.openLibrary } }
     val detail by produceState<BookDetail?>(null, hit.workId) {

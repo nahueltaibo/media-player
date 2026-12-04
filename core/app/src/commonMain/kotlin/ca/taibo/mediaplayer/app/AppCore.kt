@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlin.jvm.Synchronized
 import kotlinx.coroutines.launch
 
 /** What an app supplies to [buildAppCore]: its storage, its players and what its device can tell. */
@@ -158,7 +159,7 @@ class AppCore(
     val casting: Casting,
     val sources: SourceResolver,
     val tmdb: TmdbAccess,
-    /** Open Library, opened on first use; null when the engine library didn't load. */
+    /** Open Library, opened on first use, which may block; null while it can't open. */
     val books: () -> BookCatalog?,
     val sleepTimer: SleepTimer,
     /** Null when the engine didn't load: the catalog and streaming stay hidden. */
@@ -170,6 +171,22 @@ class AppCore(
     val now: () -> Long,
 )
 
+/**
+ * Opens a client on first use and keeps it. A failure, as when the engine library couldn't load,
+ * gives null and is tried again on a use [retryMs] later, not on every use.
+ */
+internal class Reopening<T : Any>(private val now: () -> Long, private val retryMs: Long = 60_000, private val open: () -> T) {
+    private var value: T? = null
+    private var failedAt: Long? = null
+
+    @Synchronized
+    fun get(): T? {
+        value?.let { return it }
+        failedAt?.let { if (now() - it < retryMs) return null }
+        return runCatching(open).onFailure { failedAt = now() }.getOrNull()?.also { value = it }
+    }
+}
+
 /** Builds the services in the one order that works and starts their background work. */
 fun buildAppCore(p: Platform): AppCore {
     val library = p.library
@@ -179,8 +196,7 @@ fun buildAppCore(p: Platform): AppCore {
     val tmdb = TmdbAccess(p.secrets, p.tmdbKey) { openVideoCatalog(it, p.catalogDir) }
     VideoMatcher(library, tmdb::catalog, now, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
     // Open Library needs no key, so local books get its covers and descriptions by default.
-    val books by lazy { runCatching { p.openBooks(p.catalogDir) }.getOrNull() }
-    val bookCatalog = { books }
+    val bookCatalog = Reopening(now) { p.openBooks(p.catalogDir) }::get
     BookMatcher(library, bookCatalog, now).follow(scope)
     val started = runCatching { p.startEngine(p.engineDir, privacy.mode()) }
     val engine = started.getOrNull()

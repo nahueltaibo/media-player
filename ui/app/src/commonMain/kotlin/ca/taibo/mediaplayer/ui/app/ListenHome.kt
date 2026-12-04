@@ -49,6 +49,7 @@ import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.streaming.BookBrowse
 import ca.taibo.mediaplayer.streaming.BookResults
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.EmptyState
@@ -76,7 +77,8 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
     val scope = rememberCoroutineScope()
     var folderMessage by remember { mutableStateOf<String?>(null) }
     val browse = remember(services) { BookBrowse(library) { services.openLibrary } }
-    val catalogOn = remember(services) { services.openLibrary != null }
+    // Opening Open Library can block, so it is asked off the main thread.
+    val catalogOn by produceState(false, services) { value = withContext(Dispatchers.IO) { services.openLibrary != null } }
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     // Searches a moment after typing stops, so each key press doesn't ask Open Library.
@@ -85,9 +87,12 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
         submitted = query.trim()
         if (submitted.isEmpty()) withContext(Dispatchers.IO) { browse.cancel() }
     }
-    // Searched again as books come and go, so a scan's new book shows up in the results. Open
-    // Library answers those repeats from its cache.
-    val search by produceState<BookSearch?>(null, submitted, books) {
+    // Open Library is asked once per search; the library's part is searched again as books come
+    // and go (a scan's new book, a progress save), keeping the catalog's results on screen.
+    val localFound by produceState<List<Book>?>(null, submitted, books) {
+        value = if (submitted.isEmpty()) null else withContext(Dispatchers.IO) { browse.local(submitted) }
+    }
+    val search by produceState<BookSearch?>(null, submitted) {
         if (submitted.isEmpty()) {
             value = null
             return@produceState
@@ -120,7 +125,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             item { BookSearchBox(query, catalogOn, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
         }
         if (submitted.isNotEmpty()) {
-            search?.takeIf { it.query == submitted }?.let { bookResults(it, loaded, navigator) } ?: item { LoadingRow("Searching…") }
+            search?.takeIf { it.query == submitted }?.let { bookResults(it, localFound, loaded, navigator) } ?: item { LoadingRow("Searching…") }
             return@LazyColumn
         }
         if (loaded.isEmpty()) {
@@ -160,24 +165,26 @@ internal fun SectionTitle(title: String) {
 private data class BookSearch(val query: String, val load: Load<BookResults>)
 
 /** The library's books in the grid, then Open Library's as rows, with its progress or why it's missing. */
-private fun LazyListScope.bookResults(search: BookSearch, books: List<BookRow>, navigator: Navigator) {
+private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>?, books: List<BookRow>, navigator: Navigator) {
     when (val load = search.load) {
         Load.Loading -> item { LoadingRow("Searching…") }
         is Load.Failed -> item { MessageRow(load.message) }
         is Load.Done -> {
             val found = load.value
             val rows = books.associateBy { it.book.id }
-            val local = found.local.map { rows[it.id] ?: BookRow(it, null) }
+            val local = (localFound ?: found.local).map { rows[it.id] ?: BookRow(it, null) }
+            val listed = local.map { it.book.id }.toSet()
+            val catalog = found.catalog.filter { CatalogIds.book(it.workId) !in listed }
             booksGrid(local, navigator)
-            if (found.catalog.isNotEmpty()) {
+            if (catalog.isNotEmpty()) {
                 item { SectionTitle("From Open Library") }
-                items(found.catalog, key = { "ol-" + it.workId }) { hit ->
+                items(catalog, key = { "ol-" + it.workId }) { hit ->
                     CatalogBookRow(hit) { navigator.open(Route.CatalogBook(hit)) }
                 }
             }
             if (found.pending) item { LoadingRow("Searching Open Library…") }
             found.catalogError?.let { item { MessageRow("Showing your books only. $it") } }
-            if (local.isEmpty() && found.catalog.isEmpty() && !found.pending && found.catalogError == null) {
+            if (local.isEmpty() && catalog.isEmpty() && !found.pending && found.catalogError == null) {
                 item { MessageRow("No books found for \"${search.query}\".") }
             }
         }

@@ -69,6 +69,24 @@ class AppCoreTest {
     }
 
     @Test
+    fun a_client_that_failed_to_open_is_tried_again_later_not_on_every_use() {
+        var clock = 0L
+        var attempts = 0
+        val opener = Reopening({ clock }, retryMs = 1_000) {
+            attempts++
+            if (attempts == 1) throw IllegalStateException("no library") else "client"
+        }
+        assertNull(opener.get())
+        clock += 500
+        assertNull(opener.get())
+        assertEquals(1, attempts)
+        clock += 600
+        assertEquals("client", opener.get())
+        assertEquals("client", opener.get())
+        assertEquals(2, attempts)
+    }
+
+    @Test
     fun a_platform_without_video_gets_no_video_services() {
         assertNull(buildAppCore(platform(UnavailablePlayer())).video)
     }

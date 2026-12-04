@@ -37,7 +37,7 @@ class BookBrowse(
      * Fails with [CatalogSupersededException] when a newer search or [cancel] replaced this one.
      */
     fun search(query: String): Flow<BookResults> = flow {
-        val local = library.search(query, setOf(MediaKind.Audiobook)).filterIsInstance<Book>()
+        val local = local(query)
         val books = catalog()
         if (books == null) {
             emit(BookResults(local))
@@ -58,6 +58,9 @@ class BookBrowse(
         val listed = local.map { it.id }.toSet()
         emit(BookResults(local, hits.filter { CatalogIds.book(it.workId) !in listed }.distinctBy { it.workId }))
     }
+
+    /** The library's books matching [query], without asking Open Library. */
+    fun local(query: String): List<Book> = library.search(query, setOf(MediaKind.Audiobook)).filterIsInstance<Book>()
 
     /** Drops a search still waiting for Open Library, as when the search box is cleared. */
     fun cancel() {

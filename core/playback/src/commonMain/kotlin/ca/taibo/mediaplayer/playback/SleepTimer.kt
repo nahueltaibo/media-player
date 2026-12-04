@@ -133,7 +133,7 @@ class SleepTimer(
                 if (!pauseAtEndArmed) {
                     player.pauseAtEndOfItem(true)
                     pauseAtEndArmed = true
-                    log("sleep timer pauses at the end of part ${s.index} for chapter $target")
+                    log("sleep timer pauses at the end of part ${s.index + 1} for chapter ${target + 1}")
                 }
                 val index = s.index
                 // The player pauses itself at the end of the item, staying there or loaded paused at the next.

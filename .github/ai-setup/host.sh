@@ -49,7 +49,7 @@ fi
 # rust-toolchain.toml picks the channel. The Android targets aren't in it, so add them to that channel.
 channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$(dirname "$0")/../../engine/rust-toolchain.toml")"
 rustup toolchain install "$channel" --profile minimal -c rustfmt -c clippy \
-    -t aarch64-linux-android -t armv7-linux-androideabi -t x86_64-linux-android >&2
+    -t aarch64-linux-android -t x86_64-linux-android >&2
 command -v cargo-ndk >/dev/null || cargo +"$channel" install cargo-ndk --locked >&2
 
 cat <<EOF

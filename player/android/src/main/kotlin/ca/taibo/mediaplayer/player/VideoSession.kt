@@ -94,6 +94,9 @@ class VideoSession(
     private val _player = MutableStateFlow<ExoPlayer?>(null)
     private val trackPicks = VideoTrackPicks(library)
 
+    // One at a time, so saves land in order and a video opening reads the latest.
+    private val picksIo = Dispatchers.IO.limitedParallelism(1)
+
     /** The ExoPlayer a video surface shows, while a video is open. */
     val player: StateFlow<Media3?> = _player.asStateFlow()
 
@@ -160,14 +163,16 @@ class VideoSession(
         autoAudio = true
         autoText = true
         subtitleJob = scope.launch {
-            torrentSubtitles(item.id).catch { e -> Log.w("VideoSession", "Torrent subtitles failed: $e") }
+            torrentSubtitles(item.id).catch { e -> Log.w(TAG, "Torrent subtitles failed: $e") }
                 .collect { addStreamed(item, it) }
         }
         playJob = scope.launch {
             stopMusic()
             val started = SystemClock.elapsedRealtime()
             val (file, subtitles) = playableSources(item)
-            preference = withContext(Dispatchers.IO) { trackPicks.preferenceFor(item) }
+            preference = withContext(picksIo) {
+                runCatching { trackPicks.preferenceFor(item) }.onFailure { Log.w(TAG, "Track picks unreadable: $it") }.getOrNull()
+            } ?: TrackPreference()
             release()
             this@VideoSession.item = item
             error = null
@@ -508,10 +513,7 @@ class VideoSession(
         if (showsPreferred(audioLanguage(), preferred.language)) selectText(preferred.id)
     }
 
-    /**
-     * Shows the saved pick's audio and subtitle languages among the tracks just listed. True when
-     * it chose the text track, which then wins over [pending], the one a reload was to keep.
-     */
+    /** Shows the saved pick's languages among the tracks just listed. True when it chose the text track, over [pending]. */
     private fun applyPick(pending: String?): Boolean {
         val exo = _player.value ?: return false
         val audio = options(C.TRACK_TYPE_AUDIO)
@@ -564,7 +566,7 @@ class VideoSession(
     // Saves a pick the user made, off the main thread.
     private fun savePick(save: VideoTrackPicks.(Playable) -> Unit) {
         val item = item ?: return
-        scope.launch(Dispatchers.IO) { trackPicks.save(item) }
+        scope.launch(picksIo) { runCatching { trackPicks.save(item) }.onFailure { Log.w(TAG, "Track pick not saved: $it") } }
     }
 
     private fun userPickedAudio(language: String?) {

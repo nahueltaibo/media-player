@@ -1,22 +1,22 @@
 package ca.taibo.mediaplayer.engine
 
-import ca.taibo.mediaplayer.engine.ffi.Catalog
-import ca.taibo.mediaplayer.engine.ffi.CatalogAlbum as FfiCatalogAlbum
-import ca.taibo.mediaplayer.engine.ffi.CatalogAlbumDetail as FfiCatalogAlbumDetail
-import ca.taibo.mediaplayer.engine.ffi.CatalogArtist as FfiCatalogArtist
-import ca.taibo.mediaplayer.engine.ffi.CatalogException as FfiCatalogException
-import ca.taibo.mediaplayer.engine.ffi.CastMember as FfiCastMember
-import ca.taibo.mediaplayer.engine.ffi.TmdbCatalog
-import ca.taibo.mediaplayer.engine.ffi.VideoHit as FfiVideoHit
-import ca.taibo.mediaplayer.engine.ffi.VideoKind as FfiVideoKind
-import ca.taibo.mediaplayer.engine.ffi.ListenBrainz
+import ca.taibo.mediaplayer.engine.catalog.ffi.Catalog
+import ca.taibo.mediaplayer.engine.catalog.ffi.CatalogAlbum as FfiCatalogAlbum
+import ca.taibo.mediaplayer.engine.catalog.ffi.CatalogAlbumDetail as FfiCatalogAlbumDetail
+import ca.taibo.mediaplayer.engine.catalog.ffi.CatalogArtist as FfiCatalogArtist
+import ca.taibo.mediaplayer.engine.catalog.ffi.CatalogException as FfiCatalogException
+import ca.taibo.mediaplayer.engine.catalog.ffi.CastMember as FfiCastMember
+import ca.taibo.mediaplayer.engine.catalog.ffi.TmdbCatalog
+import ca.taibo.mediaplayer.engine.catalog.ffi.VideoHit as FfiVideoHit
+import ca.taibo.mediaplayer.engine.catalog.ffi.VideoKind as FfiVideoKind
+import ca.taibo.mediaplayer.engine.catalog.ffi.ListenBrainz
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
 import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
-import ca.taibo.mediaplayer.engine.ffi.OpenSubtitles
-import ca.taibo.mediaplayer.engine.ffi.SubtitleException as FfiSubtitleException
-import ca.taibo.mediaplayer.engine.ffi.SubtitleQuery as FfiSubtitleQuery
-import ca.taibo.mediaplayer.engine.ffi.opensubtitlesHash
+import ca.taibo.mediaplayer.engine.catalog.ffi.OpenSubtitles
+import ca.taibo.mediaplayer.engine.catalog.ffi.SubtitleException as FfiSubtitleException
+import ca.taibo.mediaplayer.engine.catalog.ffi.SubtitleQuery as FfiSubtitleQuery
+import ca.taibo.mediaplayer.engine.catalog.ffi.opensubtitlesHash
 import ca.taibo.mediaplayer.engine.ffi.Streamer
 import ca.taibo.mediaplayer.engine.ffi.checkWireguard as ffiCheckWireguard
 import ca.taibo.mediaplayer.engine.ffi.SubtitleStream as FfiSubtitleStream
@@ -24,8 +24,8 @@ import ca.taibo.mediaplayer.engine.ffi.TorrentFile
 import ca.taibo.mediaplayer.engine.ffi.TorrentSubtitle as FfiTorrentSubtitle
 import ca.taibo.mediaplayer.engine.ffi.TorrentSummary
 import ca.taibo.mediaplayer.engine.ffi.UploadPolicy as FfiUploadPolicy
-import ca.taibo.mediaplayer.engine.ffi.WebCatalog
-import ca.taibo.mediaplayer.engine.ffi.WebSource
+import ca.taibo.mediaplayer.engine.catalog.ffi.WebCatalog
+import ca.taibo.mediaplayer.engine.catalog.ffi.WebSource
 import ca.taibo.mediaplayer.engine.ffi.matchTrackFiles
 
 private class NativeStreaming(val streamer: Streamer) : Streaming {

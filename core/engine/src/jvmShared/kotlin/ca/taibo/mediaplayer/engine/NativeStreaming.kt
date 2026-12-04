@@ -13,6 +13,7 @@ import ca.taibo.mediaplayer.engine.catalog.ffi.ListenBrainz
 import ca.taibo.mediaplayer.engine.ffi.StreamException as FfiStreamException
 import ca.taibo.mediaplayer.engine.ffi.NetworkHealth as FfiNetworkHealth
 import ca.taibo.mediaplayer.engine.ffi.NetworkSetup
+import ca.taibo.mediaplayer.engine.ffi.SearchMode as FfiSearchMode
 import ca.taibo.mediaplayer.engine.catalog.ffi.OpenSubtitles
 import ca.taibo.mediaplayer.engine.catalog.ffi.SubtitleException as FfiSubtitleException
 import ca.taibo.mediaplayer.engine.catalog.ffi.SubtitleQuery as FfiSubtitleQuery
@@ -93,8 +94,8 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
         ),
     )
 
-    override fun search(query: String, music: Boolean) = call {
-        streamer.search(query, music).map {
+    override fun search(query: String, mode: SearchMode) = call {
+        streamer.search(query, mode.toFfi()).map {
             TorrentHit(
                 it.title, it.link, it.infoHash, it.sizeBytes?.toLong(), it.seeders?.toInt(), it.webSeed, it.score,
             )
@@ -121,6 +122,12 @@ private class NativeStreaming(val streamer: Streamer) : Streaming {
         infoHash, name,
         files.map { TorrentFileInfo(it.index.toInt(), it.path, it.sizeBytes.toLong(), it.audio, it.video) },
     )
+}
+
+private fun SearchMode.toFfi() = when (this) {
+    SearchMode.Video -> FfiSearchMode.VIDEO
+    SearchMode.Music -> FfiSearchMode.MUSIC
+    SearchMode.Books -> FfiSearchMode.BOOKS
 }
 
 internal fun FfiTorrentSubtitle.toSubtitle() = TorrentSubtitle(index.toInt(), path, language, forced, sdh)

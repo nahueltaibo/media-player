@@ -1,7 +1,7 @@
 //! Calls the real catalog, search services and swarm. Run with `cargo test -- --ignored`.
 
 use mediaplayer_catalog::{Catalog, TmdbCatalog, VideoKind, WebCatalog, WebSource};
-use mediaplayer_ffi::{AudioOutput, NetworkSetup, Streamer};
+use mediaplayer_ffi::{AudioOutput, NetworkSetup, SearchMode, Streamer};
 
 #[test]
 #[ignore = "needs the network"]
@@ -34,7 +34,7 @@ fn streams_a_public_domain_album() {
     )
     .unwrap();
     let hits = streamer
-        .search("Glenn Miller Moonlight Serenade".into(), true)
+        .search("Glenn Miller Moonlight Serenade".into(), SearchMode::Music)
         .unwrap();
     println!("{} hits", hits.len());
     for h in hits.iter().take(5) {
@@ -252,7 +252,7 @@ fn a_video_search_answers_within_seconds() {
         "The Lighthouse Keeper 1911",
     ] {
         let started = std::time::Instant::now();
-        let hits = streamer.search(query.into(), false).unwrap();
+        let hits = streamer.search(query.into(), SearchMode::Video).unwrap();
         let took = started.elapsed();
         println!("{query}: {} hits in {} ms", hits.len(), took.as_millis());
         assert!(took.as_secs() < 11, "{query} took {took:?}");

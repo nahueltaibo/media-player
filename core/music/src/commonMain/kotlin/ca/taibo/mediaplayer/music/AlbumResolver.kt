@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.music
 
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.streaming.BackgroundRun
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -345,7 +346,7 @@ class AlbumResolver(
         val queries = listOfNotNull(listOfNotNull(album.artistName, album.title).joinToString(" "), album.artistName).distinct()
         val answers = queries.map { q ->
             run?.let { it.searches++ }
-            blocking { runCatching { streaming.search(q, music = true) }.getOrNull() }
+            blocking { runCatching { streaming.search(q, SearchMode.Music) }.getOrNull() }
         }
         val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.flatten()?.distinctBy { it.link }
         val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }

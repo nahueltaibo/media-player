@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.music
 
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -28,7 +29,7 @@ class LiveResolverTest {
         var found = false
         val first = albums.firstOrNull()?.let { library.saveCatalogAlbum(catalog.album(it.id), 0).first }
         if (first != null) {
-            val hits = runCatching { engine.search("${first.artistName} ${first.title}", music = true) }
+            val hits = runCatching { engine.search("${first.artistName} ${first.title}", SearchMode.Music) }
             println("search: ${hits.exceptionOrNull()?.message ?: "${hits.getOrThrow().size} hits"}")
             for (hit in resolver.candidates(hits.getOrElse { emptyList() }, first)) {
                 val opened = runCatching { engine.open(hit.link, 45) }

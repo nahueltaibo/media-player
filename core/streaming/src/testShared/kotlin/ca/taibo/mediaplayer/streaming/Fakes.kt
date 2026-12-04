@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer.streaming
 import ca.taibo.mediaplayer.engine.NetworkHealth
 import ca.taibo.mediaplayer.engine.NetworkRules
 import ca.taibo.mediaplayer.engine.PrivacyMode
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.engine.SubtitleStream
@@ -110,10 +111,12 @@ internal class FakeStreaming : Streaming {
     /** Answers by query where set; [hits] answers the rest. */
     val byQuery = mutableMapOf<String, List<TorrentHit>>()
     val queries = mutableListOf<String>()
+    val modes = mutableListOf<SearchMode>()
 
-    override fun search(query: String, music: Boolean): List<TorrentHit> {
+    override fun search(query: String, mode: SearchMode): List<TorrentHit> {
         searches++
         queries += query
+        modes += mode
         onSearch()
         if (searchFails) throw StreamException("search down")
         return byQuery[query] ?: hits

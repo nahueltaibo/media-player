@@ -33,6 +33,9 @@ data class TorrentHit(
     val score: Int,
 )
 
+/** What a torrent search looks for: [Music] and [Books] search audio and rank for albums or audiobooks. */
+enum class SearchMode { Video, Music, Books }
+
 /** When the app serves torrent pieces to other peers. */
 enum class UploadPolicy { Off, WhilePlaying, Always }
 
@@ -141,7 +144,7 @@ interface Streaming {
 
     fun networkHealth(): NetworkHealth
 
-    fun search(query: String, music: Boolean): List<TorrentHit>
+    fun search(query: String, mode: SearchMode): List<TorrentHit>
 
     /** Files whose names match [title], best first, as indexes. */
     fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int>

@@ -47,6 +47,8 @@ class AppServices(
     val background get() = core.scope
     val video get() = core.video
 
+    val actions = LibraryActions(library, background, now)
+
     /** Starts books from where they stopped, at their own speed. */
     val books = BookPlayer(library, player)
 }

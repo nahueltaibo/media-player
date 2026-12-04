@@ -158,8 +158,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
 @Composable
 private fun LikeButton(services: AppServices, entry: QueueEntry) {
     val liked by remember(entry.item.id) { services.library.isLiked(entry.item.id) }.collectAsState(false)
-    val scope = rememberCoroutineScope()
-    IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.setLiked(entry.item.id, !liked, services.now()) } }) {
+    IconButton(onClick = { services.actions.setLiked(entry.item.id, !liked) }) {
         Icon(
             if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = if (liked) "Remove from Liked" else "Like",

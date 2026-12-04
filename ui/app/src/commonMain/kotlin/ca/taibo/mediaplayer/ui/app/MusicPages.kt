@@ -40,7 +40,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +54,6 @@ import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /** The big title at the top of a tab's first page, with Settings beside it. */
 @Composable
@@ -305,14 +302,13 @@ private fun PlaylistsPage(services: AppServices, navigator: Navigator, padding: 
 @Composable
 private fun NewPlaylistDialog(services: AppServices, onDone: () -> Unit) {
     var name by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text("New playlist") },
         text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
         confirmButton = {
             TextButton(enabled = name.isNotBlank(), onClick = {
-                scope.launch(Dispatchers.Default) { services.library.createPlaylist(name.trim(), services.now()) }
+                services.actions.createPlaylist(name)
                 onDone()
             }) { Text("Create") }
         },
@@ -324,7 +320,6 @@ private fun NewPlaylistDialog(services: AppServices, onDone: () -> Unit) {
 private fun PlaylistPage(route: Route.Playlist, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val tracks by remember(route) { services.library.playlistTracks(route.id) }.collectAsState(emptyList())
     val playable by remember(route) { services.library.playlistTracks(route.id, playableOnly = true) }.collectAsState(null)
-    val scope = rememberCoroutineScope()
     val key = OfflineKey.playlist(route.id)
     SongsPage(
         route.name, tracks, services, navigator, padding, empty = "Add songs from their ⋮ menu.", playable = playable,
@@ -332,7 +327,7 @@ private fun PlaylistPage(route: Route.Playlist, services: AppServices, navigator
     ) {
         if (tracks.isNotEmpty()) KeepOfflineButton(key, services)
         IconButton(onClick = {
-            scope.launch(Dispatchers.Default) { services.library.deletePlaylist(route.id) }
+            services.actions.deletePlaylist(route.id)
             navigator.back()
         }) { Icon(Icons.Filled.Delete, contentDescription = "Delete playlist", tint = AppTheme.colors.muted) }
     }

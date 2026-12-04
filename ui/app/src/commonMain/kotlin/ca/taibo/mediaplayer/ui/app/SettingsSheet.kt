@@ -112,7 +112,7 @@ internal fun SettingsSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = { scope.launch(Dispatchers.Default) { services.library.removeFolder(folder.uri) } }) {
+                        IconButton(onClick = { services.actions.removeFolder(folder.uri) }) {
                             Icon(Icons.Filled.Close, contentDescription = "Remove folder", tint = c.muted)
                         }
                     }

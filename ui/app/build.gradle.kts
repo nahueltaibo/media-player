@@ -32,5 +32,9 @@ kotlin {
         getByName("desktopMain").dependencies {
             implementation(libs.coil.network)
         }
+        getByName("desktopTest").dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.coroutines.test)
+        }
     }
 }

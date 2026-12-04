@@ -276,7 +276,6 @@ private fun LazyListScope.videoShelf(
 @Composable
 internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
-    val scope = rememberCoroutineScope()
     val style = CardStyle.Wide
     Column(
         Modifier.width(style.width).clip(RoundedCornerShape(8.dp)).combinedClickable(
@@ -288,7 +287,7 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
                 }
             },
             onLongClick = {
-                if (item is Playable) scope.launch { toggleWatched(item, saved, services) }
+                if (item is Playable) services.actions.setPlayed(listOf(item.id), saved?.played != true)
             },
         ),
     ) {
@@ -337,9 +336,6 @@ private fun cardLine(item: CatalogItem, saved: PlaybackProgress?): String? {
         else -> null
     }
 }
-
-internal suspend fun toggleWatched(item: Playable, saved: PlaybackProgress?, services: AppServices) =
-    withContext(Dispatchers.Default) { services.library.setPlayed(item.id, saved?.played != true, services.now()) }
 
 @Composable
 internal fun rememberWatchBrowse(services: AppServices): WatchBrowse =

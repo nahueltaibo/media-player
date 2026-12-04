@@ -38,10 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
-import ca.taibo.mediaplayer.engine.SeasonDetail
 import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaSource
@@ -63,9 +60,6 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.model.VideoQuality
-import ca.taibo.mediaplayer.playback.missingEpisodes
-import ca.taibo.mediaplayer.playback.nextToWatch
-import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.playback.runtime
 import ca.taibo.mediaplayer.video.EpisodeEntry
 import ca.taibo.mediaplayer.video.LibraryVideoResolver
@@ -73,15 +67,11 @@ import ca.taibo.mediaplayer.streaming.TmdbIds
 import ca.taibo.mediaplayer.video.VideoAvailability
 import ca.taibo.mediaplayer.video.VideoResolver
 import ca.taibo.mediaplayer.streaming.VideoTarget
-import ca.taibo.mediaplayer.video.WatchBrowse
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A movie's or a show's page. */
@@ -102,7 +92,6 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
     val movie = remember(route) { library.item(route.id) as? Movie }
     val sources = remember(route) { library.sources(route.id) }
     val progress by remember { library.videoProgress() }.collectAsState(emptyMap())
-    val scope = rememberCoroutineScope()
     val c = AppTheme.colors
     val availability = movie?.let { availabilityOf(VideoTarget(it.tmdbId, it), rememberVideoResolver(services)) }
     LazyColumn(contentPadding = padding) {
@@ -123,7 +112,7 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
                     resumeMs = saved?.takeIf { !it.played && it.positionMs > 0 }?.positionMs,
                     onPlay = { navigator.playVideo(movie, it) },
                 )
-                OutlinedButton(onClick = { scope.launch { toggleWatched(movie, saved, services) } }) {
+                OutlinedButton(onClick = { services.actions.setPlayed(listOf(movie.id), saved?.played != true) }) {
                     if (saved?.played == true) Icon(Icons.Filled.Check, contentDescription = null)
                     Text(if (saved?.played == true) "Watched" else "Mark watched")
                 }
@@ -169,28 +158,21 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
     val episodes by remember(show?.id) { show?.let { library.episodesOf(it.id) } ?: flowOf(emptyList()) }.collectAsState(emptyList())
     val progress by remember { library.videoProgress() }.collectAsState(emptyMap())
     var picked by rememberSaveable(show?.id, tmdbId) { mutableStateOf<Int?>(null) }
-    val scope = rememberCoroutineScope()
     val c = AppTheme.colors
-    val next = nextToWatch(episodes, progress)
-    val numbers = WatchBrowse.seasonNumbers(seasons.map { it.number } + episodes.map { it.seasonNumber }, detail)
-    // Opens on the season of the episode Play would start.
-    val season = picked ?: next?.episode?.seasonNumber ?: (numbers.firstOrNull { it > 0 } ?: numbers.firstOrNull())
-    val inSeason = episodes.filter { it.seasonNumber == season }
-    // Loaded seasons stay, so going back to one neither reloads it nor reshuffles its rows.
-    val seasonLoads = remember(tmdbId) { mutableStateMapOf<Int, Load<SeasonDetail>>() }
-    val listed = detail?.seasons?.firstOrNull { it.number == season }
-    LaunchedEffect(detail?.id, season) {
-        if (detail == null || listed == null || seasonLoads[listed.number] is Load.Done) return@LaunchedEffect
-        val n = listed.number
-        seasonLoads[n] = Load.Loading
-        seasonLoads[n] = withContext(Dispatchers.IO) {
-            runCatching<Load<SeasonDetail>> { Load.Done(browse.season(detail.id, n)) }
-                .getOrElse { Load.Failed(it.message ?: "TMDB can't be reached.") }
-        }
+    val view = remember(seasons, episodes, progress, detail, picked) {
+        ShowView(seasons.map { it.number }, episodes, progress, detail, picked)
     }
-    val seasonLoad = listed?.let { seasonLoads[it.number] ?: Load.Loading }
+    val next = view.next
+    val season = view.season
+    val inSeason = view.inSeason
+    val listed = view.listed
+    val seasonLoads = remember(tmdbId) { SeasonLoads { id, n -> withContext(Dispatchers.IO) { browse.season(id, n) } } }
+    LaunchedEffect(detail?.id, season) {
+        if (detail != null && listed != null) seasonLoads.load(detail.id, listed.number)
+    }
+    val seasonLoad = listed?.let { seasonLoads[it.number] }
     val seasonDetail = (seasonLoad as? Load.Done)?.value
-    val rows = WatchBrowse.seasonEntries(inSeason, seasonDetail)
+    val rows = view.rows(seasonDetail)
     val title = show?.title ?: detail?.title.orEmpty()
     val year = show?.year ?: detail?.year
     LazyColumn(contentPadding = padding) {
@@ -199,13 +181,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
         item {
             Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(year?.let { "$title ($it)" } ?: title, style = AppTheme.type.display, color = c.text)
-                val total = detail?.seasons?.filter { it.number > 0 }?.sumOf { it.episodeCount } ?: episodes.size
-                val counts = listOfNotNull(
-                    plural(numbers.count { it > 0 }.takeIf { it > 0 } ?: numbers.size, "season"),
-                    plural(total, "episode"),
-                    "${episodes.size} on this device".takeIf { detail != null && episodes.isNotEmpty() },
-                )
-                Text(counts.joinToString(" · "), style = AppTheme.type.body, color = c.muted)
+                Text(view.counts, style = AppTheme.type.body, color = c.muted)
                 About(
                     show?.overview ?: detail?.overview,
                     show?.cast?.ifEmpty { null } ?: detail?.cast?.map { it.name }.orEmpty(),
@@ -222,14 +198,14 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
         if (season != null) {
             item {
                 SeasonBar(
-                    numbers, season, if (seasonDetail == null) maxOf(rows.size, listed?.episodeCount ?: 0) else rows.size,
-                    gaps = if (seasonDetail == null) missingEpisodes(inSeason.map { it.episodeNumber }) else emptyList(),
-                    allWatched = inSeason.isNotEmpty() && inSeason.all { progress[it.id]?.played == true },
+                    view.numbers, season, view.episodeCount(seasonDetail),
+                    gaps = view.gaps(seasonDetail),
+                    allWatched = view.allWatched,
                     onPick = { picked = it },
                     onMarkAll = if (inSeason.isEmpty()) {
                         null
                     } else {
-                        { watched -> scope.launch(Dispatchers.Default) { inSeason.forEach { library.setPlayed(it.id, watched, services.now()) } } }
+                        { watched -> services.actions.setPlayed(inSeason.map { it.id }, watched) }
                     },
                 )
             }
@@ -279,7 +255,7 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
                         d.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.body, color = c.muted) }
                         About(d.overview, d.cast.map { it.name }, d.genres)
                         AvailabilityBadge(availability)
-                        if (resolver.streams) StreamPlayButtons(stream) { TmdbIds.movieItem(d) }
+                        if (resolver.streams) StreamPlayButtons(stream, services) { TmdbIds.movieItem(d) }
                     }
                 }
                 // Room below the last button, so it clears the tabs once scrolled to the end.
@@ -357,19 +333,16 @@ private fun SeasonBar(
 
 private fun seasonName(n: Int) = if (n == 0) "Specials" else "Season $n"
 
-private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
-
 /** Frame, number and title, length, a progress bar, and a check when watched. Long-press toggles watched. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgress?, target: VideoTarget, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
     val availability = availabilityOf(target, rememberVideoResolver(services))
-    val scope = rememberCoroutineScope()
     Row(
         Modifier.fillMaxWidth().combinedClickable(
             onClick = { navigator.playVideo(episode, saved?.takeIf { !it.played }?.positionMs ?: 0) },
-            onLongClick = { scope.launch { toggleWatched(episode, saved, services) } },
+            onLongClick = { services.actions.setPlayed(listOf(episode.id), saved?.played != true) },
         ).padding(horizontal = Space.screen, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.m),
@@ -432,75 +405,23 @@ private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, showTitle:
             }
         }
     }
-    StreamVersions(stream)
-}
-
-/** Where Play stands for a video that streams: finding a source, its answer, and the version sheet. */
-@Stable
-internal class StreamPlay(
-    val target: VideoTarget,
-    val resolver: VideoResolver,
-    val services: AppServices,
-    private val navigator: Navigator,
-    private val scope: CoroutineScope,
-) {
-    var finding by mutableStateOf(false)
-        private set
-
-    /** True when the last Play found nothing, for the badge when the resolver saved no answer. */
-    var failed by mutableStateOf(false)
-        private set
-
-    /** Bumped when a source may have changed, so the badge and versions are read again. */
-    var revision by mutableStateOf(0)
-    var resumeMs by mutableStateOf<Long?>(null)
-    var hasVersions by mutableStateOf(false)
-    var versionsOpen by mutableStateOf(false)
-
-    // Only this video's own rows re-read their state as its player opens and closes.
-    val playing: Boolean get() = navigator.video?.id?.let { it == TmdbIds.idOf(target) } == true
-
-    /** Finds a source, searching if none is known, then plays [item] from [startMs]; else says it's not available. */
-    fun play(startMs: Long, item: () -> Playable) {
-        if (finding) return
-        scope.launch {
-            finding = true
-            val found = try {
-                withContext(Dispatchers.IO) { resolver.resolve(target) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            } finally {
-                finding = false
-            }
-            val plays = found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
-            failed = !plays
-            revision++
-            if (plays) navigator.playVideo(item(), startMs)
-        }
-    }
-
-    /** The badge: what the resolver knows, else Not available after a Play that found nothing. */
-    fun badge(known: VideoAvailability?) = known ?: VideoAvailability.NotFound.takeIf { failed }
+    StreamVersions(stream, services)
 }
 
 @Composable
 internal fun rememberStreamPlay(target: VideoTarget, resolver: VideoResolver, services: AppServices, navigator: Navigator): StreamPlay {
     val scope = rememberCoroutineScope()
-    val stream = remember(target, resolver) { StreamPlay(target, resolver, services, navigator, scope) }
-    // Read again as the player closes, so Resume offers where it stopped.
-    LaunchedEffect(stream, stream.playing, stream.revision) {
-        val id = TmdbIds.idOf(target) ?: return@LaunchedEffect
-        stream.resumeMs = withContext(Dispatchers.IO) { VideoProgress.resumePoint(services.library.progress(id)) }
-        stream.hasVersions = withContext(Dispatchers.IO) { resolver.versions(target).isNotEmpty() }
+    val stream = remember(target, resolver) {
+        StreamPlay(target, resolver, services.library, scope, { navigator.video?.id }, navigator::playVideo)
     }
+    // Read again as the player closes, so Resume offers where it stopped.
+    LaunchedEffect(stream, stream.playing, stream.revision) { stream.refresh() }
     return stream
 }
 
 /** Play or Resume for a video that streams, with Choose another version once a source is known. */
 @Composable
-private fun StreamPlayButtons(stream: StreamPlay, item: () -> Playable) {
+private fun StreamPlayButtons(stream: StreamPlay, services: AppServices, item: () -> Playable) {
     val c = AppTheme.colors
     if (stream.finding) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
@@ -516,13 +437,13 @@ private fun StreamPlayButtons(stream: StreamPlay, item: () -> Playable) {
             Text("Choose another version", modifier = Modifier.padding(start = Space.xs))
         }
     }
-    StreamVersions(stream)
+    StreamVersions(stream, services)
 }
 
 @Composable
-private fun StreamVersions(stream: StreamPlay) {
+private fun StreamVersions(stream: StreamPlay, services: AppServices) {
     if (!stream.versionsOpen) return
-    VideoVersionSheet(stream.target, stream.resolver, stream.services, onChanged = { stream.revision++ }, onDismiss = { stream.versionsOpen = false })
+    VideoVersionSheet(stream.target, stream.resolver, services, onChanged = { stream.revision++ }, onDismiss = { stream.versionsOpen = false })
 }
 
 @Composable

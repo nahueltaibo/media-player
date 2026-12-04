@@ -2,7 +2,7 @@
 
 One app for music, video, podcasts and audiobooks, shared with family as a sideloaded APK. It plays from your folders or streams from torrents, and torrents stay out of sight: you browse artists, shows and books, and the second play comes from the local cache.
 
-This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M1 is in: pick music folders and the app reads them into artists, albums, genres and playlists, then plays them in the background with lock-screen controls. Streaming is in too: search an artist in the MusicBrainz catalog, open an album, and press Play to stream it from a torrent. Finished songs stay in the cache, so the next play works offline, and Keep offline downloads a whole album or playlist. Watch plays local video: add a folder with movies or shows, and their names, seasons and episodes come from the file names. Videos play full screen with resume, audio and subtitle tracks, and speeds. Listen has podcasts: search iTunes or add a feed by its address, subscribe, and play episodes at their own speed with 15 s and 30 s skips. They resume where you stopped and download for offline play.
+This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M1 is in: pick music folders and the app reads them into artists, albums, genres and playlists, then plays them in the background with lock-screen controls. Streaming is in too: search an artist in the MusicBrainz catalog, open an album, and press Play to stream it from a torrent. Finished songs stay in the cache, so the next play works offline, and Keep offline downloads a whole album or playlist. Watch plays local video: add a folder with movies or shows, and their names, seasons and episodes come from the file names. Videos play full screen with resume, audio and subtitle tracks, and speeds. Listen has podcasts: search iTunes or add a feed by its address, subscribe, and play episodes at their own speed with 15 s and 30 s skips. They resume where you stopped and download for offline play. Listen has your audiobooks too: add an audiobook folder, and each book plays by chapter, at its own speed, with a sleep timer.
 
 ## Build and run
 
@@ -65,7 +65,7 @@ graph TD
 - **`engine/`** is the Rust streaming engine, moved here from torrentplayer with its history. Its docs are in [`engine/docs`](engine/docs).
 - **`mediaplayer-ffi`** is the only crate the app links. Everything it exports becomes Kotlin through UniFFI, generated at build time from the compiled library.
 - **`buildSrc/RustTasks.kt`** holds the Gradle tasks that run Cargo, cargo-ndk and the binding generator.
-- **Scanning** reads tags only from files that are new or changed since the last scan. Each folder is a music or a watch folder and gives only that kind's files; a folder can't be, hold or sit inside another one. Videos get a still and their quality from the file, and sidecar subtitles beside them become choices in the player. Android reads folders through the system picker, so the app needs no storage permission.
+- **Scanning** reads tags only from files that are new or changed since the last scan. Each folder is a music, a watch or an audiobook folder and gives only that kind's files; a folder can't be, hold or sit inside another one. Only audiobook folders read `.m4b` files. Videos get a still and their quality from the file, and sidecar subtitles beside them become choices in the player. Android reads folders through the system picker, so the app needs no storage permission.
 - **Streaming** finds an album's torrent by searching the Internet Archive and public indexes, then matches each track to a file by title or track number. It measures a few seconds of download before choosing, and moves to the next torrent if a stream stalls; Choose another version on the album page lets you pick one. Songs stream through a loopback HTTP server, and the next two in the queue download ahead.
 - **The cache** holds finished songs up to the limit in Settings (5 GB by default) and evicts the least recently played first. Kept albums and playlists and downloaded episodes are never evicted.
 - **Podcasts** come from RSS feeds, read by the engine's `podcast_catalog.rs` without the torrent engine. Search uses iTunes; the Trending row uses Podcast Index and needs its key and secret (`PODCASTINDEX_API_KEY` and `PODCASTINDEX_API_SECRET` in the environment or `local.properties`, or saved in Settings › Listen). Android plays an episode straight from its enclosure over https; desktop downloads it first.
@@ -89,4 +89,24 @@ The app has three tabs in its bottom bar, on Android and desktop:
 
 - **Music** holds your folders and streamed albums: artists, albums, genres and playlists.
 - **Watch** holds your local movies and shows, plus what's trending this week.
-- **Listen** holds your podcasts: search, new episodes, Continue listening and trending shows. Audiobooks come later.
+- **Listen** holds your podcasts and audiobooks: search, Continue listening, your books, new episodes and trending shows.
+
+## Audiobook folders
+
+Add one in Settings with **Add audiobook folder**. The scanner groups its files into books:
+
+```mermaid
+graph TD
+    F[Audiobook folder] --> A["Dune.m4b<br/>one book"]
+    F --> B["Emma/01.mp3, 02.mp3 … 10.mp3<br/>one book, in number order"]
+    F --> C["Herbert/Messiah/CD 1, CD 2<br/>one book by Herbert, CD 1 then CD 2"]
+```
+
+- Files in one folder are one book, ordered `1, 2, 10`. Pick a single book's folder and you get that book.
+- A folder holding only part folders (`CD 1`, `Disc 2`, `Part 3`) is one book, its own files first.
+- Loose files beside book folders are one book each, such as a lone `.m4b`.
+- The title is the album tag most parts share, else the folder or file name without tags like `[MP3 64kbps]`. The author is the album artist or artist tag, else the folder above, for `Author/Title/` layouts.
+- The cover is the first file's embedded picture, else `cover`, `folder`, `front` or any image in the book's folder, or the folder above a part folder.
+- Chapters come from M4B `chpl` and MP3 `CHAP` tags (Android reads both; desktop reads MP3 chapters and plays an M4B as one). A file without them is one chapter.
+- A book's id comes from its folder, so renaming or moving the folder makes a new book and loses its progress.
+- Several books' files mixed in one folder become one book; give each book its own folder.

@@ -32,6 +32,7 @@ import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.SleepTimer
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
@@ -170,6 +171,7 @@ fun main() {
         downloads = downloads,
         // The audio output plays files and torrents, not web addresses.
         downloadBeforePlay = true,
+        sleepTimer = SleepTimer(player, scope, System::currentTimeMillis),
     )
     application {
         Window(

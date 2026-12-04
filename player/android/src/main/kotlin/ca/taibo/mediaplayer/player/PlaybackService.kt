@@ -22,6 +22,11 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.Chapter
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.playback.ListenSettings
 import ca.taibo.mediaplayer.streaming.needsInsecureConnection
 import com.google.common.collect.ImmutableList
@@ -31,6 +36,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +58,10 @@ class PlaybackService : MediaLibraryService() {
     // The Listen settings' skip silence switch, read once and then kept by the app's commands.
     @Volatile
     private var skipSilence = false
+
+    // For the Listen log: each queued book's chapters, loaded once, and the chapter last logged.
+    private val bookChapters = java.util.concurrent.ConcurrentHashMap<MediaId, List<Chapter>>()
+    private var loggedChapter: Pair<MediaId, Int>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -76,6 +87,7 @@ class PlaybackService : MediaLibraryService() {
         exo = player
         session = MediaLibrarySession.Builder(this, player, Browsing(LibraryTree(host.library, host.queueItems), host))
             .build()
+        watchChapters(host)
         scope.launch {
             skipSilence = ListenSettings(host.library).skipSilence
             withContext(Dispatchers.Main) { player.currentMediaItem?.let { apply(it, host) } }
@@ -93,6 +105,13 @@ class PlaybackService : MediaLibraryService() {
                 mediaItem?.let { apply(it, host) }
                 if (applied?.speech == true) {
                     ListenLog.log("play ${mediaItem?.mediaMetadata?.title} url=${mediaItem?.localConfiguration?.uri} at ${player.currentPosition} speed=${player.playbackParameters.speed}")
+                }
+                val part = mediaItem?.let { host.queueItems.entry(it.mediaId)?.item as? BookPart }
+                if (part != null) {
+                    ListenLog.log(
+                        "part ${part.number + 1}/${player.mediaItemCount} \"${part.title}\" of ${part.bookId} at ${player.currentPosition} " +
+                            "speed=${player.playbackParameters.speed}",
+                    )
                 }
             }
 
@@ -130,6 +149,41 @@ class PlaybackService : MediaLibraryService() {
                 if (applied?.speech == true && state == Player.STATE_ENDED) ListenLog.log("ended at ${player.currentPosition}")
             }
         })
+    }
+
+    // Chapters change inside a part, where no player event says so: checked on each tick.
+    private fun watchChapters(host: LibraryHost) {
+        if (!ListenLog.enabled) return
+        scope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(CHAPTER_TICK_MS)
+                logChapter(host)
+            }
+        }
+    }
+
+    private fun logChapter(host: LibraryHost) {
+        val player = exo ?: return
+        val items = (0 until player.mediaItemCount).map { host.queueItems.entry(player.getMediaItemAt(it).mediaId)?.item }
+        val parts = items.filterIsInstance<BookPart>().takeIf { it.isNotEmpty() && it.size == items.size } ?: run {
+            loggedChapter = null
+            return
+        }
+        val book = parts.first().bookId
+        val chapters = bookChapters[book] ?: run {
+            // Read off the main thread; the next tick logs.
+            scope.launch { bookChapters[book] = (host.library.item(book) as? Book)?.chapters.orEmpty() }
+            return
+        }
+        val timeline = BookTimeline(parts.map { it.durationMs ?: 0 }, chapters)
+        val position = timeline.bookPosition(player.currentMediaItemIndex, player.currentPosition)
+        val chapter = timeline.chapterAt(position)
+        if (chapter < 0 || loggedChapter == book to chapter) return
+        loggedChapter = book to chapter
+        ListenLog.log(
+            "chapter ${chapter + 1}/${chapters.size} \"${chapters[chapter].title}\" at book $position " +
+                "(part ${player.currentMediaItemIndex + 1} at ${player.currentPosition}) playing=${player.isPlaying}",
+        )
     }
 
     private fun attributes(speech: Boolean): AudioAttributes = AudioAttributes.Builder()
@@ -325,6 +379,7 @@ private fun <T> List<T>.page(page: Int, size: Int): ImmutableList<T> =
 private const val STREAM_READ_TIMEOUT_MS = 60_000
 private const val SKIP_BACK_MS = 15_000L
 private const val SKIP_FORWARD_MS = 30_000L
+private const val CHAPTER_TICK_MS = 250L
 
 /** Turns skip silence on or off; its argument is [EXTRA_SKIP_SILENCE]. */
 internal const val COMMAND_SKIP_SILENCE = "ca.taibo.mediaplayer.SKIP_SILENCE"

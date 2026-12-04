@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
             podcasts = app.podcasts,
             podcastIndex = app.podcastIndex,
             downloads = app.downloads,
+            sleepTimer = app.sleepTimer,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }

@@ -1,0 +1,130 @@
+package ca.taibo.mediaplayer.playback
+
+import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.Chapter
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.PodcastEpisode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SleepTimerTest {
+    private val player = FakePlayer()
+    private val logged = mutableListOf<String>()
+    private val bookId = MediaId("local:book:1")
+    // Three 20 s parts; the second holds two chapters, the first ending mid-part.
+    private val chapters = listOf(Chapter("One", 0), Chapter("Two A", 20_000), Chapter("Two B", 30_000), Chapter("Three", 40_000))
+    private val queue = (0..2).map { QueueEntry(10L + it, BookPart(MediaId("local:part:$it"), "P$it", bookId, "Book", null, it, 20_000)) }
+
+    private fun at(part: Int, ms: Long, playing: Boolean = true, speed: Float = 1f) =
+        PlayerState(queue, part, playing = playing, positionMs = ms, durationMs = 20_000, speed = speed)
+
+    private fun TestScope.timer() = SleepTimer(player, backgroundScope, { testScheduler.currentTime }, { logged += it })
+
+    @Test
+    fun aTimedOptionPausesWhenItRunsOut() = runTest {
+        val timer = timer()
+        player.mutable.value = at(0, 0)
+        timer.set(SleepOption.Minutes(5))
+        assertEquals(SleepState(SleepOption.Minutes(5), 300_000), timer.state.value)
+        advanceTimeBy(299_999)
+        assertTrue(player.calls.isEmpty())
+        advanceTimeBy(2)
+        assertEquals(listOf("pause"), player.calls)
+        assertNull(timer.state.value)
+        assertEquals("sleep timer paused (5 min) at 0", logged.last())
+    }
+
+    @Test
+    fun aPausedBookIsntStartedAgain() = runTest {
+        val timer = timer()
+        player.mutable.value = at(0, 0, playing = false)
+        timer.set(SleepOption.Minutes(5))
+        advanceTimeBy(300_001)
+        assertTrue(player.calls.isEmpty())
+        assertNull(timer.state.value)
+    }
+
+    @Test
+    fun theEndOfAChapterMidPartIsWaitedOutAtTheSpeed() = runTest {
+        val timer = timer()
+        // 2 s into the second part, chapter Two A ends 8 s of book later: 4 s at 2x.
+        player.mutable.value = at(1, 2_000, speed = 2f)
+        timer.set(SleepOption.EndOfChapter, chapters)
+        runCurrent()
+        advanceTimeBy(3_000)
+        assertTrue(player.calls.isEmpty())
+        player.mutable.value = at(1, 9_900, speed = 2f)
+        advanceTimeBy(1_001)
+        assertEquals(listOf("pause"), player.calls)
+        assertNull(timer.state.value)
+    }
+
+    @Test
+    fun theEndOfAChapterAtAPartsEndPausesThroughThePlayer() = runTest {
+        val timer = timer()
+        player.mutable.value = at(1, 12_000)
+        timer.set(SleepOption.EndOfChapter, chapters)
+        runCurrent()
+        assertEquals(listOf("pauseAtEnd true"), player.calls)
+        player.mutable.value = at(1, 12_500)
+        runCurrent()
+        assertEquals(SleepOption.EndOfChapter, timer.state.value?.option)
+        // The player paused itself at the part's end, as desktop does by loading the next part paused.
+        player.mutable.value = at(2, 0, playing = false)
+        runCurrent()
+        assertNull(timer.state.value)
+        assertEquals(listOf("pauseAtEnd true"), player.calls)
+        assertEquals("sleep timer paused (End of chapter) at 40000", logged.last())
+    }
+
+    @Test
+    fun aSeekIntoAnotherChapterMovesTheTarget() = runTest {
+        val timer = timer()
+        player.mutable.value = at(1, 12_000)
+        timer.set(SleepOption.EndOfChapter, chapters)
+        runCurrent()
+        // Back to the first chapter, which ends with the first part: disarmed, then armed for that part.
+        player.mutable.value = at(0, 5_000)
+        runCurrent()
+        assertEquals(listOf("pauseAtEnd true", "pauseAtEnd false", "pauseAtEnd true"), player.calls)
+    }
+
+    @Test
+    fun theEndOfAnEpisodeClearsWhenItEnds() = runTest {
+        val timer = timer()
+        val episode = PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1"))
+        player.mutable.value = PlayerState(listOf(QueueEntry(1, episode)), 0, playing = true)
+        assertEquals(SleepOption.timed + SleepOption.EndOfEpisode, SleepOption.choicesFor(player.state.value))
+        timer.set(SleepOption.EndOfEpisode)
+        runCurrent()
+        assertEquals(SleepOption.EndOfEpisode, timer.state.value?.option)
+        player.mutable.value = player.mutable.value.copy(playing = false, ended = true)
+        runCurrent()
+        assertNull(timer.state.value)
+        assertTrue(player.calls.isEmpty())
+    }
+
+    @Test
+    fun cancellingStopsTheTimerAndThePauseAtTheEnd() = runTest {
+        val timer = timer()
+        player.mutable.value = at(1, 12_000)
+        assertEquals(SleepOption.timed + SleepOption.EndOfChapter, SleepOption.choicesFor(player.state.value))
+        timer.set(SleepOption.EndOfChapter, chapters)
+        runCurrent()
+        timer.cancel()
+        runCurrent()
+        assertNull(timer.state.value)
+        assertEquals(listOf("pauseAtEnd true", "pauseAtEnd false"), player.calls)
+        assertEquals("sleep timer cancelled", logged.last())
+        advanceTimeBy(600_000)
+        assertEquals(2, player.calls.size)
+    }
+}

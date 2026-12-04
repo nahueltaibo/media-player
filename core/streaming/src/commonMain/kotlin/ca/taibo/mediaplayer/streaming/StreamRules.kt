@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.streaming
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SettingsStore
 import ca.taibo.mediaplayer.engine.NetworkRules
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.engine.UploadPolicy
@@ -27,7 +27,7 @@ data class RuleSettings(
  * on mobile data; where the platform can't tell, [detectsMobileData] is false and it stays true.
  */
 class StreamRules(
-    private val library: MediaLibrary,
+    private val library: SettingsStore,
     private val streaming: Streaming,
     private val unmetered: StateFlow<Boolean>,
     val detectsMobileData: Boolean,

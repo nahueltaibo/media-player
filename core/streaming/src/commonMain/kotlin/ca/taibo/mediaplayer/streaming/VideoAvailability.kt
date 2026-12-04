@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.streaming
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SourceStore
 import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Playable
@@ -44,7 +44,7 @@ interface VideoResolver {
 }
 
 /** Knows only the library's files: Downloaded for those, nothing for the rest. Blocks on the database. */
-class LibraryVideoResolver(private val library: MediaLibrary) : VideoResolver {
+class LibraryVideoResolver(private val library: SourceStore) : VideoResolver {
     override fun known(target: VideoTarget): VideoAvailability? {
         val item = target.local ?: return null
         return VideoAvailability.Downloaded.takeIf { library.sources(item.id).any { it.source is MediaSource.UserFile } }

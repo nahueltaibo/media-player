@@ -1,11 +1,14 @@
 package ca.taibo.mediaplayer.db
 
+import app.cash.sqldelight.Query
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOne
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.CatalogItem
-import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
@@ -17,21 +20,14 @@ import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.model.VideoItem
-import ca.taibo.mediaplayer.model.VideoQuality
-import app.cash.sqldelight.Query
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
-import app.cash.sqldelight.coroutines.mapToOne
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.runningFold
 
 /** Saved playback position of one item. */
 data class PlaybackProgress(val positionMs: Long, val durationMs: Long?, val played: Boolean, val updatedAtMs: Long)
@@ -54,9 +50,9 @@ sealed interface AddFolderResult {
     data class Overlaps(val existingUri: String, val existingKind: FolderKind) : AddFolderResult
 }
 
-private val FolderKind.column get() = name.lowercase()
+internal val FolderKind.column get() = name.lowercase()
 
-private fun Folder.toFolder() = LibraryFolder(uri, FolderKind.entries.first { it.column == kind })
+internal fun Folder.toFolder() = LibraryFolder(uri, FolderKind.entries.first { it.column == kind })
 
 /** A file the scanner read, and the track it became. */
 data class ScannedFile(val uri: String, val sizeBytes: Long, val modifiedAtMs: Long, val trackId: MediaId)
@@ -165,15 +161,22 @@ data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long
 
 /** The local library: every catalog item the app knows, where its bytes are, and what was played. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class MediaLibrary(private val db: MediaDatabase) {
+class MediaLibrary private constructor(private val rows: LibraryRows) :
+    ProgressStore by SqlProgress(rows),
+    SourceStore by SqlSources(rows),
+    CollectionStore by SqlCollections(rows),
+    FolderStore by SqlFolders(rows),
+    QueueStore by SqlQueue(rows),
+    SettingsStore by SqlSettings(rows),
+    TorrentStore by SqlTorrents(rows),
+    DiscoveryStore by SqlDiscovery(rows) {
+    constructor(db: MediaDatabase) : this(LibraryRows(db))
+
+    private val db get() = rows.db
     private val media get() = db.mediaQueries
     private val playback get() = db.playbackQueries
-    private val collection get() = db.collectionQueries
-    private val queue get() = db.queueQueries
-    private val stream get() = db.streamQueries
-    private val settings get() = db.settingsQueries
 
-    private val _streams = MutableStateFlow(true)
+    private val _streams get() = rows.streams
 
     /** Whether torrents can play now. While false, browsing lists only files on the device. */
     val streams: StateFlow<Boolean> = _streams.asStateFlow()
@@ -182,7 +185,13 @@ class MediaLibrary(private val db: MediaDatabase) {
         _streams.value = on
     }
 
-    private val streamsArg get() = if (_streams.value) 1L else 0L
+    private val streamsArg get() = rows.streamsArg
+
+    private fun Item.toItem(chapters: Boolean = true): CatalogItem = rows.toItem(this, chapters)
+
+    private fun <T : CatalogItem> Query<Item>.listFlow(): Flow<List<T>> = rows.listFlow(this)
+
+    private fun <T : CatalogItem> live(query: (Long) -> Query<Item>): Flow<List<T>> = rows.live(query)
 
     /** Adds [item] or updates it in place. A [Book]'s chapters are replaced. */
     fun upsert(item: CatalogItem, nowMs: Long) = db.transaction {
@@ -231,18 +240,6 @@ class MediaLibrary(private val db: MediaDatabase) {
         return rows.executeAsList().map { it.toItem() }
     }
 
-    fun saveProgress(id: MediaId, progress: PlaybackProgress) = playback.saveProgress(
-        Progress(id.value, progress.positionMs, progress.durationMs, if (progress.played) 1 else 0, progress.updatedAtMs),
-    )
-
-    fun progress(id: MediaId): PlaybackProgress? = playback.progress(id.value).executeAsOneOrNull()
-        ?.let { PlaybackProgress(it.position_ms, it.duration_ms, it.played != 0L, it.updated_at) }
-
-    fun recordPlay(id: MediaId, atMs: Long) = db.transaction {
-        playback.recordPlay(id.value, atMs)
-        media.engage(id.value)
-    }
-
     /** Of [kinds], most recent first. */
     fun recentlyPlayed(limit: Long = 20, kinds: Set<MediaKind> = SPOKEN_AND_MUSIC): List<CatalogItem> =
         playback.recentlyPlayed(kinds.flatMap(::rowKindsOf), streamsArg, limit).executeAsList().map { it.toItem() }
@@ -250,9 +247,6 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Unfinished items with a saved position, newest first. */
     fun inProgress(limit: Long = 20): List<CatalogItem> =
         playback.inProgress(limit).executeAsList().map { it.toItem() }
-
-    /** Marks [id] watched or not. Either way it starts over next time. */
-    fun setPlayed(id: MediaId, played: Boolean, nowMs: Long) = playback.setPlayed(id.value, if (played) 1 else 0, nowMs)
 
     // Video browsing. Flows re-emit when their tables change.
 
@@ -318,45 +312,6 @@ class MediaLibrary(private val db: MediaDatabase) {
     /** Unfinished movies and episodes, last watched first. */
     fun continueWatching(limit: Long = 20): Flow<List<Playable>> = playback.continueWatching(limit).listFlow()
 
-    /** Saved positions of every movie and episode. */
-    fun videoProgress(): Flow<Map<MediaId, PlaybackProgress>> =
-        playback.videoProgress().asFlow().mapToList(Dispatchers.Default).map { rows ->
-            rows.associate { MediaId(it.item_id) to PlaybackProgress(it.position_ms, it.duration_ms, it.played != 0L, it.updated_at) }
-        }
-
-    fun addSource(id: MediaId, stored: StoredSource) {
-        val (kind, location, index) = stored.source.columns()
-        playback.addSource(
-            Source(id.value, kind, location, index, stored.sizeBytes, if (stored.pinned) 1 else 0, stored.addedAtMs),
-        )
-    }
-
-    fun sources(id: MediaId): List<StoredSource> = playback.sources(id.value).executeAsList().mapNotNull {
-        val source = when (it.kind) {
-            "user" -> MediaSource.UserFile(it.location)
-            "cache" -> MediaSource.CachedFile(it.location)
-            "torrent" -> MediaSource.TorrentFile(it.location, it.file_index?.toInt() ?: 0)
-            SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location)
-            ONLINE_SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location, online = true)
-            else -> return@mapNotNull null
-        }
-        StoredSource(source, it.size_bytes, it.pinned != 0L, it.added_at)
-    }
-
-    fun removeSource(id: MediaId, source: MediaSource) {
-        val (kind, location) = source.columns()
-        playback.removeSource(id.value, kind, location)
-    }
-
-    /** Paths of every downloaded subtitle a video still lists. */
-    fun downloadedSubtitles(): Set<String> = playback.locationsOfKind(ONLINE_SUBTITLE_SOURCE).executeAsList().toSet()
-
-    /** Replaces [id]'s sidecar subtitle sources with [paths]; downloaded ones stay. */
-    fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long) = db.transaction {
-        playback.removeSourcesOfKind(id.value, SUBTITLE_SOURCE)
-        paths.forEach { addSource(id, StoredSource(MediaSource.Subtitle(it), null, pinned = false, nowMs)) }
-    }
-
     // Music browsing, limited to what has a source to play. Flows re-emit when their tables change.
 
     /** One without a photo shows the cover of their newest album, or of a track. */
@@ -404,301 +359,8 @@ class MediaLibrary(private val db: MediaDatabase) {
         return live { playback.mostPlayed(rowKind, it, limit) }
     }
 
-    // Likes and playlists.
-
-    fun setLiked(id: MediaId, liked: Boolean, nowMs: Long) = db.transaction {
-        if (liked) {
-            collection.like(id.value, nowMs)
-            media.engage(id.value)
-        } else {
-            collection.unlike(id.value)
-        }
-    }
-
-    fun isLiked(id: MediaId): Flow<Boolean> =
-        collection.isLiked(id.value).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
-
-    /** With [playableOnly] false, tracks that can't play now stay in, for the app to grey out. */
-    fun likedTracks(playableOnly: Boolean = false): Flow<List<Track>> =
-        if (playableOnly) live { collection.likedPlayable(it) } else collection.likedTracks().listFlow()
-
-    fun playlists(): Flow<List<PlaylistSummary>> = collection.playlists().asFlow().mapToList(Dispatchers.Default)
-        .map { rows -> rows.map { PlaylistSummary(it.id, it.name, it.items) } }
-
-    fun createPlaylist(name: String, nowMs: Long): Long = db.transactionWithResult {
-        collection.createPlaylist(name, nowMs)
-        collection.lastInsertId().executeAsOne()
-    }
-
-    fun renamePlaylist(id: Long, name: String) = collection.renamePlaylist(name, id)
-
-    fun deletePlaylist(id: Long) = db.transaction {
-        collection.clearPlaylist(id)
-        collection.deletePlaylist(id)
-    }
-
-    /** With [playableOnly] false, tracks that can't play now stay in, for the app to grey out. */
-    fun playlistTracks(id: Long, playableOnly: Boolean = false): Flow<List<Track>> =
-        if (playableOnly) live { collection.playlistPlayable(id, it) } else collection.playlistTracks(id).listFlow()
-
-    /** Replaces the playlist's items, in this order. */
-    fun setPlaylistItems(id: Long, items: List<MediaId>) = db.transaction {
-        collection.clearPlaylist(id)
-        items.forEachIndexed { position, item -> collection.insertPlaylistItem(id, position.toLong(), item.value) }
-        items.forEach { media.engage(it.value) }
-    }
-
-    fun addToPlaylist(id: Long, items: List<MediaId>) = db.transaction {
-        val start = collection.playlistTracks(id).executeAsList().size
-        items.forEachIndexed { i, item -> collection.insertPlaylistItem(id, (start + i).toLong(), item.value) }
-        items.forEach { media.engage(it.value) }
-    }
-
-    /** Keeps [collection] offline, or stops; it is an [OfflineKey]. */
-    fun setKept(collection: String, kept: Boolean, nowMs: Long) {
-        val queries = this.collection
-        db.transaction {
-            if (kept) {
-                queries.keep(collection, nowMs)
-                media.engage(collection)
-            } else {
-                queries.unkeep(collection)
-            }
-        }
-    }
-
-    fun isKept(collection: String): Flow<Boolean> =
-        this.collection.isKept(collection).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
-
-    /** Tracks of every kept album and playlist. */
-    fun keptTracks(): List<Track> = collection.keptTracks().executeAsList().map { it.toItem() as Track }
-
-    // Folders and what the scanner saw in them.
-
-    fun folders(): Flow<List<LibraryFolder>> = collection.folders().asFlow().mapToList(Dispatchers.Default)
-        .map { rows -> rows.map { it.toFolder() } }
-
-    fun folderList(): List<LibraryFolder> = collection.folders().executeAsList().map { it.toFolder() }
-
-    /**
-     * Saves [uri] as a [kind] folder unless it is, contains or sits inside a folder already added,
-     * in any kind. [overlaps] tells whether two folder uris share files; equal uris always do.
-     */
-    fun addFolder(uri: String, kind: FolderKind, nowMs: Long, overlaps: (String, String) -> Boolean): AddFolderResult =
-        db.transactionWithResult {
-            val clash = collection.folders().executeAsList().firstOrNull { it.uri == uri || overlaps(it.uri, uri) }
-            if (clash != null) {
-                val existing = clash.toFolder()
-                AddFolderResult.Overlaps(existing.uri, existing.kind)
-            } else {
-                collection.addFolder(uri, kind.column, nowMs)
-                AddFolderResult.Added
-            }
-        }
-
-    /** Forgets [uri] and everything scanned from it, then drops albums and artists left empty. */
-    fun removeFolder(uri: String) = db.transaction {
-        collection.scannedFiles(uri).executeAsList().forEach { collection.removeScannedFile(it.uri) }
-        collection.removeFolder(uri)
-        pruneOrphans()
-    }
-
-    fun scannedFiles(folder: String): List<ScannedFile> =
-        collection.scannedFiles(folder).executeAsList().map {
-            ScannedFile(it.uri, it.size_bytes, it.modified_at, MediaId(it.track_id))
-        }
-
-    fun saveScannedFile(folder: String, file: ScannedFile) = collection.upsertScannedFile(
-        Scanned_file(file.uri, folder, file.sizeBytes, file.modifiedAtMs, file.trackId.value),
-    )
-
-    fun forgetScannedFile(uri: String) = collection.removeScannedFile(uri)
-
-    /**
-     * Deletes local tracks, videos and book parts no file points at, then the albums, artists,
-     * seasons, shows and books left empty.
-     */
-    fun pruneOrphans() = db.transaction {
-        collection.orphanTracks().executeAsList().forEach { id ->
-            media.deleteItem(id)
-            playback.removeSourcesOf(id)
-        }
-        collection.emptyBooks().executeAsList().forEach {
-            media.deleteItem(it)
-            media.deleteChapters(it)
-        }
-        collection.emptyAlbums().executeAsList().forEach { media.deleteItem(it) }
-        collection.emptyArtists().executeAsList().forEach { media.deleteItem(it) }
-        collection.emptySeasons().executeAsList().forEach { media.deleteItem(it) }
-        collection.emptyShows().executeAsList().forEach { media.deleteItem(it) }
-    }
-
-    // The player's queue, kept across restarts.
-
-    /** Replaces the saved queue. [items] is in playing order; [index] points into it. */
-    fun saveQueue(items: List<MediaId>, position: SavedPosition) = db.transaction {
-        queue.clearQueue()
-        items.forEachIndexed { i, id -> queue.insertQueueItem(i.toLong(), id.value) }
-        savePosition(position)
-    }
-
-    fun savePosition(position: SavedPosition) = queue.savePlayer(
-        position.index.toLong(), position.positionMs, if (position.shuffle) 1 else 0, position.repeat,
-    )
-
-    /** The saved queue, without items that left the library since. Null when nothing was saved. */
-    fun savedQueue(): SavedQueue? = db.transactionWithResult {
-        val player = queue.savedPlayer().executeAsOneOrNull() ?: return@transactionWithResult null
-        val ids = queue.savedQueueIds().executeAsList()
-        val tracks = queue.savedQueue().executeAsList().map { it.toItem() }.filterIsInstance<Track>()
-        if (tracks.isEmpty()) return@transactionWithResult null
-        // Removed tracks shift the queue, so find the saved current item among those left.
-        val currentId = ids.getOrNull(player.current_position.toInt())
-        val index = tracks.indexOfFirst { it.id.value == currentId }
-        SavedQueue(
-            tracks,
-            SavedPosition(
-                index = index.coerceAtLeast(0),
-                positionMs = if (index >= 0) player.position_ms else 0,
-                shuffle = player.shuffle != 0L,
-                repeat = player.repeat_mode,
-            ),
-        )
-    }
-
-    fun setting(key: String): String? = settings.setting(key).executeAsOneOrNull()
-
-    /** Saves [value] under [key]; null removes it. */
-    fun saveSetting(key: String, value: String?) {
-        if (value == null) settings.removeSetting(key) else settings.saveSetting(key, value)
-    }
-
     /** Runs [block] in one transaction, so a scan's many writes notify observers once. */
     fun batch(block: () -> Unit) = db.transaction { block() }
-
-    fun saveTorrent(torrent: StoredTorrent, nowMs: Long) =
-        stream.saveTorrent(Torrent(torrent.infoHash, torrent.link, torrent.name, nowMs))
-
-    fun torrent(infoHash: String): StoredTorrent? =
-        stream.torrent(infoHash).executeAsOneOrNull()?.let { StoredTorrent(it.info_hash, it.link, it.name) }
-
-    fun forgetTorrent(infoHash: String) = stream.forgetTorrent(infoHash)
-
-    /** True while any item streams from the torrent, so its link must stay. */
-    fun hasTorrentSources(infoHash: String): Boolean = playback.torrentSourceCount(infoHash).executeAsOne() > 0
-
-    fun saveFinding(id: MediaId, finding: Finding) = stream.saveResolution(
-        Resolution(
-            id.value,
-            when {
-                finding.found -> "found"
-                finding.searchFailed -> "failed"
-                else -> "missing"
-            },
-            finding.infoHash, finding.checkedAtMs,
-        ),
-    )
-
-    fun finding(id: MediaId): Finding? = stream.resolution(id.value).executeAsOneOrNull()?.toFinding()
-
-    /** Findings for [parent]'s children, such as an album's tracks, by item. */
-    fun findingsUnder(parent: MediaId): Map<MediaId, Finding> =
-        stream.resolutionsUnder(parent.value).executeAsList().associate { MediaId(it.item_id) to it.toFinding() }
-
-    fun candidates(album: MediaId): List<TorrentCandidate> = stream.candidates(album.value).executeAsList().map {
-        TorrentCandidate(
-            it.link, it.title, it.seeders?.toInt(), it.web_seed != 0L, it.size_bytes, it.rank.toInt(),
-            CandidateState.valueOf(it.state.replaceFirstChar(Char::uppercase)), it.info_hash, it.matched?.toInt(),
-            it.peers?.toInt(),
-        )
-    }
-
-    /** Replaces [album]'s candidates. */
-    fun saveCandidates(album: MediaId, candidates: List<TorrentCandidate>) = db.transaction {
-        stream.clearCandidates(album.value)
-        candidates.forEach { saveCandidate(album, it) }
-    }
-
-    fun saveCandidate(album: MediaId, c: TorrentCandidate) = stream.saveCandidate(
-        Candidate(
-            album.value, c.link, c.title, c.seeders?.toLong(), if (c.webSeed) 1 else 0, c.sizeBytes, c.rank.toLong(),
-            c.state.name.lowercase(), c.infoHash, c.matched?.toLong(), c.peers?.toLong(),
-        ),
-    )
-
-    /** Every cached file, least recently played first. */
-    fun cacheEntries(): List<CacheEntry> = stream.cacheEntries().executeAsList().map {
-        CacheEntry(MediaId(it.item_id), it.location, it.size_bytes ?: 0, it.pinned, it.last_used)
-    }
-
-    /** Info hashes whose torrent still has to serve a file that isn't cached yet. */
-    fun torrentsInUse(): Set<String> = stream.torrentsInUse().executeAsList().toSet()
-
-    /**
-     * Counts changes to any item's sources, for availability badges. A count, not Unit, so
-     * Compose state sees each change as a new value.
-     */
-    fun sourcesChanged(): Flow<Long> = stream.cacheEntries().asFlow().runningFold(0L) { n, _ -> n + 1 }
-
-    // Discovery.
-
-    /** Adds [s] unless it is suggested already or the library has the album. True when added. */
-    fun suggest(s: SuggestedAlbum): Boolean = db.transactionWithResult {
-        media.insertSuggestion(
-            s.albumId.value, s.catalogId, s.origin.name.lowercase(), s.seedArtist.value, s.artistName, s.catalogArtistId,
-            s.title, s.year?.toLong(), s.kind, s.coverUrl, s.score, s.state.name.lowercase(), s.checkedAtMs, s.createdAtMs,
-        )
-        media.changes().executeAsOne() > 0
-    }
-
-    fun suggestion(album: MediaId): SuggestedAlbum? = media.suggestion(album.value).executeAsOneOrNull()?.toSuggested()
-
-    fun suggestions(state: SuggestionState): List<SuggestedAlbum> =
-        media.suggestionsIn(state.name.lowercase()).executeAsList().map { it.toSuggested() }
-
-    fun suggestions(): List<SuggestedAlbum> = media.allSuggestions().executeAsList().map { it.toSuggested() }
-
-    fun setSuggestionState(album: MediaId, state: SuggestionState, checkedAtMs: Long) =
-        media.setSuggestionState(state.name.lowercase(), checkedAtMs, album.value)
-
-    fun setSuggestionScore(album: MediaId, score: Double) = media.setSuggestionScore(score, album.value)
-
-    fun suggestionCounts(): Map<SuggestionState, Long> =
-        media.suggestionCounts().executeAsList().associate { suggestionState(it.state) to it.n }
-
-    /**
-     * What the row may show, best first: verified since [freshSinceMs] while torrents play and
-     * [streams] allows them, or on the device.
-     */
-    fun shownSuggestions(freshSinceMs: Long, streams: Boolean = true): List<SuggestedAlbum> =
-        media.shownSuggestions(freshSinceMs, if (streams && _streams.value) 1L else 0L).executeAsList().map { it.toSuggested() }
-
-    /** Albums the user has, as (artist line, title). */
-    fun ownedAlbums(): List<Pair<String?, String>> = media.ownedAlbums().executeAsList().map { it.subtitle to it.title }
-
-    /** Artists the user has music by, as (id, name). */
-    fun ownedArtists(): List<Pair<MediaId, String>> = media.ownedArtists().executeAsList().map { MediaId(it.id) to it.title }
-
-    /** Plays since [sinceMs], and every like, playlist entry and kept album, by artist. */
-    fun artistSignals(sinceMs: Long): ArtistSignals {
-        fun counts(rows: List<Pair<String?, Long>>) = rows.mapNotNull { (id, n) -> id?.let { MediaId(it) to n } }.toMap()
-        return ArtistSignals(
-            media.artistPlays(sinceMs).executeAsList()
-                .mapNotNull { row -> row.artist_id?.let { MediaId(it) to row.played_at } }
-                .groupBy({ it.first }, { it.second }),
-            counts(media.artistLikes().executeAsList().map { it.artist_id to it.n }),
-            counts(media.artistPlaylistEntries().executeAsList().map { it.artist_id to it.n }),
-            counts(media.artistKeptAlbums().executeAsList().map { it.artist_id to it.n }),
-        )
-    }
-
-    fun artistLink(artist: MediaId): ArtistLink? =
-        media.artistLink(artist.value).executeAsOneOrNull()?.let { ArtistLink(it.mbid, it.catalog_id, it.checked_at) }
-
-    fun saveArtistLink(artist: MediaId, link: ArtistLink) =
-        media.saveArtistLink(Artist_link(artist.value, link.mbid, link.catalogId, link.checkedAtMs))
-
-    private fun suggestionState(name: String) = SuggestionState.valueOf(name.replaceFirstChar(Char::uppercase))
 
     /** Books started and not finished, most recent first, without their chapters. */
     fun continueListening(limit: Long = 20): Flow<List<Book>> =
@@ -713,66 +375,6 @@ class MediaLibrary(private val db: MediaDatabase) {
                 PlaybackProgress(position, it.progress_duration, it.progress_played == 1L, it.progress_updated ?: 0)
             }
             BookRow(book, progress)
-        }
-    }
-
-    private fun Suggestion.toSuggested() = SuggestedAlbum(
-        MediaId(album_id), catalog_id, SuggestionOrigin.valueOf(origin.replaceFirstChar(Char::uppercase)), MediaId(seed_artist),
-        artist_name, catalog_artist_id, title, year?.toInt(), kind, cover_url, score, suggestionState(state), checked_at, created_at,
-    )
-
-    private fun <T : CatalogItem> live(query: (Long) -> Query<Item>): Flow<List<T>> =
-        _streams.flatMapLatest { query(if (it) 1L else 0L).listFlow<T>() }
-
-    private fun Resolution.toFinding() = Finding(state == "found", info_hash, checked_at, searchFailed = state == "failed")
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T : CatalogItem> Query<Item>.listFlow(): Flow<List<T>> =
-        asFlow().mapToList(Dispatchers.Default).map { rows -> rows.map { it.toItem() as T } }
-
-    private fun MediaSource.columns(): Triple<String, String, Long?> = when (this) {
-        is MediaSource.UserFile -> Triple("user", path, null)
-        is MediaSource.CachedFile -> Triple("cache", path, null)
-        is MediaSource.TorrentFile -> Triple("torrent", infoHash, fileIndex.toLong())
-        is MediaSource.Subtitle -> Triple(if (online) ONLINE_SUBTITLE_SOURCE else SUBTITLE_SOURCE, path, null)
-    }
-
-    /** A row as its item. A book's [chapters] are a query each, so lists that re-emit often skip them. */
-    private fun Item.toItem(chapters: Boolean = true): CatalogItem {
-        val id = MediaId(id)
-        val parent = parent_id?.let(::MediaId)
-        val subtitleId = subtitle_id?.let(::MediaId)
-        val duration = duration_ms
-        return when (kind) {
-            ARTIST -> Artist(id, title, artwork_url)
-            ALBUM -> Album(id, title, subtitleId, subtitle, year?.toInt(), artwork_url)
-            TRACK -> Track(
-                id, title, subtitleId, subtitle, parent, parent_title, number?.toInt(), disc_number?.toInt(),
-                genre, duration, artwork_url,
-            )
-            MOVIE -> Movie(
-                id, title, year?.toInt(), overview, duration, artwork_url, VideoQuality.parse(genre),
-                tmdb_id, poster_url, backdrop_url, castOf(cast_names),
-            )
-            SHOW -> Show(id, title, year?.toInt(), overview, artwork_url, tmdb_id, poster_url, backdrop_url, castOf(cast_names))
-            SEASON -> Season(
-                id, requireNotNull(parent), number?.toInt() ?: 0, title, artwork_url, overview, tmdb_id, poster_url, backdrop_url,
-                castOf(cast_names),
-            )
-            EPISODE -> Episode(
-                id, title, requireNotNull(parent), season_number?.toInt() ?: 0, number?.toInt() ?: 0, duration,
-                artwork_url, parent_title, VideoQuality.parse(genre), overview, tmdb_id, poster_url, backdrop_url,
-                castOf(cast_names),
-            )
-            BOOK -> Book(
-                id, title, subtitle,
-                if (chapters) media.chapters(id.value).executeAsList().map { Chapter(it.title, it.start_ms) } else emptyList(),
-                duration, artwork_url, overview,
-            )
-            BOOK_PART -> BookPart(
-                id, title, requireNotNull(parent), parent_title, subtitle, number?.toInt() ?: 0, duration, artwork_url,
-            )
-            else -> error("Unknown item kind '$kind' for $id")
         }
     }
 

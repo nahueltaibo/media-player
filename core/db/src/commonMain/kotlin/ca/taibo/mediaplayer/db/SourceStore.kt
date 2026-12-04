@@ -1,0 +1,59 @@
+package ca.taibo.mediaplayer.db
+
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
+
+/** Where each item's bytes and subtitles are. */
+interface SourceStore {
+    fun addSource(id: MediaId, stored: StoredSource)
+
+    fun sources(id: MediaId): List<StoredSource>
+
+    fun removeSource(id: MediaId, source: MediaSource)
+
+    /** Paths of every downloaded subtitle a video still lists. */
+    fun downloadedSubtitles(): Set<String>
+
+    /** Replaces [id]'s sidecar subtitle sources with [paths]; downloaded ones stay. */
+    fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long)
+}
+
+internal class SqlSources(rows: LibraryRows) : SqlStore(rows), SourceStore {
+    override fun addSource(id: MediaId, stored: StoredSource) {
+        val (kind, location, index) = stored.source.columns()
+        playback.addSource(
+            Source(id.value, kind, location, index, stored.sizeBytes, if (stored.pinned) 1 else 0, stored.addedAtMs),
+        )
+    }
+
+    override fun sources(id: MediaId): List<StoredSource> = playback.sources(id.value).executeAsList().mapNotNull {
+        val source = when (it.kind) {
+            "user" -> MediaSource.UserFile(it.location)
+            "cache" -> MediaSource.CachedFile(it.location)
+            "torrent" -> MediaSource.TorrentFile(it.location, it.file_index?.toInt() ?: 0)
+            MediaLibrary.SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location)
+            MediaLibrary.ONLINE_SUBTITLE_SOURCE -> MediaSource.Subtitle(it.location, online = true)
+            else -> return@mapNotNull null
+        }
+        StoredSource(source, it.size_bytes, it.pinned != 0L, it.added_at)
+    }
+
+    override fun removeSource(id: MediaId, source: MediaSource) {
+        val (kind, location) = source.columns()
+        playback.removeSource(id.value, kind, location)
+    }
+
+    override fun downloadedSubtitles(): Set<String> = playback.locationsOfKind(MediaLibrary.ONLINE_SUBTITLE_SOURCE).executeAsList().toSet()
+
+    override fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long): Unit = db.transaction {
+        playback.removeSourcesOfKind(id.value, MediaLibrary.SUBTITLE_SOURCE)
+        paths.forEach { addSource(id, StoredSource(MediaSource.Subtitle(it), null, pinned = false, nowMs)) }
+    }
+
+    private fun MediaSource.columns(): Triple<String, String, Long?> = when (this) {
+        is MediaSource.UserFile -> Triple("user", path, null)
+        is MediaSource.CachedFile -> Triple("cache", path, null)
+        is MediaSource.TorrentFile -> Triple("torrent", infoHash, fileIndex.toLong())
+        is MediaSource.Subtitle -> Triple(if (online) MediaLibrary.ONLINE_SUBTITLE_SOURCE else MediaLibrary.SUBTITLE_SOURCE, path, null)
+    }
+}

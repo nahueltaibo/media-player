@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SettingsStore
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
@@ -11,7 +11,7 @@ import ca.taibo.mediaplayer.model.Playable
  * Spoken-word settings: each book's speed, which all its parts start at, and one skip silence
  * switch for every book.
  */
-class ListenSettings(private val library: MediaLibrary) {
+class ListenSettings(private val library: SettingsStore) {
     /** The speed [key], a book, plays at; 1 until the user picks another. */
     fun speed(key: MediaId): Float = library.setting(SPEED_PREFIX + key.value)?.toFloatOrNull()?.takeIf { it > 0f } ?: 1f
 

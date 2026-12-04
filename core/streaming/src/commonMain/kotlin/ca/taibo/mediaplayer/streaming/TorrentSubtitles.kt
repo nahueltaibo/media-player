@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.streaming
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SourceStore
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.engine.TorrentSubtitle
 import ca.taibo.mediaplayer.model.MediaId
@@ -26,7 +26,7 @@ import kotlin.random.Random
  * player can list them. A video in the user's own folders keeps to the subtitles beside it.
  */
 class TorrentSubtitles(
-    private val library: MediaLibrary,
+    private val library: SourceStore,
     private val streaming: Streaming,
     private val sources: SourceResolver,
     /** Subtitle language codes, preferred first, as [SubtitleLanguages] keeps them. */

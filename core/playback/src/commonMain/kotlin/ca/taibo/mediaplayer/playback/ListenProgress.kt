@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.ProgressStore
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.model.PlaybackProfile
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
  * saves progress. Music isn't followed. A book's progress is the book's, across its parts, so
  * going on to the next part isn't a change of item.
  */
-class ListenProgress(private val library: MediaLibrary, private val now: () -> Long, private val everyMs: Long = 10_000) {
+class ListenProgress(private val library: ProgressStore, private val now: () -> Long, private val everyMs: Long = 10_000) {
     private var last: PlayerState? = null
     private var savedAt = 0L
     // When the current item started being followed: a "played" mark made after it wins over its position.

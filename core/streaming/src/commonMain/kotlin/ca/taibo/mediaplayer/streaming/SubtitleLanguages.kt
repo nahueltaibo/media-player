@@ -1,12 +1,12 @@
 package ca.taibo.mediaplayer.streaming
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.SettingsStore
 
 /**
  * The languages to look subtitles up in online, preferred first, as Settings › Playback keeps
  * them. Codes are OpenSubtitles', such as `en` or `pt-br`. Until the user picks, [defaults] apply.
  */
-class SubtitleLanguages(private val library: MediaLibrary, private val defaults: List<String>) {
+class SubtitleLanguages(private val library: SettingsStore, private val defaults: List<String>) {
     fun get(): List<String> =
         library.setting(KEY)?.split(',')?.mapNotNull(::clean)?.distinct()?.ifEmpty { null } ?: defaults
 

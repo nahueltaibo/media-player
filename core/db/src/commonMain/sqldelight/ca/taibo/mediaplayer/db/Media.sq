@@ -4,6 +4,7 @@
 -- book_part (one file of a book, number its order) to book. feed_url, enclosure_url and
 -- published_at are left from an older version and stay empty. tmdb_id and what follows it come
 -- from TMDB for videos; matched_at is when TMDB was last asked, and a null tmdb_id then means no match.
+-- For a local book, matched_at is when Open Library was last asked for its cover and description.
 CREATE TABLE item (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -112,14 +113,16 @@ WHERE t.kind = 'track' AND coalesce(t.parent_id, '') NOT IN (SELECT album_id FRO
 
 -- Updates in place rather than INSERT OR REPLACE, which would give the row a new rowid and
 -- leave its search entry behind. A video rescan keeps what TMDB matched: its title, year and overview.
--- A book rescan keeps a stored overview and cover when the scan has none.
+-- A book rescan keeps a stored overview and cover when the scan has none. A catalog book part keeps
+-- its stored length: the resolver's estimate until the player measures the file through setDuration.
 updateItem:
 UPDATE item SET kind = :kind, title = CASE WHEN tmdb_id IS NULL THEN :title ELSE title END,
     subtitle = :subtitle, subtitle_id = :subtitle_id, parent_id = :parent_id, parent_title = :parent_title,
     sort_title = CASE WHEN tmdb_id IS NULL THEN :sort_title ELSE sort_title END,
     number = :number, disc_number = :disc_number, season_number = :season_number,
     year = CASE WHEN tmdb_id IS NULL THEN :year ELSE year END,
-    genre = :genre, duration_ms = :duration_ms,
+    genre = :genre,
+    duration_ms = CASE WHEN :kind = 'book_part' AND id LIKE 'ol:%' THEN coalesce(duration_ms, :duration_ms) ELSE :duration_ms END,
     artwork_url = CASE WHEN :kind = 'book' THEN coalesce(:artwork_url, artwork_url) ELSE :artwork_url END,
     overview = CASE WHEN :kind IN ('movie', 'show', 'season', 'episode', 'book') THEN coalesce(:overview, overview) ELSE :overview END,
     feed_url = :feed_url, enclosure_url = :enclosure_url, published_at = :published_at
@@ -165,6 +168,10 @@ ORDER BY coalesce(disc_number, 0), coalesce(number, 0), sort_title;
 deleteItem:
 DELETE FROM item WHERE id = ?;
 
+-- The one way a catalog book part's stored length changes: the player measured its file.
+setDuration:
+UPDATE item SET duration_ms = :duration_ms WHERE id = :id;
+
 setArtwork:
 UPDATE item SET artwork_url = ? WHERE id = ?;
 
@@ -197,10 +204,13 @@ SELECT * FROM item WHERE kind = 'track' AND lower(genre) = lower(:genre)
     AND id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
 ORDER BY subtitle, parent_title, number;
 
+-- A catalog book lists only once it has parts: opening its page writes no row, and Play or
+-- Keep offline writes one before a copy is found.
 search:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds
     AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group))
+    AND (item.kind != 'book' OR item.id LIKE 'local:%' OR item.id IN (SELECT parent_id FROM item WHERE kind = 'book_part' AND parent_id IS NOT NULL))
 ORDER BY item.sort_title
 LIMIT :limit;
 
@@ -208,7 +218,8 @@ LIMIT :limit;
 searchPlayable:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds
-    AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group)) AND (
+    AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group))
+    AND (item.kind != 'book' OR item.id LIKE 'local:%' OR item.id IN (SELECT parent_id FROM item WHERE kind = 'book_part' AND parent_id IS NOT NULL)) AND (
     item.kind NOT IN ('artist', 'album', 'track')
     OR item.id IN (
         SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
@@ -228,12 +239,14 @@ chapters:
 SELECT * FROM chapter WHERE book_id = ? ORDER BY start_ms;
 
 -- Every book with how far it was played, by title. Without chapters: progress saves rerun it.
+-- A catalog book joins once it has parts, as in search.
 booksWithProgress:
 SELECT item.id, item.title, item.subtitle, item.duration_ms, item.artwork_url,
     progress.position_ms AS progress_position, progress.duration_ms AS progress_duration,
     progress.played AS progress_played, progress.updated_at AS progress_updated
 FROM item LEFT JOIN progress ON progress.item_id = item.id
 WHERE item.kind = 'book'
+    AND (item.kind != 'book' OR item.id LIKE 'local:%' OR item.id IN (SELECT parent_id FROM item WHERE kind = 'book_part' AND parent_id IS NOT NULL))
 ORDER BY item.sort_title;
 
 insertChapter:
@@ -405,6 +418,27 @@ setSeasonMatch:
 UPDATE item SET tmdb_id = :tmdb_id, title = :title, sort_title = :sort_title, overview = :overview,
     poster_url = :poster_url, matched_at = :matched_at
 WHERE kind = 'season' AND parent_id = :show AND number = :number;
+
+-- Open Library matching.
+
+-- Local books missing a cover or a description that Open Library hasn't been asked about, then
+-- those last asked before :retry_before. Catalog books come from Open Library already.
+booksToMatch:
+SELECT * FROM item WHERE kind = 'book' AND id LIKE 'local:%'
+    AND (artwork_url IS NULL OR overview IS NULL)
+    AND (matched_at IS NULL OR matched_at < :retry_before)
+ORDER BY matched_at IS NOT NULL, sort_title;
+
+-- Changes as books needing a match come and go, to wake the matcher.
+unmatchedBooks:
+SELECT count(*) FROM item WHERE kind = 'book' AND id LIKE 'local:%'
+    AND (artwork_url IS NULL OR overview IS NULL) AND matched_at IS NULL;
+
+-- Fills only what the book lacks: a cover or description from its files stays.
+setBookMatch:
+UPDATE item SET artwork_url = coalesce(artwork_url, :artwork_url), overview = coalesce(overview, :overview),
+    matched_at = :matched_at
+WHERE id = :id;
 
 setShowTitleOfEpisodes:
 UPDATE item SET parent_title = :title WHERE kind = 'episode' AND parent_id = :show;

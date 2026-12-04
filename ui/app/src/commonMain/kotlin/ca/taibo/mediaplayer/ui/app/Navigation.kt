@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import ca.taibo.mediaplayer.engine.BookHit
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 
@@ -46,6 +47,9 @@ sealed interface Route {
 
     /** A book's page, with its chapters. */
     data class Book(val id: MediaId, val title: String) : Route
+
+    /** An Open Library book, from its search hit: no library row until it plays or is kept. */
+    data class CatalogBook(val hit: BookHit) : Route
 
     /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
     data object Diagnostics : Route

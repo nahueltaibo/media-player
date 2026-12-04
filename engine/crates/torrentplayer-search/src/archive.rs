@@ -19,7 +19,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::quality::ContentKind;
-use crate::rank::{rank_query, tokens};
+use crate::rank::{BOOK_FILLER, rank_query, tokens};
 use crate::results::{
     Candidate, IndexerStatus, MAX_RESPONSE_BYTES, SearchResponse, build_response,
 };
@@ -123,8 +123,10 @@ impl InternetArchiveProvider {
         } else {
             return None;
         };
+        // Archive items name the book and its author, not that it is an audiobook.
         let words: Vec<String> = tokens(query.as_str())
             .into_iter()
+            .filter(|w| !query.is_books() || !BOOK_FILLER.contains(&w.as_str()))
             .take(MAX_WORDS)
             .map(|w| w.replace('.', " "))
             .collect();
@@ -492,6 +494,25 @@ mod tests {
             "the archive is not asked for books"
         );
         assert!(p.search_url(&Query::parse("!!!").unwrap()).is_none());
+    }
+
+    #[test]
+    fn an_audiobook_search_asks_for_audio_without_the_word_audiobook() {
+        let p = provider();
+        let books = Query::parse("Pride and Prejudice audiobook")
+            .unwrap()
+            .with_books();
+        let q: String = p
+            .search_url(&books)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "q")
+            .unwrap()
+            .1
+            .into();
+        assert!(q.contains("mediatype:(audio OR etree)"), "{q}");
+        assert!(q.contains("title:(prejudice)"), "{q}");
+        assert!(!q.contains("audiobook"), "{q}");
     }
 
     #[test]

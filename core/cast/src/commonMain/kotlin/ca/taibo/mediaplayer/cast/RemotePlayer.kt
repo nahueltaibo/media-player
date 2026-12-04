@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.cast
 
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
@@ -186,6 +187,9 @@ class RemotePlayer(
     override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) = Unit
 
     override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+
+    // A device never holds book parts.
+    override fun updatePartDuration(id: MediaId, durationMs: Long) = Unit
 
     override fun pauseAtEndOfItem(on: Boolean) = Unit
 

@@ -5,12 +5,14 @@
 // UniFFI's scaffolding is extern "C" code; nothing in this crate writes `unsafe` itself.
 #![allow(unsafe_code)]
 
+mod book_catalog;
 mod catalog;
 mod catalog_cache;
 mod listenbrainz;
 mod subtitles;
 mod video_catalog;
 mod web_catalog;
+pub use book_catalog::{BookDetail, BookHit, OpenLibrary};
 pub use catalog::{
     Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
 };

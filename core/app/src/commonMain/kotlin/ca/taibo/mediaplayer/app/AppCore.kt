@@ -4,14 +4,17 @@ import ca.taibo.mediaplayer.cast.Casting
 import ca.taibo.mediaplayer.cast.DeviceFinder
 import ca.taibo.mediaplayer.cast.MediaPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.engine.BookCatalog
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.engine.PrivacyMode
 import ca.taibo.mediaplayer.engine.Streaming
+import ca.taibo.mediaplayer.engine.openBookCatalog
 import ca.taibo.mediaplayer.engine.openMusicCatalog
 import ca.taibo.mediaplayer.engine.openSubtitleSearch
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
+import ca.taibo.mediaplayer.library.ChapterReader
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
@@ -24,6 +27,8 @@ import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.music.AlbumResolver
+import ca.taibo.mediaplayer.streaming.BookMatcher
+import ca.taibo.mediaplayer.streaming.BookResolver
 import ca.taibo.mediaplayer.music.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.CacheFiles
 import ca.taibo.mediaplayer.music.Discovery
@@ -57,6 +62,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlin.jvm.Synchronized
+import kotlinx.coroutines.launch
 
 /** What an app supplies to [buildAppCore]: its storage, its players and what its device can tell. */
 class Platform(
@@ -87,6 +94,10 @@ class Platform(
     val listenLog: (String) -> Unit = {},
     /** Starts the engine in a folder; tests swap it. */
     val startEngine: (dir: String, privacy: PrivacyMode) -> Streaming = ::startStreaming,
+    /** Reads a streamed M4B's own chapters once cached; null where the platform can't. */
+    val bookChapters: ChapterReader? = null,
+    /** Opens Open Library with its answers kept in a folder; tests swap it. */
+    val openBooks: (cacheDir: String) -> BookCatalog = { openBookCatalog(it) },
 )
 
 /** What an app that plays video adds to [Platform]. */
@@ -117,6 +128,8 @@ class StreamingServices(
     val catalog: MusicCatalog,
     val sources: SourceResolver,
     val resolver: AlbumResolver,
+    /** Finds torrents for Open Library books. */
+    val books: BookResolver,
     val cache: MediaCache,
     val keeper: OfflineKeeper,
     val follower: StreamFollower,
@@ -146,6 +159,8 @@ class AppCore(
     val casting: Casting,
     val sources: SourceResolver,
     val tmdb: TmdbAccess,
+    /** Open Library, opened on first use, which may block; null while it can't open. */
+    val books: () -> BookCatalog?,
     val sleepTimer: SleepTimer,
     /** Null when the engine didn't load: the catalog and streaming stay hidden. */
     val streaming: StreamingServices?,
@@ -156,6 +171,22 @@ class AppCore(
     val now: () -> Long,
 )
 
+/**
+ * Opens a client on first use and keeps it. A failure, as when the engine library couldn't load,
+ * gives null and is tried again on a use [retryMs] later, not on every use.
+ */
+internal class Reopening<T : Any>(private val now: () -> Long, private val retryMs: Long = 60_000, private val open: () -> T) {
+    private var value: T? = null
+    private var failedAt: Long? = null
+
+    @Synchronized
+    fun get(): T? {
+        value?.let { return it }
+        failedAt?.let { if (now() - it < retryMs) return null }
+        return runCatching(open).onFailure { failedAt = now() }.getOrNull()?.also { value = it }
+    }
+}
+
 /** Builds the services in the one order that works and starts their background work. */
 fun buildAppCore(p: Platform): AppCore {
     val library = p.library
@@ -164,6 +195,9 @@ fun buildAppCore(p: Platform): AppCore {
     val privacy = PrivacySettings(library, p.secrets)
     val tmdb = TmdbAccess(p.secrets, p.tmdbKey) { openVideoCatalog(it, p.catalogDir) }
     VideoMatcher(library, tmdb::catalog, now, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+    // Open Library needs no key, so local books get its covers and descriptions by default.
+    val bookCatalog = Reopening(now) { p.openBooks(p.catalogDir) }::get
+    BookMatcher(library, bookCatalog, now).follow(scope)
     val started = runCatching { p.startEngine(p.engineDir, privacy.mode()) }
     val engine = started.getOrNull()
     val engineError = started.exceptionOrNull()?.let { it.cause?.message ?: it.message ?: "unknown error" }
@@ -184,16 +218,20 @@ fun buildAppCore(p: Platform): AppCore {
         )
     }
 
-    // The cache and the follower need each other; the follower comes second.
+    // The cache and the follower need each other; the follower comes second, as does the book resolver.
     var followerRef: StreamFollower? = null
+    var booksRef: BookResolver? = null
     // Outside the engine, so cached files stay under the limit without it. What plays is never evicted.
     val cache = MediaCache(
         library, engine, p.files, now, log = { p.log("MediaCache", it) },
         playing = { setOfNotNull(followerRef?.playingItem(), player.state.value.current?.item?.id) },
+        admitted = { id, path -> booksRef?.let { books -> scope.launch(Dispatchers.IO) { books.cached(id, path) } } },
     )
     var videoResolver: StreamingVideoResolver? = null
     val streaming = engine?.let {
         val resolver = AlbumResolver(library, engine, sources, now)
+        val bookResolver = BookResolver(library, engine, sources, now, p.bookChapters, log = p.listenLog)
+        booksRef = bookResolver
         // A stall moves a TMDB video to its next torrent, a track to its album's.
         val follower = StreamFollower(
             engine, sources, cache, now,
@@ -204,7 +242,7 @@ fun buildAppCore(p: Platform): AppCore {
             log = { m -> p.log("StreamFollower", m) },
         )
         followerRef = follower
-        val keeper = OfflineKeeper(library, resolver, follower, sources, now)
+        val keeper = OfflineKeeper(library, resolver, follower, sources, bookResolver, now)
         // Where mobile data can't be told from Wi-Fi, Wi-Fi only never pauses anything.
         val unmetered = p.unmetered ?: MutableStateFlow(true)
         val rules = StreamRules(library, engine, unmetered, detectsMobileData = p.unmetered != null)
@@ -229,7 +267,7 @@ fun buildAppCore(p: Platform): AppCore {
         follower.follow(player, scope, playback)
         keeper.follow(scope)
         ArtistPhotos(library, catalog).follow(scope)
-        StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
+        StreamingServices(engine, catalog, sources, resolver, bookResolver, cache, keeper, follower, rules, privacy, preResolver)
     }
 
     val video = p.video?.let { setup ->
@@ -253,5 +291,5 @@ fun buildAppCore(p: Platform): AppCore {
         player, scope, now, log = p.listenLog,
         chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
     )
-    return AppCore(library, p.scanner, player, casting, sources, tmdb, sleepTimer, streaming, video, engineError, scope, now)
+    return AppCore(library, p.scanner, player, casting, sources, tmdb, bookCatalog, sleepTimer, streaming, video, engineError, scope, now)
 }

@@ -35,6 +35,12 @@ class NativeEngineTest {
     }
 
     @Test
+    fun theBookCatalogOpensWithoutAKeyAndRefusesBadIds() {
+        assertFailsWith<CatalogRefusedException> { openBookCatalog().work("not a work") }
+        assertFailsWith<CatalogRefusedException> { openBookCatalog().search(" ") }
+    }
+
+    @Test
     fun subtitleSearchOpensWithAKeyOnly() {
         assertFailsWith<CatalogKeyException> { openSubtitleSearch(" ") }
         assertFailsWith<CatalogRefusedException> { openSubtitleSearch("TestKey0123456789").search(SubtitleQuery()) }

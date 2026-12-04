@@ -36,8 +36,8 @@ CREATE TABLE liked (
     liked_at INTEGER NOT NULL
 );
 
--- Albums (by item id) and playlists ('playlist:' and their id) kept offline: their tracks
--- download in full and their cached files are never evicted.
+-- Albums and books (by item id) and playlists ('playlist:' and their id) kept offline: their
+-- tracks or parts download in full and their cached files are never evicted.
 CREATE TABLE kept (
     collection TEXT NOT NULL PRIMARY KEY,
     kept_at INTEGER NOT NULL
@@ -147,6 +147,15 @@ SELECT item.* FROM item WHERE item.kind = 'track' AND (
         JOIN kept ON kept.collection = 'playlist:' || playlist_item.playlist_id
     )
 );
+
+-- Parts of every kept book.
+keptParts:
+SELECT item.* FROM item WHERE item.kind = 'book_part' AND item.parent_id IN (SELECT collection FROM kept)
+ORDER BY item.parent_id, item.number;
+
+-- Kept books, with or without parts yet.
+keptBooks:
+SELECT item.* FROM item WHERE item.kind = 'book' AND item.id IN (SELECT collection FROM kept);
 
 -- Seasons with no episode of that show and season number, and shows with no episodes.
 emptySeasons:

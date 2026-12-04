@@ -20,9 +20,40 @@ interface ProgressStore {
 
     /** Saved positions of every movie and episode. */
     fun videoProgress(): Flow<Map<MediaId, PlaybackProgress>>
+
+    /**
+     * Saves the length the player measured for catalog book part [id], over the estimate it was
+     * found with. The book's length follows, and so do its chapters when they are one per part.
+     * False when nothing changed, as for a local part, whose scanned length stands.
+     */
+    fun setPartDuration(id: MediaId, durationMs: Long): Boolean
 }
 
 internal class SqlProgress(rows: LibraryRows) : SqlStore(rows), ProgressStore {
+    override fun setPartDuration(id: MediaId, durationMs: Long): Boolean = db.transactionWithResult {
+        val part = media.item(id.value).executeAsOneOrNull()
+        val book = part?.parent_id
+        if (part == null || part.kind != MediaLibrary.BOOK_PART || book == null || !id.value.startsWith("ol:") ||
+            durationMs <= 0 || part.duration_ms == durationMs
+        ) {
+            return@transactionWithResult false
+        }
+        media.setDuration(durationMs, id.value)
+        val parts = media.children(book).executeAsList()
+        media.setDuration(parts.sumOf { it.duration_ms ?: 0 }, book)
+        // Chapters found one per part move with the parts' starts; an M4B's own chapters stay.
+        val chapters = media.chapters(book).executeAsList()
+        if (parts.size > 1 && chapters.size == parts.size) {
+            media.deleteChapters(book)
+            var start = 0L
+            parts.zip(chapters).forEach { (p, c) ->
+                media.insertChapter(book, start, c.title)
+                start += maxOf(1L, p.duration_ms ?: 0)
+            }
+        }
+        true
+    }
+
     override fun saveProgress(id: MediaId, progress: PlaybackProgress) {
         playback.saveProgress(
             Progress(id.value, progress.positionMs, progress.durationMs, if (progress.played) 1 else 0, progress.updatedAtMs),

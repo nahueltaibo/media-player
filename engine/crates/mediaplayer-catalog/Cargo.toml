@@ -1,6 +1,6 @@
 [package]
 name = "mediaplayer-catalog"
-description = "Catalog and subtitle clients for the app: MusicBrainz, web catalogs, ListenBrainz, TMDB and OpenSubtitles."
+description = "Catalog and subtitle clients for the app: MusicBrainz, web catalogs, ListenBrainz, TMDB, Open Library and OpenSubtitles."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

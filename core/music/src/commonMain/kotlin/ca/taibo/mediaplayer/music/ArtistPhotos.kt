@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.engine.CatalogException
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO

@@ -21,6 +21,8 @@ class MediaCache(
     private val log: (String) -> Unit = {},
     /** What plays now, in the music player or a video, besides any id a caller passes. */
     private val playing: () -> Set<MediaId> = { emptySet() },
+    /** Told of each file moved into the cache, with its new path. It must not block. */
+    private val admitted: (MediaId, String) -> Unit = { _, _ -> },
 ) {
     private fun protectedIds(playing: MediaId?): Set<MediaId> = this.playing() + setOfNotNull(playing)
 
@@ -90,6 +92,7 @@ class MediaCache(
         val path = files.moveIn(savedPath, name)
         library.addSource(id, StoredSource(MediaSource.CachedFile(path), files.size(path), pinned = pinned, now()))
         log("Cached $id: ${bytes / MB} MB")
+        admitted(id, path)
         return true
     }
 

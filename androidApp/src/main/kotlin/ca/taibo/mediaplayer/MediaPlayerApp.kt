@@ -117,6 +117,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                 ),
                 log = { tag, message -> Log.i(tag, message) },
                 listenLog = ListenLog::log,
+                bookChapters = Media3ChapterReader(this),
             ),
         )
         // Catches files added or changed while the app was closed; only those get read.

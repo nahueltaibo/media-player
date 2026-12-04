@@ -4,6 +4,7 @@ import app.cash.sqldelight.Query
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOne
+import app.cash.sqldelight.coroutines.mapToOneOrNull
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Book
@@ -94,6 +95,8 @@ data class TorrentCandidate(
 /** Library keys of what can be kept offline. */
 object OfflineKey {
     fun album(id: MediaId) = id.value
+
+    fun book(id: MediaId) = id.value
 
     fun playlist(id: Long) = "playlist:$id"
 }
@@ -213,6 +216,12 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
 
     fun item(id: MediaId): CatalogItem? = media.item(id.value).executeAsOneOrNull()?.toItem()
 
+    /** [item], again whenever its row or a book's chapters change, as a measured part length moves them. */
+    fun itemFlow(id: MediaId): Flow<CatalogItem?> = combine(
+        media.item(id.value).asFlow().mapToOneOrNull(Dispatchers.Default),
+        media.chapters(id.value).asFlow().mapToList(Dispatchers.Default),
+    ) { row, _ -> row?.toItem() }
+
     /** An album's tracks, a show's seasons and episodes or a book's parts, in order. */
     fun children(parent: MediaId): List<CatalogItem> = media.children(parent.value).executeAsList().map { it.toItem() }
 
@@ -307,6 +316,23 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
     /** Renames the show on [show]'s episode cards. */
     fun setShowTitleOfEpisodes(show: MediaId, title: String) {
         media.setShowTitleOfEpisodes(title, show.value)
+    }
+
+    // Open Library matching.
+
+    /** Local books missing a cover or description never matched, then those last tried before [retryBeforeMs]. */
+    fun booksToMatch(retryBeforeMs: Long): List<Book> =
+        media.booksToMatch(retryBeforeMs).executeAsList().map { it.toItem(chapters = false) as Book }
+
+    /** Emits whenever the number of local books never matched changes, as a scan adds some. */
+    fun unmatchedBooks(): Flow<Long> = media.unmatchedBooks().asFlow().mapToOne(Dispatchers.Default)
+
+    /**
+     * Saves what Open Library has for a local book: [coverUrl] and [overview] fill only what it
+     * lacks, and null for both records a miss. Either way it isn't asked again until it ages.
+     */
+    fun saveBookMatch(id: MediaId, coverUrl: String?, overview: String?, atMs: Long) {
+        media.setBookMatch(coverUrl, overview, atMs, id.value)
     }
 
     /** Unfinished movies and episodes, last watched first. */
@@ -456,7 +482,7 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
                     EPISODE, parent = showId, parentTitle = showTitle, number = episodeNumber, season = seasonNumber,
                     duration = durationMs, genre = quality?.token(), overview = overview,
                 )
-                is Book -> row(BOOK, subtitle = author, duration = durationMs, overview = overview)
+                is Book -> row(BOOK, subtitle = author, year = year, duration = durationMs, overview = overview)
                 is BookPart -> row(
                     BOOK_PART, subtitle = author, parent = bookId, parentTitle = bookTitle, number = number, duration = durationMs,
                 )

@@ -8,6 +8,7 @@ import ca.taibo.mediaplayer.engine.CatalogException
 import ca.taibo.mediaplayer.engine.MusicCatalog
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

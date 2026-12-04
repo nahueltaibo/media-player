@@ -1,0 +1,10 @@
+{
+ "title": "Pride and Prejudice",
+ "key": "/works/OL66554W",
+ "authors": [{"author": {"key": "/authors/OL21594A"}, "type": {"key": "/type/author_role"}}],
+ "type": {"key": "/type/work"},
+ "description": "Elizabeth Bennet meets the proud Mr. Darcy.\r\n\r\n----------\r\nAlso contained in:\r\n[Complete Novels](https://openlibrary.org/works/OL1W)",
+ "covers": [14348537, 8231856],
+ "first_publish_date": "1813",
+ "subjects": ["Fiction", "Courtship"]
+}

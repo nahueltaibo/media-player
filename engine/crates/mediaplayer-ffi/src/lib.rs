@@ -17,8 +17,8 @@ mod torrent_subtitles;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
-    NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
-    TrackFileMatch, UploadPolicy, match_track_files,
+    NetworkRules, SearchMode, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit,
+    TorrentSummary, TrackFileMatch, UploadPolicy, match_track_files,
 };
 pub use torrent_subtitles::{SubtitleStream, TorrentSubtitle};
 

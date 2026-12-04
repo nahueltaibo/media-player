@@ -1,6 +1,8 @@
 package ca.taibo.mediaplayer.music
 
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.streaming.BackgroundRun
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFallback
@@ -38,36 +40,6 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
-
-/**
- * Catalog ids in the library, namespaced by source so they never meet local ones: a catalog
- * id "dz:4938" becomes "dz:artist:4938". A bare id is a MusicBrainz one, as saved albums have.
- */
-object CatalogIds {
-    private val sources = setOf("mb", "dz", "it")
-
-    fun artist(id: String) = media("artist", id)
-
-    fun album(id: String) = media("album", id)
-
-    fun track(albumId: String, trackId: String): MediaId {
-        val (source, album) = split(albumId)
-        return MediaId("$source:track:$album:${split(trackId).second}")
-    }
-
-    fun isCatalog(id: MediaId) = id.value.substringBefore(':') in sources
-
-    /** The catalog id an artist or album came from: the reverse of [artist] and [album]. */
-    fun catalogId(id: MediaId): String? {
-        val parts = id.value.split(':', limit = 3)
-        if (parts.size < 3 || parts[0] !in sources) return null
-        return if (parts[0] == "mb") parts[2] else "${parts[0]}:${parts[2]}"
-    }
-
-    private fun split(id: String) = if (':' in id) id.substringBefore(':') to id.substringAfter(':') else "mb" to id
-
-    private fun media(kind: String, id: String) = split(id).let { (source, raw) -> MediaId("$source:$kind:$raw") }
-}
 
 /** Saves a catalog album and its tracks to the library, so they queue, like and log as local ones do. */
 fun MediaLibrary.saveCatalogAlbum(detail: CatalogAlbumDetail, nowMs: Long): Pair<Album, List<Track>> {
@@ -345,7 +317,7 @@ class AlbumResolver(
         val queries = listOfNotNull(listOfNotNull(album.artistName, album.title).joinToString(" "), album.artistName).distinct()
         val answers = queries.map { q ->
             run?.let { it.searches++ }
-            blocking { runCatching { streaming.search(q, music = true) }.getOrNull() }
+            blocking { runCatching { streaming.search(q, SearchMode.Music) }.getOrNull() }
         }
         val hits = answers.filterNotNull().takeIf { it.isNotEmpty() }?.flatten()?.distinctBy { it.link }
         val chosen = library.candidates(album.id).firstOrNull { it.state == CandidateState.Chosen }

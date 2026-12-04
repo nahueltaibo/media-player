@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
-import ca.taibo.mediaplayer.music.CatalogIds
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard
@@ -110,6 +110,7 @@ fun MusicPage(route: Route, services: AppServices, navigator: Navigator, padding
         Route.Diagnostics -> DiagnosticsPage(services, navigator, padding)
         is Route.Movie, is Route.Show, is Route.CatalogMovie, is Route.CatalogShow -> WatchPage(route, services, navigator, padding)
         is Route.Book -> BookPage(route, services, navigator, padding)
+        is Route.CatalogBook -> CatalogBookPage(route, services, navigator, padding)
     }
 }
 

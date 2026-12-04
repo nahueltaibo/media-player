@@ -33,6 +33,9 @@ data class TorrentHit(
     val score: Int,
 )
 
+/** What a torrent search looks for: [Music] and [Books] search audio and rank for albums or audiobooks. */
+enum class SearchMode { Video, Music, Books }
+
 /** When the app serves torrent pieces to other peers. */
 enum class UploadPolicy { Off, WhilePlaying, Always }
 
@@ -141,7 +144,7 @@ interface Streaming {
 
     fun networkHealth(): NetworkHealth
 
-    fun search(query: String, music: Boolean): List<TorrentHit>
+    fun search(query: String, mode: SearchMode): List<TorrentHit>
 
     /** Files whose names match [title], best first, as indexes. */
     fun matchTrackFiles(title: String, torrentTitle: String, files: List<TorrentFileInfo>): List<Int>
@@ -277,6 +280,27 @@ data class SeasonDetail(
     val episodes: List<EpisodeDetail>,
 )
 
+/** A book from an Open Library search. [workId] is Open Library's, as `OL66554W`. */
+data class BookHit(val workId: String, val title: String, val author: String?, val year: Int?, val coverUrl: String?)
+
+/** What a work's own record adds to a search hit: its description and cover. */
+data class BookDetail(val workId: String, val title: String, val description: String?, val coverUrl: String?)
+
+/** The online book catalog, Open Library. Calls block, so call them from a background dispatcher. */
+interface BookCatalog {
+    /** Throws [CatalogSupersededException] when a later search or [cancelSearch] replaced it first. */
+    fun search(query: String): List<BookHit>
+
+    /** Drops any search still queued or waiting for an answer. */
+    fun cancelSearch() {}
+
+    /** Works titled [title], by [author] when given, for background lookups: it neither cancels nor is cancelled by the user's search. */
+    fun lookup(title: String, author: String?): List<BookHit>
+
+    /** Throws [CatalogRefusedException] when Open Library doesn't know the work. */
+    fun work(workId: String): BookDetail
+}
+
 /** Other catalogs' ids for a movie or show, as subtitle services take them. */
 data class ExternalIds(val imdbId: String?, val tvdbId: Long?)
 
@@ -367,6 +391,9 @@ expect fun openMusicCatalog(cacheDir: String? = null): MusicCatalog
  * Throws [CatalogException] for a blank or malformed key, and fails like [loadStreamingEngine].
  */
 expect fun openVideoCatalog(apiKey: String, cacheDir: String? = null): VideoCatalog
+
+/** Opens Open Library, keeping its answers under [cacheDir]. Fails like [loadStreamingEngine]. */
+expect fun openBookCatalog(cacheDir: String? = null): BookCatalog
 
 /** Opens OpenSubtitles with [apiKey]. Throws [CatalogKeyException] for a blank or malformed key, and fails like [loadStreamingEngine]. */
 expect fun openSubtitleSearch(apiKey: String): SubtitleSearch

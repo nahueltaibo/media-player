@@ -191,6 +191,8 @@ data class Book(
     override val artworkUrl: String? = null,
     /** A description, as plain text. */
     val overview: String? = null,
+    /** Year of first publication, as a catalog gives it. */
+    val year: Int? = null,
 ) : Playable {
     override val kind get() = MediaKind.Audiobook
 }

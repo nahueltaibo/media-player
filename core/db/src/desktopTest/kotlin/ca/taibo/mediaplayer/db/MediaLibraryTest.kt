@@ -81,7 +81,7 @@ class MediaLibraryTest {
         library.upsert(show, 1)
         library.upsert(Episode(MediaId("tmdb:ep:2"), "Half Loop", show.id, 1, 2), 1)
         library.upsert(Episode(MediaId("tmdb:ep:1"), "Good News About Hell", show.id, 1, 1), 1)
-        val book = Book(MediaId("ol:dune"), "Dune", "Frank Herbert", listOf(Chapter("One", 0), Chapter("Two", 60_000)))
+        val book = Book(MediaId("local:dune"), "Dune", "Frank Herbert", listOf(Chapter("One", 0), Chapter("Two", 60_000)), year = 1965)
         library.upsert(book, 1)
 
         assertEquals(listOf(1, 2), library.children(show.id).map { (it as Episode).episodeNumber })
@@ -473,6 +473,21 @@ class BookLibraryTest {
         assertEquals("https://covers/dune.jpg", stored.artworkUrl)
         assertEquals("Spice.", stored.overview)
         assertEquals(listOf(Chapter("Only", 0)), stored.chapters)
+    }
+
+    @Test
+    fun aCatalogBookStaysOutOfBooksAndSearchUntilItHasParts() = runBlocking {
+        scan()
+        val catalog = Book(MediaId("ol:work:OL1W"), "Dune Messiah", "Frank Herbert", year = 1969)
+        library.upsert(catalog, 1)
+        assertEquals(listOf(book.id), library.books().first().map { it.book.id })
+        assertEquals(listOf(book.id), library.search("dune").map { it.id })
+        assertEquals(listOf(book.id), library.search("dune", playableOnly = true).map { it.id })
+
+        library.upsert(BookPart(MediaId("ol:part:OL1W:0"), "Part 1", catalog.id, catalog.title, catalog.author, 0, 60_000), 1)
+        assertEquals(setOf(book.id, catalog.id), library.books().first().map { it.book.id }.toSet())
+        assertEquals(setOf(book.id, catalog.id), library.search("dune").map { it.id }.toSet())
+        assertEquals(1969, (library.item(catalog.id) as Book).year)
     }
 
     @Test

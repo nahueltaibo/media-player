@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.cast
 
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
@@ -379,6 +380,9 @@ class Casting(
             playSpoken { it.playParts(parts, startMs, speed) }
 
         override fun seekToEntry(entry: QueueEntry, positionMs: Long) = active().seekToEntry(entry, positionMs)
+
+        // Books always play here, so the local player holds the part.
+        override fun updatePartDuration(id: MediaId, durationMs: Long) = local.updatePartDuration(id, durationMs)
 
         override fun pauseAtEndOfItem(on: Boolean) = active().pauseAtEndOfItem(on)
 

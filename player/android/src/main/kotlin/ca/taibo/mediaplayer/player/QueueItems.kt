@@ -6,9 +6,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.QueueEntry
+import ca.taibo.mediaplayer.playback.withPartDuration
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -71,6 +73,11 @@ class QueueItems(
     }
 
     fun entry(mediaId: String): QueueEntry? = entries[mediaId]
+
+    /** Gives every queued copy of book part [id] the length [durationMs]. */
+    fun setPartDuration(id: MediaId, durationMs: Long) {
+        entries.replaceAll { _, e -> withPartDuration(listOf(e), id, durationMs).single() }
+    }
 
     fun forget(mediaId: String) {
         entries.remove(mediaId)

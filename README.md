@@ -2,7 +2,7 @@
 
 One app for music, video and audiobooks, shared with family as a sideloaded APK. It plays from your folders or streams from torrents, and torrents stay out of sight: you browse artists, shows and books, and the second play comes from the local cache.
 
-This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M1 is in: pick music folders and the app reads them into artists, albums, genres and playlists, then plays them in the background with lock-screen controls. Streaming is in too: search an artist in the MusicBrainz catalog, open an album, and press Play to stream it from a torrent. Finished songs stay in the cache, so the next play works offline, and Keep offline downloads a whole album or playlist. Watch plays local video: add a folder with movies or shows, and their names, seasons and episodes come from the file names. Videos play full screen with resume, audio and subtitle tracks, and speeds. Listen has your audiobooks: add an audiobook folder, and each book plays by chapter, at its own speed, with 15 s and 30 s skips and a sleep timer, and resumes where you stopped.
+This is a rebuild. The previous plugin-based app lives on the [`legacy`](https://github.com/nahueltaibo/media-player/tree/legacy) branch, and the plan is in the [rebuild proposal](https://claude.ai/artifact/WxLfevwxzExbsq1P16hdRK). M1 is in: pick music folders and the app reads them into artists, albums, genres and playlists, then plays them in the background with lock-screen controls. Streaming is in too: search an artist in the MusicBrainz catalog, open an album, and press Play to stream it from a torrent. Finished songs stay in the cache, so the next play works offline, and Keep offline downloads a whole album or playlist. Watch plays local video: add a folder with movies or shows, and their names, seasons and episodes come from the file names. Videos play full screen with resume, audio and subtitle tracks, and speeds. Listen has your audiobooks: add an audiobook folder, and each book plays by chapter, at its own speed, with 15 s and 30 s skips and a sleep timer, and resumes where you stopped. Search Listen for any book and Open Library's results come up too: press Play and the book streams from a torrent.
 
 ## Build and run
 
@@ -52,9 +52,10 @@ graph TD
     UI --> App
     App --> Music[core:music: album resolver, discovery, offline]
     App --> Video[core:video: video streams, TMDB browse, subtitles]
-    Music --> Streaming[core:streaming: sources, cache, playhead follower]
+    Music --> Streaming[core:streaming: sources, cache, playhead follower, books]
     Video --> Streaming
     Streaming --> Engine
+    Streaming --> Library
     Streaming --> Playback
     Apps --> Player[player:android: Media3 service]
     Player --> Playback
@@ -69,7 +70,7 @@ graph TD
 
 - **`engine/`** is the Rust streaming engine, moved here from torrentplayer with its history. Its docs are in [`engine/docs`](engine/docs).
 - **`mediaplayer-ffi`** is the only crate the app links. Everything it exports becomes Kotlin through UniFFI, generated at build time from the compiled library.
-- **`mediaplayer-catalog`** holds the MusicBrainz, TMDB, ListenBrainz and OpenSubtitles clients. `mediaplayer-ffi` re-exports it, so its types land in their own Kotlin package.
+- **`mediaplayer-catalog`** holds the MusicBrainz, TMDB, Open Library, ListenBrainz and OpenSubtitles clients. `mediaplayer-ffi` re-exports it, so its types land in their own Kotlin package.
 - **`core:app`** wires the services once for both apps. Each app passes in a `Platform` with its own player, folders and secrets.
 - **`buildSrc/RustTasks.kt`** holds the Gradle tasks that run Cargo, cargo-ndk and the binding generator.
 - **Scanning** reads tags only from files that are new or changed since the last scan. Each folder is a music, a watch or an audiobook folder and gives only that kind's files; a folder can't be, hold or sit inside another one. Only audiobook folders read `.m4b` files. Videos get a still and their quality from the file, and sidecar subtitles beside them become choices in the player. Android reads folders through the system picker, so the app needs no storage permission.
@@ -95,7 +96,7 @@ The app has three tabs in its bottom bar, on Android and desktop:
 
 - **Music** holds your folders and streamed albums: artists, albums, genres and playlists.
 - **Watch** holds your local movies and shows, plus what's trending this week.
-- **Listen** holds your audiobooks: a search over your books, Continue listening and the Books grid.
+- **Listen** holds your audiobooks: a search over your books and Open Library, Continue listening and the Books grid.
 
 ## Audiobook folders
 
@@ -116,3 +117,25 @@ graph TD
 - Chapters come from M4B `chpl` and MP3 `CHAP` tags (Android reads both; desktop reads MP3 chapters and plays an M4B as one). A file without them is one chapter.
 - A book's id comes from its folder, so renaming or moving the folder makes a new book and loses its progress.
 - Several books' files mixed in one folder become one book; give each book its own folder.
+- A book without a cover or description gets Open Library's, matched by title and author. Its own cover and description stay. This sends the titles and authors of those books to openlibrary.org.
+
+## Audiobooks from torrents
+
+Search Listen and open a result under **From Open Library**. Its page shows the cover, author, year and description, and the book isn't added to your library until you play or keep it.
+
+```mermaid
+flowchart LR
+  S[Listen search] --> P[Open Library book page]
+  P -- Play or Keep offline --> R[Find a torrent:<br/>author and title, then title + audiobook]
+  R --> W[Its files become the book's parts,<br/>one chapter each]
+  W --> B[Plays as a book,<br/>joins the Books grid]
+```
+
+- Play says **Finding a copy…** while it searches. Without one it says **Not found**, with **Try again**; later automatic tries wait a while.
+- The best results are tried a few at a time, and the first whose details arrive with audio in it is used. In a pack of several books, only the folder named after the book is.
+- Each file is a part and a chapter, in `1, 2, 10` order. A single M4B gets its own chapters once it's cached, on Android only.
+- Lengths are estimated from file sizes until each part plays once, so the time left and chapter marks can shift slightly the first time through.
+- A streamed book counts as finished only at the end of its last part.
+- **Keep offline** downloads every part, so the book plays without a connection.
+- If a book's torrent stalls, it doesn't move to another one yet: play it again later.
+- Test with public-domain books only, such as LibriVox recordings.

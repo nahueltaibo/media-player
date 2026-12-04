@@ -51,6 +51,27 @@
 //! video codec) come before videos, whatever their scores. The best pick must not be a video,
 //! or a book or program.
 //!
+//! # Book searches
+//!
+//! An audiobook search ([`Query::with_books`]) is a music search whose music points give way
+//! to book points, since a book plays best as one M4B with chapters, and a lossless album rip
+//! is no better for speech:
+//!
+//! | Title or category says | Points |
+//! |------|--------|
+//! | M4B | +8 |
+//! | MP3 | +4 |
+//! | AAC, M4A, Opus, Ogg | +3 |
+//! | FLAC, WAV | +1 |
+//! | Unabridged | +6 |
+//! | Abridged, unless the query asks for it | −30 |
+//! | Collection, complete, series, box set, omnibus, unless the query names it | −15 |
+//!
+//! Relevance ignores "audiobook" and "unabridged" in the query, which searches add to find
+//! books but releases often leave out. Video comes after audio, and the best pick follows
+//! the music rule, as above. A pack of a series still fits when its title holds every query
+//! word; the app picks the book's folder inside it.
+//!
 //! [`MIN_UHD_BYTES`]: crate::quality::MIN_UHD_BYTES
 
 use std::cmp::Reverse;
@@ -168,6 +189,54 @@ pub fn music_points(result: &SearchResult) -> f64 {
     }
 }
 
+/// Book points of a result for a search for `query` (see the module documentation), in points.
+#[must_use]
+pub fn book_points(result: &SearchResult, query: &str) -> f64 {
+    let mut words = tokens(&result.title);
+    if let Some(category) = &result.category {
+        words.extend(tokens(category));
+    }
+    let asked = tokens(query);
+    let has = |w: &str| words.iter().any(|t| t == w);
+    let asks = |w: &str| asked.iter().any(|t| t == w);
+    let mut points = if has("m4b") {
+        8.0
+    } else if has("mp3") {
+        4.0
+    } else if ["aac", "m4a", "opus", "ogg"].iter().any(|w| has(w)) {
+        3.0
+    } else if ["flac", "wav"].iter().any(|w| has(w)) {
+        1.0
+    } else {
+        0.0
+    };
+    if has("unabridged") {
+        points += 6.0;
+    } else if has("abridged") && !asks("abridged") {
+        points -= 30.0;
+    }
+    let pack = words.windows(2).any(|p| p[0] == "box" && p[1] == "set")
+        || ["collection", "complete", "series", "boxset", "omnibus"]
+            .iter()
+            .any(|w| has(w) && !asks(w));
+    if pack {
+        points -= 15.0;
+    }
+    points
+}
+
+/// Query words that say what is wanted rather than name it: book searches add them, and
+/// releases often leave them out.
+pub(crate) const BOOK_FILLER: [&str; 3] = ["audiobook", "audiobooks", "unabridged"];
+
+/// How a search ranks: as a general search, as music, or as audiobooks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    General,
+    Music,
+    Books,
+}
+
 /// Whether a result looks like a video: filed as one, or naming a resolution or video codec.
 #[must_use]
 pub fn looks_like_video(result: &SearchResult) -> bool {
@@ -269,17 +338,36 @@ pub fn pickable_music(result: &SearchResult) -> bool {
 /// The best pick is the highest-ranked [`pickable`] result among those containing every query
 /// word; it is moved to the front. There is none if no such result exists.
 pub fn rank(results: &mut [SearchResult], query: &str) {
-    rank_mode(results, query, false);
+    rank_mode(results, query, Mode::General);
 }
 
 /// Ranks like [`rank`], adding music points and picking music for a music search (see
-/// [`Query::is_music`]).
+/// [`Query::is_music`]), or book points for an audiobook search ([`Query::is_books`]).
 pub fn rank_query(results: &mut [SearchResult], query: &Query) {
-    rank_mode(results, query.as_str(), query.is_music());
+    let mode = if query.is_books() {
+        Mode::Books
+    } else if query.is_music() {
+        Mode::Music
+    } else {
+        Mode::General
+    };
+    rank_mode(results, query.as_str(), mode);
 }
 
-fn rank_mode(results: &mut [SearchResult], query: &str, music: bool) {
-    let wanted = tokens(query);
+fn rank_mode(results: &mut [SearchResult], query: &str, mode: Mode) {
+    let music = mode != Mode::General;
+    let mut wanted = tokens(query);
+    if mode == Mode::Books {
+        let named: Vec<String> = wanted
+            .iter()
+            .filter(|w| !BOOK_FILLER.contains(&w.as_str()))
+            .cloned()
+            .collect();
+        // A query of filler alone still has to match something.
+        if !named.is_empty() {
+            wanted = named;
+        }
+    }
     let relevance = |title: &str| {
         if wanted.is_empty() {
             return (true, 0);
@@ -290,12 +378,12 @@ fn rank_mode(results: &mut [SearchResult], query: &str, music: bool) {
     };
     results.sort_by_cached_key(|r| {
         let (all, matched) = relevance(&r.title);
-        // Music points are small (well under ±100), so tenths fit an i32.
+        // Music and book points are small (well under ±100), so tenths fit an i32.
         #[allow(clippy::cast_possible_truncation)]
-        let bonus = if music {
-            (music_points(r) * 10.0).round() as i32
-        } else {
-            0
+        let bonus = match mode {
+            Mode::General => 0,
+            Mode::Music => (music_points(r) * 10.0).round() as i32,
+            Mode::Books => (book_points(r, query) * 10.0).round() as i32,
         };
         (
             Reverse(all),
@@ -750,6 +838,141 @@ mod tests {
         assert!(
             r[0].title.contains("1080p"),
             "other searches still rank the video first"
+        );
+    }
+
+    fn audiobooks(candidates: Vec<Candidate>, query: &str) -> Vec<SearchResult> {
+        let mut r = build_response(candidates, Vec::new(), false, false).results;
+        rank_query(&mut r, &Query::parse(query).unwrap().with_books());
+        r
+    }
+
+    fn audio(n: u8, title: &str, seeders: Option<u32>, size: u64) -> Candidate {
+        Candidate {
+            category: Some("Audio/Audiobook".into()),
+            ..candidate(n, title, seeders, size)
+        }
+    }
+
+    #[test]
+    fn book_searches_prefer_m4b_over_mp3_and_flac() {
+        let r = audiobooks(
+            vec![
+                audio(1, "Jane Austen - Pride and Prejudice [FLAC]", Some(30), GIB),
+                audio(
+                    2,
+                    "Jane Austen - Pride and Prejudice [MP3 64kbps]",
+                    Some(30),
+                    GIB / 4,
+                ),
+                audio(
+                    3,
+                    "Jane Austen - Pride and Prejudice [M4B]",
+                    Some(30),
+                    GIB / 4,
+                ),
+            ],
+            "jane austen pride and prejudice",
+        );
+        assert_eq!(
+            titles(&r),
+            [
+                "Jane Austen - Pride and Prejudice [M4B]",
+                "Jane Austen - Pride and Prejudice [MP3 64kbps]",
+                "Jane Austen - Pride and Prejudice [FLAC]",
+            ]
+        );
+        assert!(r[0].best_pick);
+    }
+
+    #[test]
+    fn book_searches_prefer_unabridged_and_sink_abridged() {
+        let r = audiobooks(
+            vec![
+                audio(1, "Pride and Prejudice (Abridged) MP3", Some(200), GIB / 4),
+                audio(2, "Pride and Prejudice MP3", Some(20), GIB / 4),
+                audio(3, "Pride and Prejudice (Unabridged) MP3", Some(20), GIB / 4),
+            ],
+            "pride and prejudice audiobook",
+        );
+        assert_eq!(
+            titles(&r),
+            [
+                "Pride and Prejudice (Unabridged) MP3",
+                "Pride and Prejudice MP3",
+                "Pride and Prejudice (Abridged) MP3",
+            ],
+            "\"audiobook\" in the query isn't needed for relevance"
+        );
+
+        let asked = audiobooks(
+            vec![
+                audio(1, "Pride and Prejudice MP3", Some(20), GIB / 4),
+                audio(2, "Pride and Prejudice (Abridged) MP3", Some(20), GIB / 4),
+            ],
+            "pride and prejudice abridged",
+        );
+        assert_eq!(asked[0].title, "Pride and Prejudice (Abridged) MP3");
+    }
+
+    #[test]
+    fn a_series_pack_fits_but_the_single_book_comes_first() {
+        let r = audiobooks(
+            vec![
+                audio(
+                    1,
+                    "Jane Austen - Complete Collection (Pride and Prejudice, Emma, Persuasion) MP3",
+                    Some(120),
+                    4 * GIB,
+                ),
+                audio(
+                    2,
+                    "Jane Austen - Pride and Prejudice MP3",
+                    Some(40),
+                    GIB / 4,
+                ),
+                audio(3, "Charlotte Bronte - Jane Eyre MP3", Some(500), GIB / 4),
+                candidate(
+                    4,
+                    "Pride and Prejudice 2005 1080p BluRay x264",
+                    Some(900),
+                    2 * GIB,
+                ),
+            ],
+            "jane austen pride and prejudice",
+        );
+        let t = titles(&r);
+        assert_eq!(t[0], "Jane Austen - Pride and Prejudice MP3", "{t:?}");
+        assert!(
+            t[1].contains("Complete Collection"),
+            "the pack still fits: {t:?}"
+        );
+        assert!(pickable_music(&r[1]));
+        assert!(r[0].best_pick);
+        assert!(!r.iter().any(|x| x.best_pick && looks_like_video(x)));
+    }
+
+    #[test]
+    fn book_points_read_format_edition_and_packs() {
+        let points = |title: &str, query: &str| {
+            let r = build_response(
+                vec![audio(1, title, Some(5), GIB)],
+                Vec::new(),
+                false,
+                false,
+            )
+            .results;
+            book_points(&r[0], query)
+        };
+        assert!(points("Book M4B", "book") > points("Book MP3", "book"));
+        assert!(points("Book MP3", "book") > points("Book FLAC", "book"));
+        assert!(points("Book Unabridged", "book") > points("Book", "book"));
+        assert!(points("Book Abridged", "book") < points("Book", "book"));
+        assert!(points("Series Box Set", "series") < points("Series", "series"));
+        assert!(points("Book Collection", "book") < points("Book", "book"));
+        assert!(
+            (points("Book Collection", "book collection") - points("Book", "book")).abs() < 0.01,
+            "a pack the query names isn't penalised"
         );
     }
 }

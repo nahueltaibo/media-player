@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer.streaming
 import ca.taibo.mediaplayer.engine.NetworkHealth
 import ca.taibo.mediaplayer.engine.NetworkRules
 import ca.taibo.mediaplayer.engine.PrivacyMode
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.engine.SubtitleStream
@@ -27,8 +28,14 @@ internal class FakeStreaming : Streaming {
     /** Live peers per torrent; unset ones have 3 while data comes. */
     val peers = mutableMapOf<String, Int>()
 
+    /** Runs as each torrent opens, after it is added, as an engine call failing midway would. */
+    var onOpen: (String) -> Unit = {}
+
     override fun open(link: String, timeoutSecs: Int): TorrentInfo =
-        (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also { added[it.infoHash] = it }
+        (torrentsByLink[link] ?: throw StreamException("no peers", timedOut = true)).also {
+            added[it.infoHash] = it
+            onOpen(link)
+        }
 
     override fun added(infoHash: String) = added[infoHash]
 
@@ -76,8 +83,9 @@ internal class FakeStreaming : Streaming {
         stoppedPrefetches += infoHash to file
     }
 
+    // As the engine does, any case of a hash names the same torrent.
     override fun remove(infoHash: String) {
-        added.remove(infoHash)
+        added.keys.removeAll { it.equals(infoHash, ignoreCase = true) }
     }
 
     override fun torrents() = added.keys.toList()
@@ -110,10 +118,12 @@ internal class FakeStreaming : Streaming {
     /** Answers by query where set; [hits] answers the rest. */
     val byQuery = mutableMapOf<String, List<TorrentHit>>()
     val queries = mutableListOf<String>()
+    val modes = mutableListOf<SearchMode>()
 
-    override fun search(query: String, music: Boolean): List<TorrentHit> {
+    override fun search(query: String, mode: SearchMode): List<TorrentHit> {
         searches++
         queries += query
+        modes += mode
         onSearch()
         if (searchFails) throw StreamException("search down")
         return byQuery[query] ?: hits

@@ -164,6 +164,17 @@ pub struct TrackFileMatch {
     pub score: u32,
 }
 
+/// What a torrent search looks for, which decides its categories and ranking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SearchMode {
+    /// Movies and episodes, among everything; answers once the results settle.
+    Video,
+    /// Albums: audio categories, lossless first.
+    Music,
+    /// Audiobooks: audio categories, M4B and unabridged first.
+    Books,
+}
+
 /// When the app serves torrent pieces to other peers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
 pub enum UploadPolicy {
@@ -771,20 +782,23 @@ impl Streamer {
         size(&self.swarm_dir)
     }
 
-    /// Searches public torrent indexes and the Internet Archive, best result first. `music`
-    /// limits the search to audio categories; a video search answers once [`video_settled`].
+    /// Searches public torrent indexes and the Internet Archive, best result first. `mode`
+    /// [`SearchMode::Music`] and [`SearchMode::Books`] limit the search to audio categories and
+    /// rank for albums or audiobooks; a video search answers once [`video_settled`].
     ///
     /// # Errors
     ///
     /// [`StreamError::Refused`] for a bad query, [`StreamError::Failed`] when every service
     /// fails.
-    pub fn search(&self, query: String, music: bool) -> Result<Vec<TorrentHit>, StreamError> {
+    pub fn search(&self, query: String, mode: SearchMode) -> Result<Vec<TorrentHit>, StreamError> {
         let refused = |e: torrentplayer_search::SearchError| StreamError::Refused {
             reason: e.to_string(),
         };
         let mut query = Query::parse(&query).map_err(refused)?;
-        if music {
-            query = query.with_categories(&[3000]).map_err(refused)?;
+        match mode {
+            SearchMode::Video => {}
+            SearchMode::Music => query = query.with_categories(&[3000]).map_err(refused)?,
+            SearchMode::Books => query = query.with_books(),
         }
         let latest: Mutex<Option<SearchResponse>> = Mutex::new(None);
         let response = self
@@ -803,7 +817,7 @@ impl Streamer {
                     let tick = SEARCH_TICK.min(SEARCH_TIMEOUT.saturating_sub(waited));
                     match tokio::time::timeout(tick, &mut search).await {
                         Ok(done) => return Ok(done),
-                        Err(_) if !music => {
+                        Err(_) if mode == SearchMode::Video => {
                             let found = latest
                                 .lock()
                                 .unwrap_or_else(PoisonError::into_inner)
@@ -1210,7 +1224,11 @@ mod tests {
         let health = streamer.network_health();
         assert_eq!(health.mode, "socks5");
         assert!(!health.traffic_allowed);
-        assert!(streamer.search("Glenn Miller".into(), true).is_err());
+        assert!(
+            streamer
+                .search("Glenn Miller".into(), SearchMode::Music)
+                .is_err()
+        );
 
         let direct = streamer.set_network(NetworkSetup::Direct).unwrap();
         assert_eq!(direct.state, "direct");

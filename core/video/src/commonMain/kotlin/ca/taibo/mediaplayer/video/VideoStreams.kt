@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.video
 
+import ca.taibo.mediaplayer.engine.SearchMode
 import ca.taibo.mediaplayer.streaming.BackgroundRun
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -228,7 +229,7 @@ class StreamingVideoResolver(
     private suspend fun query(q: String): List<TorrentHit>? {
         run?.let { it.searches++ }
         val started = now()
-        val hits = blocking { runCatching { streaming.search(q, music = false) }.getOrNull() }
+        val hits = blocking { runCatching { streaming.search(q, SearchMode.Video) }.getOrNull() }
         log("Search \"$q\": ${hits?.size ?: "failed"} in ${now() - started} ms")
         return hits
     }

@@ -30,17 +30,16 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.graphics.vector.ImageVector
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaKind
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.MiniPlayer
 import ca.taibo.mediaplayer.ui.design.MiniPlayerState
 import ca.taibo.mediaplayer.ui.design.ThemeMode
 
-/** The three bottom tabs. Podcasts and audiobooks share Listen. */
+/** The three bottom tabs. Listen holds audiobooks. */
 enum class Tab(val label: String, val icon: ImageVector, val kinds: Set<MediaKind>) {
     Music("Music", Icons.Filled.LibraryMusic, setOf(MediaKind.Music)),
     Watch("Watch", Icons.Filled.Movie, setOf(MediaKind.Video)),
-    Listen("Listen", Icons.Filled.Headphones, setOf(MediaKind.Podcast, MediaKind.Audiobook)),
+    Listen("Listen", Icons.Filled.Headphones, setOf(MediaKind.Audiobook)),
 }
 
 /** The app shell. [about] lines describe the build, such as the engine version, in Settings. */
@@ -72,7 +71,7 @@ fun App(services: AppServices, about: List<String>) {
                             // A book shows as the book, with the chapter under it, and its progress across the book.
                             val part = current.item as? BookPart
                             val chapter = book?.let { chapterAt(it, playing.bookPositionMs ?: 0) }?.takeIf { it >= 0 }
-                            val subtitle = current.track?.artistName ?: (current.item as? PodcastEpisode)?.podcastTitle
+                            val subtitle = current.track?.artistName
                                 ?: chapter?.let { book.chapters[it].title } ?: part?.author
                             val progress = if (part != null) {
                                 playing.bookDurationMs?.takeIf { it > 0 }?.let { (playing.bookPositionMs ?: 0).toFloat() / it }

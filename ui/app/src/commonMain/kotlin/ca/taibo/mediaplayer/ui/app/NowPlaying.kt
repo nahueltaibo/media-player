@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.PlaybackProfile
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.BookControls
 import ca.taibo.mediaplayer.playback.ListenSettings
@@ -82,12 +81,11 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 fun NowPlaying(services: AppServices, navigator: Navigator) {
     val state by services.player.state.collectAsState()
     val entry = state.current
-    val episode = entry?.item as? PodcastEpisode
     val part = entry?.item as? BookPart
     // A book shows by chapter: its title, a seek bar over it, and moves between chapters.
     val book = playingBook(services, state)
     val chapter = book?.let { chapterAt(it, state.bookPositionMs ?: 0) }?.takeIf { it >= 0 }
-    // Podcasts and books: skips and speed instead of shuffle, repeat, Like, the queue and casting.
+    // Books: skips and speed instead of shuffle, repeat, Like, the queue and casting.
     val spoken = state.spoken
     val c = AppTheme.colors
     Column(
@@ -96,7 +94,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
         Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = navigator::back) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close player", tint = c.text) }
             Text(
-                entry?.track?.albumTitle ?: episode?.podcastTitle ?: part?.bookTitle ?: "",
+                entry?.track?.albumTitle ?: part?.bookTitle ?: "",
                 style = AppTheme.type.label,
                 color = c.muted,
                 maxLines = 1,
@@ -119,7 +117,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                     val title = chapter?.let { book.chapters[it].title } ?: entry.item.title
                     Text(title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        entry.track?.artistName ?: episode?.podcastTitle
+                        entry.track?.artistName
                             ?: part?.let { listOfNotNull(it.bookTitle, it.author).joinToString(" · ") } ?: "",
                         style = AppTheme.type.body,
                         color = c.muted,
@@ -144,7 +142,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
             SeekBar(state, onSeek = services.player::seekTo)
         }
         if (spoken) {
-            SpokenControls(state, services, episode, book, chapter)
+            SpokenControls(state, services, book, chapter)
         } else {
             Controls(state, services)
             services.sleepTimer?.let { timer ->
@@ -273,10 +271,10 @@ private fun Controls(state: PlayerState, services: AppServices) {
  * them, and the sleep timer. A [book] adds previous and next chapter and its Chapters sheet.
  */
 @Composable
-private fun SpokenControls(state: PlayerState, services: AppServices, episode: PodcastEpisode?, book: Book?, chapter: Int?) {
+private fun SpokenControls(state: PlayerState, services: AppServices, book: Book?, chapter: Int?) {
     val c = AppTheme.colors
     val player = services.player
-    val profile = state.current?.item?.profile ?: PlaybackProfile.Podcast
+    val profile = state.current?.item?.profile ?: PlaybackProfile.Audiobook
     val scope = rememberCoroutineScope()
     val controls = book?.let { BookControls(player, it.chapters) }
     var chaptersOpen by remember { mutableStateOf(false) }

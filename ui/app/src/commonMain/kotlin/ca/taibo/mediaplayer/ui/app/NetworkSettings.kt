@@ -82,8 +82,8 @@ internal fun DiscoverySetting(discovery: PreResolver) {
             Text(
                 "On Wi-Fi, while nothing plays, the app checks which albums by your artists and similar ones can " +
                     "stream. Artist and album names go to torrent search services, and your top artists to " +
-                    "MusicBrainz and ListenBrainz. Those two, like the music catalog, podcast hosts, iTunes and Podcast " +
-                    "Index, see your IP address even in a privacy mode; torrent search and swarms go through it, and " +
+                    "MusicBrainz and ListenBrainz. Those two, like the music catalog, see your IP " +
+                    "address even in a privacy mode; torrent search and swarms go through it, and " +
                     "swarms see your IP without one.",
                 style = AppTheme.type.caption,
                 color = c.muted,

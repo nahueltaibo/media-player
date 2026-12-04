@@ -3,8 +3,6 @@ package ca.taibo.mediaplayer.playback
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.model.PlaybackProfile
-import ca.taibo.mediaplayer.model.Playable
-import ca.taibo.mediaplayer.model.profile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,7 +12,8 @@ import kotlinx.coroutines.withContext
 /**
  * Saves where a podcast episode or book is: every [everyMs] while it plays, when it pauses or
  * ends, and when another item replaces it. Plays are [PlayHistory]'s to count, so this only
- * saves progress. Music isn't followed.
+ * saves progress. Music isn't followed. A book's progress is the book's, across its parts, so
+ * going on to the next part isn't a change of item.
  */
 class ListenProgress(private val library: MediaLibrary, private val now: () -> Long, private val everyMs: Long = 10_000) {
     private var last: PlayerState? = null
@@ -24,29 +23,28 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
     fun onState(state: PlayerState): PlaybackProgress? {
         val previous = last
         last = state
-        val item = state.spokenItem()
-        val before = previous?.spokenItem()
-        if (before != null && before.id != item?.id) save(previous, before)
-        if (item == null) return null
-        if (before?.id != item.id) {
+        val target = state.spokenTarget()
+        val before = previous?.spokenTarget()
+        if (before != null && before.id != target?.id) save(previous, before)
+        if (target == null) return null
+        if (before?.id != target.id) {
             savedAt = now()
             return null
         }
         val paused = previous.playing && !state.playing
         val due = state.playing && now() - savedAt >= everyMs
-        return if (paused || due || (state.ended && !previous.ended)) save(state, item) else null
+        return if (paused || due || (state.ended && !previous.ended)) save(state, target) else null
     }
 
-    private fun PlayerState.spokenItem(): Playable? = current?.item?.takeIf { spoken }
+    private fun PlayerState.spokenTarget(): ListenTarget? = if (spoken) listenTarget() else null
 
-    private fun save(state: PlayerState, item: Playable): PlaybackProgress? {
-        val duration = state.durationMs ?: item.durationMs
-        val played = state.ended || item.profile.isPlayed(state.positionMs, duration)
+    private fun save(state: PlayerState, target: ListenTarget): PlaybackProgress? {
+        val played = state.ended || target.profile.isPlayed(target.positionMs, target.durationMs)
         // Before the player reports a position, a save would wipe the spot it is resuming from.
-        if (!played && state.positionMs < MIN_SAVED_MS) return null
+        if (!played && target.positionMs < MIN_SAVED_MS) return null
         savedAt = now()
-        return PlaybackProgress(if (played) 0 else state.positionMs, duration, played, now())
-            .also { library.saveProgress(item.id, it) }
+        return PlaybackProgress(if (played) 0 else target.positionMs, target.durationMs, played, now())
+            .also { library.saveProgress(target.id, it) }
     }
 
     fun follow(player: Player, scope: CoroutineScope): Job = scope.launch {

@@ -11,6 +11,7 @@ import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.BookPlayer
 import ca.taibo.mediaplayer.streaming.EpisodeDownloads
 import ca.taibo.mediaplayer.streaming.EpisodePlayer
 import ca.taibo.mediaplayer.streaming.MediaCache
@@ -77,6 +78,9 @@ class AppServices(
 ) {
     /** Plays podcast episodes, one request at a time. */
     val episodes = EpisodePlayer(library, player, downloads, downloadBeforePlay)
+
+    /** Starts books from where they stopped, at their own speed. */
+    val books = BookPlayer(library, player)
 }
 
 /** The online side: the catalog, the engine and what ties them to the library. */

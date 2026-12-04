@@ -1,33 +1,36 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.db.MediaLibrary
-import ca.taibo.mediaplayer.model.profile
+import ca.taibo.mediaplayer.model.BookPart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
  * Records a play once the current entry passes its profile's "played" mark (half the track or
- * four minutes, for music), so skipped tracks don't count toward Recently and Most played.
+ * four minutes, for music), so skipped tracks don't count toward Recently and Most played. A
+ * book's parts count as the book, by its place in the whole book: one play when it finishes.
  */
 class PlayHistory(private val library: MediaLibrary, private val now: () -> Long) {
-    private var counted: Long? = null
-    private var lastKey: Long? = null
+    private var counted: Any? = null
+    private var lastKey: Any? = null
 
     /** Feeds one state update; returns true when it recorded a play. */
     fun onState(state: PlayerState): Boolean {
         val entry = state.current ?: return false
-        if (entry.key != lastKey) {
-            lastKey = entry.key
+        val target = state.listenTarget() ?: return false
+        // A part change isn't a new item: the book is.
+        val key: Any = if (entry.item is BookPart) target.id else entry.key
+        if (key != lastKey) {
+            lastKey = key
             counted = null
         }
         // A restart (repeat one, or seeking back to the start) lets the same entry count again.
-        if (counted == entry.key && state.positionMs < RESTART_MS) counted = null
-        if (counted == entry.key) return false
-        val duration = state.durationMs ?: entry.item.durationMs
-        if (!entry.item.profile.isPlayed(state.positionMs, duration)) return false
-        counted = entry.key
-        library.recordPlay(entry.item.id, now())
+        if (counted == key && target.positionMs < RESTART_MS) counted = null
+        if (counted == key) return false
+        if (!target.profile.isPlayed(target.positionMs, target.durationMs)) return false
+        counted = key
+        library.recordPlay(target.id, now())
         return true
     }
 

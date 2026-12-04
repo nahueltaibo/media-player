@@ -4,7 +4,9 @@ import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.DownloadProgress
 import ca.taibo.mediaplayer.engine.FileDownload
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.PodcastEpisode
@@ -27,7 +29,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-private class RecordingPlayer : Player {
+internal class RecordingPlayer : Player {
     val plays = mutableListOf<Triple<Playable, Long, Float>>()
     val mutable = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = mutable
@@ -141,5 +143,41 @@ class EpisodePlayerTest {
         player.mutable.value = player.mutable.value.copy(index = 1)
         allowed.value = true
         assertEquals(true, request.await())
+    }
+}
+
+class BookPlayerTest {
+    private val library = openMediaLibrary(null)
+    private val player = RecordingPlayer()
+    private val books = BookPlayer(library, player)
+    private val bookId = MediaId("local:book:1")
+    private val book = Book(bookId, "Book", null, listOf(Chapter("One", 0), Chapter("Two", 20_000), Chapter("Three", 40_000)), 60_000)
+    private val parts = (0..2).map { BookPart(MediaId("local:part:$it"), "Part $it", bookId, "Book", null, it, 20_000) }
+
+    init {
+        library.upsert(book, 1)
+        parts.reversed().forEach { library.upsert(it, 1) }
+    }
+
+    @Test
+    fun aBookResumesALittleBeforeWhereItStoppedAtItsSpeed() = runBlocking {
+        library.saveProgress(bookId, PlaybackProgress(45_000, 60_000, false, 1))
+        ListenSettings(library).setSpeed(bookId, 1.5f)
+        assertEquals(true, books.play(bookId))
+        assertEquals(listOf(Triple(parts, 42_000L, 1.5f)), player.partPlays)
+    }
+
+    @Test
+    fun aFinishedBookStartsOver() = runBlocking {
+        library.setPlayed(bookId, true, 5)
+        books.play(bookId)
+        assertEquals(0L, player.partPlays.single().second)
+    }
+
+    @Test
+    fun aChapterStartsTheBookThereOrMovesThereWhenQueued() = runBlocking {
+        books.playChapter(book, 2)
+        assertEquals(40_000L, player.partPlays.single().second)
+        assertEquals(false, books.play(MediaId("local:book:none")))
     }
 }

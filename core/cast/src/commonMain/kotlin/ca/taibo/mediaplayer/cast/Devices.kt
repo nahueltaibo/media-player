@@ -134,6 +134,9 @@ interface DeviceFinder {
 
     fun stopSearch()
 
+    /** Asks the network again right away, while searching, for devices that missed earlier asks. */
+    fun rescan() = Unit
+
     /** Throws with a message to show when the device can't be reached. */
     suspend fun connect(device: CastDevice): Renderer
 }

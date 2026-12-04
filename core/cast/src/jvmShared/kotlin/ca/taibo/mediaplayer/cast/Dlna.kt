@@ -3,13 +3,14 @@ package ca.taibo.mediaplayer.cast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -99,15 +100,22 @@ class DlnaFinder(private val scope: CoroutineScope) : DeviceFinder {
     private val described = mutableMapOf<String, DlnaDescription>()
     private var search: Job? = null
 
+    // Ends the wait between rounds early, so a rescan never runs two rounds at once.
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
     @Synchronized
     override fun startSearch() {
         if (search?.isActive == true) return
         search = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 runCatching { round() }
-                delay(ROUND_MS)
+                withTimeoutOrNull(ROUND_MS) { wake.receive() }
             }
         }
+    }
+
+    override fun rescan() {
+        wake.trySend(Unit)
     }
 
     @Synchronized

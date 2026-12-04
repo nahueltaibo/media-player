@@ -61,9 +61,58 @@ class BookPlaybackTest {
     @Test
     fun aPauseAtAPartsStartIsSavedAsTheBooksPlace() {
         val progress = ListenProgress(library, { clock })
-        progress.onState(at(1, 0))
+        progress.onState(at(0, 15_000))
         clock += 1_000
+        progress.onState(at(0, 19_900))
+        // The next part starts and the sleep timer pauses it there.
+        progress.onState(at(1, 0))
+        clock += 500
         assertEquals(20_000, progress.onState(at(1, 0, playing = false))?.positionMs)
+    }
+
+    @Test
+    fun aPauseBeforeAResumedPartReportsItsPlaceSavesNothing() {
+        val progress = ListenProgress(library, { clock })
+        // Resuming 5 s into the second part: the player shows the part at 0 first.
+        progress.onState(at(1, 0))
+        clock += 300
+        assertNull(progress.onState(at(1, 0, playing = false)))
+        assertNull(library.progress(bookId))
+        // Once it reports where it is, pauses save.
+        progress.onState(at(1, 5_000))
+        clock += 500
+        assertEquals(25_500, progress.onState(at(1, 5_500, playing = false))?.positionMs)
+    }
+
+    @Test
+    fun playingABookAgainAfterItsEndSavesItsPlaceAgain() {
+        val progress = ListenProgress(library, { clock })
+        progress.onState(at(2, 19_000))
+        clock += 1_000
+        assertEquals(true, progress.onState(at(2, 20_000, playing = false, ended = true))?.played)
+        // Played again from the start, with a new queue of the same parts.
+        clock += 5_000
+        val again = queue.map { it.copy(key = it.key + 100) }
+        progress.onState(PlayerState(again, 0, playing = true, positionMs = 0, durationMs = 20_000))
+        clock += 10_000
+        val saved = progress.onState(PlayerState(again, 0, playing = true, positionMs = 10_000, durationMs = 20_000))
+        assertEquals(PlaybackProgress(10_000, 60_000, false, clock), saved)
+        // Play on an ended episode's own queue restarts it too.
+        val episode = ca.taibo.mediaplayer.model.PodcastEpisode(MediaId("pod:ep:9"), "E", MediaId("pod:9"), durationMs = 600_000)
+        library.upsert(episode, 1)
+        fun ep(ms: Long, playing: Boolean = true, ended: Boolean = false) =
+            PlayerState(listOf(QueueEntry(7, episode)), 0, playing = playing, positionMs = ms, durationMs = 600_000, ended = ended)
+        val progress2 = ListenProgress(library, { clock })
+        progress2.onState(ep(599_000))
+        clock += 1_000
+        assertEquals(true, progress2.onState(ep(600_000, playing = false, ended = true))?.played)
+        clock += 1_000
+        progress2.onState(ep(0))
+        clock += 30_000
+        progress2.onState(ep(30_000))
+        clock += 1_000
+        assertEquals(31_000, progress2.onState(ep(31_000, playing = false))?.positionMs)
+        assertEquals(false, library.progress(episode.id)?.played)
     }
 
     @Test

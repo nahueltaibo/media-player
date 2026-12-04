@@ -20,6 +20,8 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
     private var savedAt = 0L
     // When the current item started being followed: a "played" mark made after it wins over its position.
     private var startedAt = 0L
+    // A new start that hasn't reported its own position yet: it may still show 0 before seeking to where it resumes.
+    private var settling = false
 
     /** Feeds one state; returns what it saved, if anything. */
     fun onState(state: PlayerState): PlaybackProgress? {
@@ -29,10 +31,16 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
         val before = previous?.spokenTarget()
         if (before != null && before.id != target?.id) save(previous, before)
         if (target == null) return null
-        if (before?.id != target.id) {
+        // A new item, a new queue for the same one, or playing it again after its end starts afresh.
+        val restarted = previous?.queue?.map { it.key } != state.queue.map { it.key } || (previous.ended && !state.ended)
+        if (before?.id != target.id || restarted) {
             savedAt = now()
             startedAt = now()
+            settling = true
             return null
+        }
+        if (settling && (state.positionMs >= MIN_SAVED_MS || state.positionMs != previous.positionMs || state.index != previous.index)) {
+            settling = false
         }
         val paused = previous.playing && !state.playing
         val due = state.playing && now() - savedAt >= everyMs
@@ -46,6 +54,8 @@ class ListenProgress(private val library: MediaLibrary, private val now: () -> L
         // Before the player reports a position, a save would wipe the spot it is resuming from. A book
         // counts its place across the book, so a pause at a part's start still saves.
         if (!played && target.positionMs < MIN_SAVED_MS) return null
+        // Nor before a new start reports where it is: a book opens the part at 0 before seeking into it.
+        if (!played && settling && state.positionMs < MIN_SAVED_MS) return null
         // Marked played (Mark finished) while it was playing: the mark stays.
         if (!played && library.progress(target.id)?.let { it.played && it.updatedAtMs >= startedAt } == true) return null
         savedAt = now()

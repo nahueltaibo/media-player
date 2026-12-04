@@ -14,13 +14,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
  * Gives local books without a cover or a description Open Library's, matched by title and
  * author. Lookups run one at a time and the catalog caches every answer. A book with its own
  * cover or description keeps it. While Open Library can't be reached the pass stops and tries
- * again after [retryMs]; a book with no match is asked again after two weeks.
+ * again after [retryMs]; a book with no match is asked again after two weeks, checked daily.
  */
 class BookMatcher(
     private val library: MediaLibrary,
@@ -28,11 +31,19 @@ class BookMatcher(
     private val catalog: () -> BookCatalog?,
     private val now: () -> Long,
     private val retryMs: Long = 15 * 60_000L,
+    /** How often to look again without a change, so misses come due after their two weeks. */
+    private val recheckMs: Long = 24 * 60 * 60_000L,
 ) {
     enum class Outcome { Done, NoCatalog, Unreachable }
 
     fun follow(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
-        library.unmatchedBooks().conflate().collect {
+        val daily = flow {
+            while (true) {
+                delay(recheckMs)
+                emit(Unit)
+            }
+        }
+        merge(library.unmatchedBooks().map { }, daily).conflate().collect {
             while (matchPending() == Outcome.Unreachable) delay(retryMs)
         }
     }
@@ -61,8 +72,17 @@ class BookMatcher(
     private fun match(books: BookCatalog, book: Book) {
         val pick = pick(book.title, book.author) { author -> books.lookup(book.title.take(200), author?.take(200)) }
         if (pick == null) return library.saveBookMatch(book.id, null, null, now())
-        // The description is the work's own record: only asked for when the book lacks one.
-        val detail = if (book.overview == null) books.work(pick.workId) else null
+        // The description is the work's own record: only asked for when the book lacks one. A work
+        // Open Library won't give still leaves the search's cover.
+        val detail = if (book.overview == null) {
+            try {
+                books.work(pick.workId)
+            } catch (_: CatalogRefusedException) {
+                null
+            }
+        } else {
+            null
+        }
         library.saveBookMatch(book.id, pick.coverUrl ?: detail?.coverUrl, detail?.description, now())
     }
 

@@ -5,6 +5,7 @@ import ca.taibo.mediaplayer.engine.BookCatalog
 import ca.taibo.mediaplayer.engine.BookDetail
 import ca.taibo.mediaplayer.engine.BookHit
 import ca.taibo.mediaplayer.engine.CatalogException
+import ca.taibo.mediaplayer.engine.CatalogRefusedException
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
 import kotlinx.coroutines.runBlocking
@@ -14,7 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Open Library as recorded for a few works, counting what it is asked. */
-private class FakeOpenLibrary(var down: Boolean = false) : BookCatalog {
+private class FakeOpenLibrary(var down: Boolean = false, var refuseWorks: Boolean = false) : BookCatalog {
     val asked = mutableListOf<String>()
 
     private val works = listOf(
@@ -36,6 +37,7 @@ private class FakeOpenLibrary(var down: Boolean = false) : BookCatalog {
     override fun work(workId: String): BookDetail {
         asked += workId
         if (down) throw CatalogException("Open Library didn't answer.")
+        if (refuseWorks) throw CatalogRefusedException("Open Library doesn't know that book.")
         val hit = works.first { it.workId == workId }
         return BookDetail(workId, hit.title, "About ${hit.title}.", hit.coverUrl)
     }
@@ -59,6 +61,17 @@ class BookMatcherTest {
         val pride = stored("local:book:1")
         assertEquals("https://covers/pride.jpg", pride.artworkUrl)
         assertEquals("About Pride and Prejudice.", pride.overview)
+    }
+
+    @Test
+    fun aWorkOpenLibraryWontGiveStillLeavesTheSearchsCover() = runBlocking {
+        catalog.refuseWorks = true
+        book("local:book:1", "Pride and Prejudice", "Jane Austen")
+        assertEquals(BookMatcher.Outcome.Done, matcher.matchPending())
+        val pride = stored("local:book:1")
+        assertEquals("https://covers/pride.jpg", pride.artworkUrl)
+        assertNull(pride.overview)
+        assertTrue(library.booksToMatch(clock).isEmpty(), "it waits for the retry")
     }
 
     @Test

@@ -1,6 +1,9 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.model.Chapter
+import ca.taibo.mediaplayer.model.MediaId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -9,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** When the sleep timer pauses. */
 sealed interface SleepOption {
@@ -57,6 +61,10 @@ class SleepTimer(
     private val scope: CoroutineScope,
     private val now: () -> Long,
     private val log: (String) -> Unit = {},
+    /** A book's chapters from the library, for when [set] is given none, as while the book loads. */
+    private val chaptersOf: (MediaId) -> List<Chapter> = { emptyList() },
+    /** Where [chaptersOf] reads the library. */
+    private val io: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val _state = MutableStateFlow<SleepState?>(null)
     val state: StateFlow<SleepState?> = _state.asStateFlow()
@@ -111,19 +119,41 @@ class SleepTimer(
         pauseAtEndArmed = false
     }
 
-    private suspend fun endOfChapter(chapters: List<Chapter>) {
+    /**
+     * The chapters to wait out: those given, else the library's for the queued book, else one per
+     * part, so End of chapter never clears itself for want of them.
+     */
+    private suspend fun chaptersFor(given: List<Chapter>): List<Chapter> {
+        if (given.isNotEmpty()) return given
+        val parts = player.state.value.bookParts ?: return emptyList()
+        val stored = withContext(io) { runCatching { chaptersOf(parts.first().bookId) }.getOrDefault(emptyList()) }
+        if (stored.isNotEmpty()) return stored
+        var start = 0L
+        return parts.map { part -> Chapter(part.title, start).also { start += part.durationMs ?: 0 } }
+    }
+
+    private suspend fun endOfChapter(given: List<Chapter>) {
+        val chapters = chaptersFor(given)
         var target = -1
+        // Where the last look found the player, to tell a seek from playing on.
+        var lastPosition = 0L
+        var lastAt = 0L
         while (true) {
             val s = player.state.value
             val timeline = s.bookTimeline(chapters) ?: return
             val position = s.bookPositionMs ?: return
             val at = timeline.chapterAt(position)
             if (at < 0) return
-            // The first chapter is the one playing; a seek to another chapter moves the target there.
-            if (target < 0 || at != target && !(at == target + 1 && position - timeline.chapterStart(at) < LATE_MS)) {
+            val speed = s.speed.takeIf { it > 0f } ?: 1f
+            // Just past the target's end by playing on still counts as its end; a seek past it doesn't.
+            val playedOn = position - lastPosition <= ((now() - lastAt) * speed).toLong() + SEEK_SLACK_MS
+            val justPast = at == target + 1 && position - timeline.chapterStart(at) < LATE_MS && playedOn
+            if (target < 0 || at != target && !justPast) {
                 disarm()
                 target = at
             }
+            lastPosition = position
+            lastAt = now()
             val end = timeline.chapterEnd(target)
             if (position >= end - EARLY_MS) {
                 pause(SleepOption.EndOfChapter)
@@ -145,8 +175,8 @@ class SleepTimer(
                 }
                 continue
             }
-            val speed = s.speed.takeIf { it > 0f } ?: 1f
-            delay(((end - position) / speed).toLong().coerceAtLeast(MIN_WAIT_MS))
+            // In short slices, so a seek or a new speed is seen before the end goes by.
+            delay(((end - position) / speed).toLong().coerceIn(MIN_WAIT_MS, SLICE_MS))
         }
     }
 
@@ -164,5 +194,11 @@ class SleepTimer(
         const val LATE_MS = 1_500L
 
         const val MIN_WAIT_MS = 50L
+
+        /** The longest the timer waits before looking at the player again. */
+        const val SLICE_MS = 500L
+
+        /** A jump this far beyond what playing would cover is a seek. */
+        const val SEEK_SLACK_MS = 1_000L
     }
 }

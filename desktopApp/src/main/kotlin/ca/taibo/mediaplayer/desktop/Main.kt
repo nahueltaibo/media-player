@@ -66,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ca.taibo.mediaplayer.engine.StreamException
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.File
@@ -171,7 +172,10 @@ fun main() {
         downloads = downloads,
         // The audio output plays files and torrents, not web addresses.
         downloadBeforePlay = true,
-        sleepTimer = SleepTimer(player, scope, System::currentTimeMillis),
+        sleepTimer = SleepTimer(
+            player, scope, System::currentTimeMillis,
+            chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
+        ),
     )
     application {
         Window(

@@ -17,6 +17,7 @@ import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
 import ca.taibo.mediaplayer.library.FileArtworkStore
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.Media3ChapterReader
 import ca.taibo.mediaplayer.library.Podcasts
@@ -251,7 +252,10 @@ class MediaPlayerApp : Application(), LibraryHost {
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         ListenProgress(library, System::currentTimeMillis).follow(player, scope)
         ListenLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        sleepTimer = SleepTimer(player, scope, System::currentTimeMillis, log = ListenLog::log)
+        sleepTimer = SleepTimer(
+            player, scope, System::currentTimeMillis, log = ListenLog::log,
+            chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
+        )
         // Feeds read in the last hour come from the catalog's copy.
         podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
         // Catches files added or changed while the app was closed; only those get read.

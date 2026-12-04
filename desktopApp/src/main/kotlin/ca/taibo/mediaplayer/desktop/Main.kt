@@ -25,6 +25,7 @@ import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
+import ca.taibo.mediaplayer.library.JaudiotaggerChapterReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.Podcasts
@@ -75,6 +76,8 @@ fun main() {
     val folders = FileFolderReader()
     val scanner = LibraryScanner(
         library, folders, JaudiotaggerTagReader(), FileArtworkStore(File(dataDir, "artwork")),
+        chapters = JaudiotaggerChapterReader(),
+        log = { System.err.println("Library: $it") },
         now = System::currentTimeMillis,
     )
     val files = FileCache(File(dataDir, "media-cache"))

@@ -191,7 +191,7 @@ class RetrieverVideoReader(private val context: Context) : VideoReader {
  * Reads chapters through Media3's extractors, which turn MP4 `chpl` and ID3 `CHAP` into
  * [androidx.media3.extractor.metadata.Chapter] entries, and the length the container gives.
  */
-@UnstableApi
+@androidx.annotation.OptIn(UnstableApi::class)
 class Media3ChapterReader(private val context: Context) : ChapterReader {
     override fun read(file: AudioFile): FileChapters =
         MetadataRetriever.Builder(context, MediaItem.fromUri(file.uri)).build().use { r ->

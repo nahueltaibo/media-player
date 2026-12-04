@@ -17,6 +17,7 @@ import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.Media3ChapterReader
 import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.RetrieverVideoReader
@@ -127,6 +128,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         scanner = LibraryScanner(
             library, folders, RetrieverTagReader(this), FileArtworkStore(ArtworkProvider.artworkDir(this)),
             RetrieverVideoReader(this),
+            chapters = Media3ChapterReader(this),
+            log = { Log.i("Library", it) },
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))

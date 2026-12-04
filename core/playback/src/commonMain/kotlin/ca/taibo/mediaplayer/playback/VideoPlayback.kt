@@ -5,9 +5,17 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * An audio or subtitle track the user can pick. [language] is a code such as `en`, if known.
- * [note] says why picking it does nothing now, as for a subtitle a cast device can't show.
+ * [note] says why picking it does nothing now, as for a subtitle a cast device can't show. A [forced]
+ * subtitle shows only foreign lines.
  */
-data class MediaTrackOption(val id: String, val label: String, val language: String?, val selected: Boolean, val note: String? = null)
+data class MediaTrackOption(
+    val id: String,
+    val label: String,
+    val language: String?,
+    val selected: Boolean,
+    val note: String? = null,
+    val forced: Boolean = false,
+)
 
 /**
  * A subtitle file from the video's torrent, served at a loopback [url] that holds a secret token.

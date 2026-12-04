@@ -63,6 +63,8 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var bookTimeline: Pair<MediaId, BookTimeline>? = null
     private var loggedChapter: Pair<MediaId, Int>? = null
+    // One library read at a time while the timeline loads; ticks come from the main thread only.
+    private var timelineLoading = false
 
     override fun onCreate() {
         super.onCreate()
@@ -174,11 +176,17 @@ class PlaybackService : MediaLibraryService() {
         val book = part.bookId
         val timeline = bookTimeline?.takeIf { it.first == book }?.second ?: run {
             val items = (0 until player.mediaItemCount).map { host.queueItems.entry(player.getMediaItemAt(it).mediaId)?.item }
+            if (timelineLoading) return
             val parts = items.filterIsInstance<BookPart>().takeIf { it.size == items.size } ?: return
+            timelineLoading = true
             // Read off the main thread; a later tick logs.
             scope.launch {
-                val chapters = (host.library.item(book) as? Book)?.chapters.orEmpty()
-                bookTimeline = book to BookTimeline(parts.map { it.durationMs ?: 0 }, chapters)
+                try {
+                    val chapters = (host.library.item(book) as? Book)?.chapters.orEmpty()
+                    bookTimeline = book to BookTimeline(parts.map { it.durationMs ?: 0 }, chapters)
+                } finally {
+                    withContext(Dispatchers.Main) { timelineLoading = false }
+                }
             }
             return
         }

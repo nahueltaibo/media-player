@@ -45,6 +45,27 @@ class PlaybackProfileTest {
     }
 
     @Test
+    fun aBookCountsAsPlayedOnlyInItsLastThirtySeconds() {
+        val book = PlaybackProfile.Audiobook
+        val thirtyHours = 30 * 3_600_000L
+        // 95 % of a 30 h book still leaves 1.5 h.
+        assertFalse(book.isPlayed(positionMs = thirtyHours * 95 / 100, durationMs = thirtyHours))
+        assertFalse(book.isPlayed(positionMs = thirtyHours - 31_000, durationMs = thirtyHours))
+        assertTrue(book.isPlayed(positionMs = thirtyHours - 30_000, durationMs = thirtyHours))
+        assertTrue(book.isPlayed(positionMs = thirtyHours, durationMs = thirtyHours))
+        assertFalse(book.isPlayed(positionMs = thirtyHours, durationMs = null))
+        // Podcasts keep 95 %.
+        assertTrue(PlaybackProfile.Podcast.isPlayed(positionMs = 3_420_000, durationMs = 3_600_000))
+    }
+
+    @Test
+    fun aBookPartPlaysOnImmediately() {
+        val part = BookPart(MediaId("local:part:1"), "01", MediaId("local:book:1"), "Dune", "Herbert", 0, 20_000)
+        assertEquals(MediaKind.Audiobook, part.profile.kind)
+        assertEquals(NextItem.Immediate, part.profile.nextAfter(part))
+    }
+
+    @Test
     fun blankIdsAreRefused() {
         assertFailsWith<IllegalArgumentException> { MediaId(" ") }
     }

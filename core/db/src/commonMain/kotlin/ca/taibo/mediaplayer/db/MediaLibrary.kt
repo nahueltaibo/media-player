@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer.db
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.Episode
@@ -161,6 +162,9 @@ data class EpisodeToMatch(val id: MediaId, val showId: MediaId, val season: Int,
 /** A podcast episode with how far it was played, for its row. */
 data class EpisodeRow(val episode: PodcastEpisode, val progress: PlaybackProgress?)
 
+/** A book with how far it was played, for the Books grid. Its chapters aren't loaded. */
+data class BookRow(val book: Book, val progress: PlaybackProgress?)
+
 /** A cached file, with when it was last played, or cached if never. */
 data class CacheEntry(val itemId: MediaId, val path: String, val sizeBytes: Long, val pinned: Boolean, val lastUsedMs: Long)
 
@@ -211,7 +215,7 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     fun item(id: MediaId): CatalogItem? = media.item(id.value).executeAsOneOrNull()?.toItem()
 
-    /** An album's tracks, a show's seasons and episodes, or a podcast's episodes, in order. */
+    /** An album's tracks, a show's seasons and episodes, a podcast's episodes or a book's parts, in order. */
     fun children(parent: MediaId): List<CatalogItem> = media.children(parent.value).executeAsList().map { it.toItem() }
 
     fun remove(id: MediaId) = db.transaction {
@@ -521,11 +525,18 @@ class MediaLibrary(private val db: MediaDatabase) {
 
     fun forgetScannedFile(uri: String) = collection.removeScannedFile(uri)
 
-    /** Deletes local tracks and videos no file points at, then the albums, artists, seasons and shows left empty. */
+    /**
+     * Deletes local tracks, videos and book parts no file points at, then the albums, artists,
+     * seasons, shows and books left empty.
+     */
     fun pruneOrphans() = db.transaction {
         collection.orphanTracks().executeAsList().forEach { id ->
             media.deleteItem(id)
             playback.removeSourcesOf(id)
+        }
+        collection.emptyBooks().executeAsList().forEach {
+            media.deleteItem(it)
+            media.deleteChapters(it)
         }
         collection.emptyAlbums().executeAsList().forEach { media.deleteItem(it) }
         collection.emptyArtists().executeAsList().forEach { media.deleteItem(it) }
@@ -744,8 +755,21 @@ class MediaLibrary(private val db: MediaDatabase) {
             }
         }
 
-    /** Episodes and books started and not finished, most recent first. */
-    fun continueListening(limit: Long = 20): Flow<List<Playable>> = podcasts.continueListening(limit).listFlow()
+    /** Episodes and books started and not finished, most recent first. Books come without their chapters. */
+    fun continueListening(limit: Long = 20): Flow<List<Playable>> =
+        podcasts.continueListening(limit).asFlow().mapToList(Dispatchers.Default)
+            .map { rows -> rows.map { it.toItem(chapters = false) as Playable } }
+
+    /** Every book by title, with its progress and without its chapters: [item] has those. */
+    fun books(): Flow<List<BookRow>> = media.booksWithProgress().asFlow().mapToList(Dispatchers.Default).map { rows ->
+        rows.map {
+            val book = Book(MediaId(it.id), it.title, it.subtitle, durationMs = it.duration_ms, artworkUrl = it.artwork_url)
+            val progress = it.progress_position?.let { position ->
+                PlaybackProgress(position, it.progress_duration, it.progress_played == 1L, it.progress_updated ?: 0)
+            }
+            BookRow(book, progress)
+        }
+    }
 
     /** Every downloaded episode, of any podcast. */
     fun downloadedEpisodeIds(): Flow<Set<MediaId>> =
@@ -778,7 +802,8 @@ class MediaLibrary(private val db: MediaDatabase) {
         is MediaSource.Subtitle -> Triple(if (online) ONLINE_SUBTITLE_SOURCE else SUBTITLE_SOURCE, path, null)
     }
 
-    private fun Item.toItem(): CatalogItem {
+    /** A row as its item. A book's [chapters] are a query each, so lists that re-emit often skip them. */
+    private fun Item.toItem(chapters: Boolean = true): CatalogItem {
         val id = MediaId(id)
         val parent = parent_id?.let(::MediaId)
         val subtitleId = subtitle_id?.let(::MediaId)
@@ -810,8 +835,11 @@ class MediaLibrary(private val db: MediaDatabase) {
             )
             BOOK -> Book(
                 id, title, subtitle,
-                media.chapters(id.value).executeAsList().map { Chapter(it.title, it.start_ms) },
-                duration, artwork_url,
+                if (chapters) media.chapters(id.value).executeAsList().map { Chapter(it.title, it.start_ms) } else emptyList(),
+                duration, artwork_url, overview,
+            )
+            BOOK_PART -> BookPart(
+                id, title, requireNotNull(parent), parent_title, subtitle, number?.toInt() ?: 0, duration, artwork_url,
             )
             else -> error("Unknown item kind '$kind' for $id")
         }
@@ -828,6 +856,7 @@ class MediaLibrary(private val db: MediaDatabase) {
         const val PODCAST = "podcast"
         const val PODCAST_EPISODE = "podcast_episode"
         const val BOOK = "book"
+        const val BOOK_PART = "book_part"
         const val SUBTITLE_SOURCE = "subtitle"
         const val ONLINE_SUBTITLE_SOURCE = "subtitle_online"
         const val REMOTE_SOURCE = "remote"
@@ -905,7 +934,10 @@ class MediaLibrary(private val db: MediaDatabase) {
                     PODCAST_EPISODE, parent = podcastId, parentTitle = podcastTitle, duration = durationMs,
                     enclosure = enclosureUrl, published = publishedAtMs, overview = overview,
                 )
-                is Book -> row(BOOK, subtitle = author, duration = durationMs)
+                is Book -> row(BOOK, subtitle = author, duration = durationMs, overview = overview)
+                is BookPart -> row(
+                    BOOK_PART, subtitle = author, parent = bookId, parentTitle = bookTitle, number = number, duration = durationMs,
+                )
             }
         }
     }

@@ -5,6 +5,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.FolderKind
@@ -406,7 +407,97 @@ class FolderTest {
     }
 }
 
+class BookLibraryTest {
+    private val library = openMediaLibrary(null)
+    private val book = Book(
+        MediaId("local:book:1"), "Dune", "Frank Herbert", listOf(Chapter("One", 0), Chapter("Two", 25_000)), 40_000,
+    )
+
+    private fun part(n: Int) =
+        BookPart(MediaId("local:part:$n"), "Dune $n", book.id, book.title, book.author, n, 20_000)
+
+    private fun scan() {
+        library.upsert(book, 1)
+        listOf(part(1), part(0)).forEach { library.upsert(it, 1) }
+        listOf(0, 1).forEach {
+            library.saveScannedFile("/books", ScannedFile("/books/dune/$it.mp3", 1, 1, part(it).id))
+        }
+    }
+
+    @Test
+    fun partsComeBackInOrderAndStayOutOfLists() = runBlocking {
+        scan()
+        assertEquals(listOf(part(0), part(1)), library.children(book.id))
+        assertEquals(book, library.item(book.id))
+        assertEquals(listOf(book.id), library.search("dune").map { it.id })
+        library.recordPlay(book.id, 5)
+        assertEquals(listOf(book.id), library.recentlyPlayed().map { it.id })
+        assertEquals(listOf(book.id), library.mostPlayed(MediaKind.Audiobook).first().map { it.id })
+    }
+
+    @Test
+    fun bookListsSkipChaptersAndCarryProgress() = runBlocking {
+        scan()
+        library.saveProgress(book.id, PlaybackProgress(30_000, 40_000, false, 10))
+        val rows = library.books().first()
+        assertEquals(listOf(book.copy(chapters = emptyList())), rows.map { it.book })
+        assertEquals(30_000, rows.single().progress?.positionMs)
+        assertEquals(listOf(book.copy(chapters = emptyList())), library.continueListening().first())
+    }
+
+    @Test
+    fun aRescanKeepsTheStoredCoverAndOverview() {
+        library.upsert(book.copy(artworkUrl = "https://covers/dune.jpg", overview = "Spice."), 1)
+        library.upsert(book.copy(chapters = listOf(Chapter("Only", 0))), 2)
+        val stored = library.item(book.id) as Book
+        assertEquals("https://covers/dune.jpg", stored.artworkUrl)
+        assertEquals("Spice.", stored.overview)
+        assertEquals(listOf(Chapter("Only", 0)), stored.chapters)
+    }
+
+    @Test
+    fun removingTheFolderRemovesItsBooksButNotOthers() {
+        val other = Book(MediaId("ol:other"), "Other", null, listOf(Chapter("One", 0)))
+        library.upsert(other, 1)
+        library.addFolder("/books", ca.taibo.mediaplayer.model.FolderKind.Listen, 1) { _, _ -> false }
+        scan()
+        library.removeFolder("/books")
+        assertNull(library.item(book.id))
+        assertNull(library.item(part(0).id))
+        assertTrue(library.children(book.id).isEmpty())
+        assertEquals(other, library.item(other.id))
+    }
+}
+
 class FolderKindMigrationTest {
+    @Test
+    fun listenMigrationKeepsMusicAndWatchFolders() {
+        val snapshot = File("src/commonMain/sqldelight/databases/8.db")
+        val copy = File.createTempFile("schema8", ".db").also { it.deleteOnExit() }
+        snapshot.copyTo(copy, overwrite = true)
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${copy.absolutePath}", Properties())
+        listOf(
+            "INSERT INTO folder(uri, kind, added_at) VALUES ('/music', 'music', 1)",
+            "INSERT INTO folder(uri, kind, added_at) VALUES ('/videos', 'watch', 2)",
+            "INSERT INTO scanned_file(uri, folder_uri, size_bytes, modified_at, track_id) VALUES ('/music/a.mp3', '/music', 1, 1, 'local:track:a')",
+        ).forEach { driver.execute(null, it, 0) }
+
+        MediaDatabase.Schema.migrate(driver, 8, 9)
+
+        fun count(sql: String): Long =
+            driver.executeQuery(null, sql, { c -> QueryResult.Value(if (c.next().value) c.getLong(0)!! else -1L) }, 0).value
+
+        assertEquals(1, count("SELECT count(*) FROM folder WHERE uri = '/music' AND kind = 'music' AND added_at = 1"))
+        assertEquals(1, count("SELECT count(*) FROM folder WHERE uri = '/videos' AND kind = 'watch' AND added_at = 2"))
+        assertEquals(1, count("SELECT count(*) FROM scanned_file"))
+        driver.execute(null, "INSERT INTO folder(uri, kind, added_at) VALUES ('/books', 'listen', 3)", 0)
+        assertEquals(1, count("SELECT count(*) FROM folder WHERE kind = 'listen'"))
+        driver.close()
+        val library = MediaLibrary(MediaDatabase(JdbcSqliteDriver("jdbc:sqlite:${copy.absolutePath}", Properties())))
+        assertEquals(FolderKind.Listen, library.folderList().first { it.uri == "/books" }.kind)
+    }
+
+
     @Test
     fun migrationDropsFoldersAndLocalItems() {
         val snapshot = File("src/commonMain/sqldelight/databases/6.db")

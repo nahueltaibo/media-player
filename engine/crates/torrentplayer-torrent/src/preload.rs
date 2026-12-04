@@ -292,7 +292,7 @@ pub fn file_readiness(
 
 /// The file to preload: the largest playable video, or the first episode of a series pack
 /// (several videos of similar size). Samples and trailers are skipped. A torrent without
-/// video (an album, a podcast, an audiobook) starts at its first track. `None` if nothing
+/// video (an album, an audiobook) starts at its first track. `None` if nothing
 /// would play in the built-in player.
 #[must_use]
 pub fn choose_file(files: &[FileEntry]) -> Option<&FileEntry> {

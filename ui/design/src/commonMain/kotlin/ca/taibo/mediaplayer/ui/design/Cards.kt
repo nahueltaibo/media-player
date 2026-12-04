@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 
 /** Card shapes, each matching what the market leader uses for that kind of item. */
 enum class CardStyle(val width: Dp, val aspect: Float) {
-    /** Albums, playlists, podcasts, books. */
+    /** Albums, playlists, books. */
     Square(148.dp, 1f),
 
     /** Movies and shows: 2:3 posters. */

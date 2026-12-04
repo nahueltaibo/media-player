@@ -12,14 +12,6 @@ GitHub-hosted minutes on private repos cost money, so CI runs on our own runner 
 
 Runner setup and risks: [homelab bootstrap §13](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#13-ci-runners-for-private-repos).
 
-## Podcast Index keys
-
-The Listen tab's Trending row needs a Podcast Index key and secret. Builds read `PODCASTINDEX_API_KEY` and `PODCASTINDEX_API_SECRET` from the environment or `local.properties`, like `TMDB_API_KEY`. CI passes the repo secrets of the same names to the APK step only.
-
-- Never commit them. `local.properties` is gitignored.
-- The secret may hold any printable character, so `buildSrc/ApiKeys.kt` reads it verbatim (a `\` in `local.properties` stays a `\`, unlike Java properties files) and escapes it for `BuildConfig`.
-- Without them Trending is hidden and nothing else changes. AI pipeline builds have them only once they're in the dispatcher's keys file (see below).
-
 ## Testing on a device
 
 Pick the first device that works, in this order:
@@ -42,4 +34,4 @@ Issues labeled `ai` go to Claude through [ai-issue.yml](.github/workflows/ai-iss
 
 - [ai-setup](.github/actions/ai-setup/action.yml) installs the toolchain for its build and fix jobs. When CI's toolchain changes (Java, NDK, Rust, FFmpeg cache), change it there too.
 - QA drives the Poco F1 on homelab-p1 through the `ADB_SERVER_SOCKET` and `ANDROID_SERIAL` repo variables, and screenshots the desktop app under Xvfb.
-- Service keys (`TMDB_API_KEY`, `OPENSUBTITLES_API_KEY`, `PODCASTINDEX_API_KEY`, `PODCASTINDEX_API_SECRET`) come from repo secrets in CI. Pipeline sessions get them from `~/.config/issue-dispatcher/keys/media-player.env` on homelab-p1 ([homelab bootstrap §11d](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#11d-issue-dispatcher)). A missing key turns its feature off, so QA can't check it.
+- Service keys (`TMDB_API_KEY`, `OPENSUBTITLES_API_KEY`) come from repo secrets in CI. Pipeline sessions get them from `~/.config/issue-dispatcher/keys/media-player.env` on homelab-p1 ([homelab bootstrap §11d](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#11d-issue-dispatcher)). A missing key turns its feature off, so QA can't check it.

@@ -37,14 +37,6 @@ class PlaybackProfileTest {
     }
 
     @Test
-    fun spokenWordNeedsNinetyFivePercent() {
-        val podcast = PlaybackProfile.Podcast
-        assertFalse(podcast.isPlayed(positionMs = 3_400_000, durationMs = 3_600_000))
-        assertTrue(podcast.isPlayed(positionMs = 3_420_000, durationMs = 3_600_000))
-        assertFalse(podcast.isPlayed(positionMs = 3_420_000, durationMs = null))
-    }
-
-    @Test
     fun aBookCountsAsPlayedOnlyInItsLastThirtySeconds() {
         val book = PlaybackProfile.Audiobook
         val thirtyHours = 30 * 3_600_000L
@@ -54,8 +46,9 @@ class PlaybackProfileTest {
         assertTrue(book.isPlayed(positionMs = thirtyHours - 30_000, durationMs = thirtyHours))
         assertTrue(book.isPlayed(positionMs = thirtyHours, durationMs = thirtyHours))
         assertFalse(book.isPlayed(positionMs = thirtyHours, durationMs = null))
-        // Podcasts keep 95 %.
-        assertTrue(PlaybackProfile.Podcast.isPlayed(positionMs = 3_420_000, durationMs = 3_600_000))
+        // A short book counts its last 30 seconds, not its last 5 %.
+        assertFalse(book.isPlayed(positionMs = 3_420_000, durationMs = 3_600_000))
+        assertTrue(book.isPlayed(positionMs = 3_570_000, durationMs = 3_600_000))
     }
 
     @Test

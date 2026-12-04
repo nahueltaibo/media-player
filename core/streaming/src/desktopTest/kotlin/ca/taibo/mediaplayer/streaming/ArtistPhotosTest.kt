@@ -49,7 +49,7 @@ class ArtistPhotosTest {
 
     // Only artists with something to play are listed.
     private fun playable(id: MediaId) =
-        library.addSource(id, StoredSource(MediaSource.Remote("https://x/${id.value}"), null, pinned = false, 0))
+        library.addSource(id, StoredSource(MediaSource.UserFile("/x/${id.value}"), null, pinned = false, 0))
 
     private fun track(id: String, artist: MediaId, album: MediaId? = null) {
         library.upsert(Track(MediaId(id), id, artist, null, album, null), 0)

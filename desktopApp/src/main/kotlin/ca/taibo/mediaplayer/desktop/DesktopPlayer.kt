@@ -95,7 +95,7 @@ class DesktopPlayer(
         val s = _state.value
         if (s.current == null) return@change
         if (s.playing) output.pause() else {
-            // Ended: start the track or episode again rather than sit at its end.
+            // Ended: start the track or book again rather than sit at its end.
             if (output.status().finished || s.ended) load(0, play = true) else output.play()
         }
         poll()
@@ -322,7 +322,7 @@ class DesktopPlayer(
                     load(0, play)
                     return
                 }
-                // A podcast, or a book's last part, stops at its end: there is no queue after it.
+                // A book, or its last part, stops at its end: there is no queue after it.
                 s.spoken -> {
                     pauseAtEnd = false
                     _state.value = s.copy(ended = true, playing = false)

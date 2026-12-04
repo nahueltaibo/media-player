@@ -35,25 +35,6 @@ class NativeEngineTest {
     }
 
     @Test
-    fun thePodcastCatalogWorksWithoutAKeyAndRefusesNonFeeds() {
-        val catalog = openPodcastCatalog()
-        assertEquals(emptyList(), catalog.trending(10))
-        val error = assertFailsWith<FeedUnreadableException> { catalog.feed("not a feed address") }
-        assertEquals("This feed can't be read", error.message)
-        assertFailsWith<CatalogRefusedException> { catalog.search("  ") }
-    }
-
-    @Test
-    fun aDownloadThatCantConnectFails() {
-        val dest = kotlin.io.path.createTempDirectory().resolve("ep.mp3").toString()
-        val download = fileDownload("http://127.0.0.1:9/ep.mp3", dest)
-        assertFailsWith<DownloadFailedException> { download.run() }
-        assertEquals(0, download.progress().bytes)
-        download.cancel()
-        assertFailsWith<DownloadCancelledException> { download.run() }
-    }
-
-    @Test
     fun subtitleSearchOpensWithAKeyOnly() {
         assertFailsWith<CatalogKeyException> { openSubtitleSearch(" ") }
         assertFailsWith<CatalogRefusedException> { openSubtitleSearch("TestKey0123456789").search(SubtitleQuery()) }

@@ -60,8 +60,6 @@ librqbit-tracker-comms = "9.0.1"
 # our own (torrentplayer-net incoming.rs). Already built for librqbit (same version).
 librqbit-upnp = "9.0.1"
 proptest = "1.7"
-# Reads podcast RSS feeds in mediaplayer-ffi. Already built for another dependency (same version).
-quick-xml = "0.41"
 # Same version and TLS backend librqbit already uses, so no second copy is built.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1.0.228", features = ["derive"] }

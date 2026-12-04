@@ -1,9 +1,9 @@
 -- Every catalog entry, whatever its kind, so search, history and home rows read one table.
--- kind is the CatalogItem class: artist, album, track, movie, show, season, episode, podcast,
--- podcast_episode, book or book_part. parent_id points up: track to album, album to artist, season
--- and episode to show, podcast_episode to podcast, book_part (one file of a book, number its order)
--- to book. tmdb_id and what follows it come from TMDB for
--- videos; matched_at is when TMDB was last asked, and a null tmdb_id then means no match.
+-- kind is the CatalogItem class: artist, album, track, movie, show, season, episode, book or
+-- book_part. parent_id points up: track to album, album to artist, season and episode to show,
+-- book_part (one file of a book, number its order) to book. feed_url, enclosure_url and
+-- published_at are left from an older version and stay empty. tmdb_id and what follows it come
+-- from TMDB for videos; matched_at is when TMDB was last asked, and a null tmdb_id then means no match.
 CREATE TABLE item (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,

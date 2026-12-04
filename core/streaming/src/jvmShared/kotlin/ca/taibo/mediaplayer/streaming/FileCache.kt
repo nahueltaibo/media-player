@@ -22,3 +22,18 @@ class FileCache(val dir: File) : CacheFiles {
         File(path).delete()
     }
 }
+
+/**
+ * Deletes the episode files older versions left in the cache: partial downloads under
+ * `downloads`, and finished ones, named after their `pod:ep:` ids. Their library rows are
+ * already gone, so nothing else would ever reclaim them.
+ *
+ * An upgrade sweep for what builds before #65 left behind: it can go once no install predates
+ * that change.
+ */
+fun FileCache.removeEpisodeFiles() {
+    File(dir, "downloads").deleteRecursively()
+    dir.listFiles { file -> file.isFile && file.name.startsWith(EPISODE_FILE_PREFIX) }?.forEach { it.delete() }
+}
+
+private const val EPISODE_FILE_PREFIX = "pod_ep_"

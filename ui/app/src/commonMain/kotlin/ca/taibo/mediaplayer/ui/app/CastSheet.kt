@@ -105,7 +105,7 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
         delay(HINT_DELAY_MS)
         hint = true
     }
-    // Why a pick was refused, such as a podcast playing.
+    // Why a pick was refused, such as a book playing.
     val notices = remember { SnackbarHostState() }
     LaunchedEffect(casting) { casting.notices.collect { notices.showSnackbar(it) } }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {

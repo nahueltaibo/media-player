@@ -27,7 +27,6 @@ import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.playback.ListenSettings
-import ca.taibo.mediaplayer.streaming.needsInsecureConnection
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -51,9 +50,6 @@ class PlaybackService : MediaLibraryService() {
     private var exo: ExoPlayer? = null
     private var applied: ItemPlayback? = null
 
-    // The current item's https address failed where its feed gave http.
-    private var insecure = false
-
     // The Listen settings' skip silence switch, read once and then kept by the app's commands.
     @Volatile
     private var skipSilence = false
@@ -70,14 +66,12 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         ListenLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         // A torrent stream may wait for peers before its first bytes, far past Media3's 8 s.
-        // Podcast hosts and their tracking links often redirect from http to https and back.
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
-            .setAllowCrossProtocolRedirects(true)
         val host = application as LibraryHost
-        val checked = InsecureCheckDataSource.Factory(DefaultDataSource.Factory(this, http), host.queueItems::isUpgraded)
-        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(checked, host.queueItems.resolver))
+        val upstream = DefaultDataSource.Factory(this, http)
+        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(upstream, host.queueItems.resolver))
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(sources)
             .setAudioAttributes(attributes(speech = false), true)
@@ -98,7 +92,6 @@ class PlaybackService : MediaLibraryService() {
         // Here rather than in the app's controller, so it also covers Android Auto and resumption.
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                insecure = false
                 bookTimeline = null
                 // The sleep timer's pause at the end was for the item before. One that played to
                 // its end is left alone: the pause fires and clears it there.
@@ -142,11 +135,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (needsInsecureConnection(error)) {
-                    insecure = true
-                    publishExtras()
-                }
-                if (applied?.speech == true) ListenLog.log("error ${error.errorCodeName} insecure=$insecure at ${player.currentPosition}")
+                if (applied?.speech == true) ListenLog.log("error ${error.errorCodeName} at ${player.currentPosition}")
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -242,7 +231,6 @@ class PlaybackService : MediaLibraryService() {
         session?.setSessionExtras(
             Bundle().apply {
                 putBoolean(EXTRA_SKIP_SILENCE, exo?.skipSilenceEnabled == true)
-                putBoolean(EXTRA_INSECURE, insecure)
             },
         )
     }
@@ -403,6 +391,3 @@ internal const val EXTRA_SKIP_SILENCE = "skip_silence"
 /** Pauses at the end of the current item, for the sleep timer; its argument is [EXTRA_PAUSE_AT_END]. */
 internal const val COMMAND_PAUSE_AT_END = "ca.taibo.mediaplayer.PAUSE_AT_END"
 internal const val EXTRA_PAUSE_AT_END = "pause_at_end"
-
-/** Session extra: the current item needs an insecure connection, which the app doesn't allow. */
-internal const val EXTRA_INSECURE = "insecure"

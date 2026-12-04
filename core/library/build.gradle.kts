@@ -15,8 +15,6 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":core:db"))
-            // The podcast catalog, which runs without the torrent engine.
-            api(project(":core:engine"))
             api(libs.coroutines.core)
         }
         // The artwork store is plain java.io, shared by both targets.

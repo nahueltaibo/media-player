@@ -5,8 +5,8 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.playback.isSpoken
 
 /**
- * How the service plays one item: podcasts and books at their own speed, as speech, with skip
- * silence when it's on and 15 s / 30 s skip buttons; music at 1x with none of that.
+ * How the service plays one item: a book at its own speed, as speech, with skip silence when
+ * it's on and 15 s / 30 s skip buttons; music at 1x with none of that.
  */
 data class ItemPlayback(val speed: Float, val speech: Boolean, val skipSilence: Boolean, val skipButtons: Boolean) {
     companion object {

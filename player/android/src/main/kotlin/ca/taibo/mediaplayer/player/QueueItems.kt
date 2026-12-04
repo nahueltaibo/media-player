@@ -7,10 +7,8 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.QueueEntry
-import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -74,13 +72,6 @@ class QueueItems(
 
     fun entry(mediaId: String): QueueEntry? = entries[mediaId]
 
-    /** Whether [uri] is a queued episode's http enclosure asked for over https instead. */
-    fun isUpgraded(uri: String): Boolean = entries.values.any { entry ->
-        val enclosure = (entry.item as? PodcastEpisode)?.enclosureUrl ?: return@any false
-        val remote = PlaySource.Remote(enclosure)
-        remote.upgraded && remote.uri() == uri
-    }
-
     fun forget(mediaId: String) {
         entries.remove(mediaId)
         speeds.remove(mediaId)
@@ -101,13 +92,6 @@ class QueueItems(
             .setAlbumTitle(item.albumTitle)
             .setArtworkUri(artwork(item.artworkUrl))
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-        // The lock screen shows the podcast's name under the episode, as a track's artist.
-        is PodcastEpisode -> MediaMetadata.Builder()
-            .setTitle(item.title)
-            .setArtist(item.podcastTitle)
-            .setAlbumTitle(item.podcastTitle)
-            .setArtworkUri(artwork(item.artworkUrl))
-            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
         // The lock screen shows the book and its author, not the file.
         is BookPart -> MediaMetadata.Builder()
             .setTitle(item.bookTitle ?: item.title)

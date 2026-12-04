@@ -113,8 +113,6 @@ class TrackPublisher(
             val file = info.files.firstOrNull { it.index == p.file }
             LoopbackMedia(engine.streamUrl(p.infoHash, p.file), mimeOf(file?.path, video), file?.sizeBytes) to file?.path
         }
-        // Only podcasts download directly, and they don't cast.
-        is PlaySource.Remote -> null
         null -> null
     }
 

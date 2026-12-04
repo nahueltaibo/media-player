@@ -361,7 +361,7 @@ class AlbumResolver(
         tracks.associate { track ->
             track.id to when (sources.playable(track.id)) {
                 is PlaySource.Local -> TrackAvailability.Downloaded
-                is PlaySource.Stream, is PlaySource.Remote -> TrackAvailability.ReadyToStream
+                is PlaySource.Stream -> TrackAvailability.ReadyToStream
                 null -> TrackAvailability.NotFound
             }
         },

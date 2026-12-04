@@ -92,7 +92,7 @@ class LibraryScanner(
             }
             val gone = known.keys - found.map { it.uri }.toSet()
             if (kind == FolderKind.Listen) {
-                FolderWork(folder, found, emptyList(), gone, booksToRead(folder, found, changed.map { it.uri }.toSet()))
+                FolderWork(folder, found, emptyList(), gone, booksToRead(folder, found, changed.map { it.uri }.toSet(), known))
             } else {
                 FolderWork(folder, found, changed, gone)
             }
@@ -151,13 +151,16 @@ class LibraryScanner(
 
     /**
      * The books of a listen folder to read again: those with a file in [changed], or whose parts
-     * differ from what the library holds, as when a file went or moved to another book.
+     * differ from what the library holds, as when a file went or moved to another book. A file
+     * skipped before and unchanged since isn't expected among the parts.
      */
-    private fun booksToRead(folder: String, found: List<AudioFile>, changed: Set<String>): List<BookGroup> =
-        groupBooks(found).filter { book ->
+    private fun booksToRead(folder: String, found: List<AudioFile>, changed: Set<String>, known: Map<String, ScannedFile>): List<BookGroup> {
+        val skipped = known.values.filter { it.trackId.value.startsWith(SKIPPED_PREFIX) }.map { it.uri }.toSet()
+        return groupBooks(found).filter { book ->
             book.files.any { it.uri in changed } ||
-                library.children(bookId(folder, book)).map { it.id } != book.files.map { partId(it) }
+                library.children(bookId(folder, book)).map { it.id } != book.files.filterNot { it.uri in skipped }.map { partId(it) }
         }
+    }
 
     private class PartRead(val file: AudioFile, val tags: AudioTags, val durationMs: Long, val chapters: FileChapters)
 
@@ -181,6 +184,15 @@ class LibraryScanner(
             }
             if (read == null) failed++
             read
+        }
+        // Remembered, so the next scan doesn't read the book again until the file changes.
+        val skipped = book.files.filter { f -> parts.none { it.file == f } }
+        if (skipped.isNotEmpty()) {
+            library.batch {
+                skipped.forEach {
+                    library.saveScannedFile(folder, ScannedFile(it.uri, it.sizeBytes, it.modifiedAtMs, MediaId(SKIPPED_PREFIX + partId(it).value)))
+                }
+            }
         }
         if (parts.isEmpty()) return 0 to failed
 
@@ -325,6 +337,9 @@ class LibraryScanner(
 
         /** Read from listen folders only, so a music folder never lists an audiobook. */
         private val BOOK_EXTENSIONS = listenOnlyExtensions
+
+        /** A scanned file's track id when the file was skipped: no item has it, so nothing treats it as one. */
+        private const val SKIPPED_PREFIX = "skipped:"
 
         /** A book's id: its directory, or its file when it is one loose file. Renaming the folder makes a new book. */
         internal fun bookId(folder: String, book: BookGroup) = MediaId("local:book:${key(book.key(folder))}")

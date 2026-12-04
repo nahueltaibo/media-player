@@ -165,6 +165,25 @@ class AudiobookScanTest {
     }
 
     @Test
+    fun aSkippedPartIsRememberedUntilItChanges() = runTest {
+        addFolder("/books", FolderKind.Listen)
+        add("/books/Dune/01.mp3", AudioTags(album = "Dune", durationMs = 20_000))
+        add("/books/Dune/02.mp3", AudioTags(album = "Dune"))
+        assertEquals(1, scanner.scan().failed)
+        assertEquals(2, reads)
+        // Nothing changed: nothing is read, and nothing fails again.
+        val again = scanner.scan()
+        assertEquals(0, again.failed)
+        assertEquals(2, reads)
+        assertEquals(1, parts(book("dune")).size)
+        // Once the file changes, its book is read again.
+        add("/books/Dune/02.mp3", AudioTags(album = "Dune", durationMs = 10_000), size = 11)
+        scanner.scan()
+        assertEquals(4, reads)
+        assertEquals(30_000, book("dune").durationMs)
+    }
+
+    @Test
     fun aBookFolderPickedDirectlyIsNamedAfterIt() = runTest {
         addFolder("/sdcard/The_Time_Machine", FolderKind.Listen)
         add("/sdcard/The_Time_Machine/01.mp3")

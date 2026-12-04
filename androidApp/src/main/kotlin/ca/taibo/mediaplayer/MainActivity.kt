@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.ui.app.App
 import ca.taibo.mediaplayer.ui.app.AppServices
+import ca.taibo.mediaplayer.ui.app.Pickers
+import ca.taibo.mediaplayer.ui.app.VideoUi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,27 +57,10 @@ class MainActivity : ComponentActivity() {
         }
         val app = application as MediaPlayerApp
         val services = AppServices(
-            library = app.library,
-            scanner = app.scanner,
-            player = app.player,
-            pickFolder = ::pickFolder,
-            pickTextFile = ::pickTextFile,
-            folderLabel = app.folders::label,
-            releaseFolder = ::releaseFolder,
-            now = System::currentTimeMillis,
-            streaming = app.streaming,
-            casting = app.casting,
-            video = app.video,
-            castVideo = app.video::castTo,
-            videoSurface = { VideoSurface(app.video) },
+            core = app.core,
+            pickers = Pickers(::pickFolder, app.folders::label, ::releaseFolder, ::pickTextFile),
+            videoUi = VideoUi(surface = { VideoSurface(app.video) }, castTo = app.video::castTo),
             licences = { withContext(Dispatchers.IO) { readLicences() } },
-            tmdb = app.tmdb,
-            subtitleLanguages = app.subtitleLanguages,
-            subtitles = app.subtitles.takeIf { it.available },
-            videoResolver = app.videoResolver,
-            nextEpisodes = app.nextEpisodes,
-            background = app.scope,
-            sleepTimer = app.sleepTimer,
         )
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
@@ -134,7 +119,7 @@ class MainActivity : ComponentActivity() {
         val engine = runCatching { "Streaming engine ${loadStreamingEngine().version}" }
             .getOrElse { "Streaming engine didn't load: ${it.cause?.message ?: it.message}" }
         val app = packageManager.getPackageInfo(packageName, 0).versionName
-        val streaming = (application as MediaPlayerApp).streamingError?.let { "Streaming is off: $it" }
+        val streaming = (application as MediaPlayerApp).core.engineError?.let { "Streaming is off: $it" }
         return listOfNotNull(engine, "App $app", streaming)
     }
 }

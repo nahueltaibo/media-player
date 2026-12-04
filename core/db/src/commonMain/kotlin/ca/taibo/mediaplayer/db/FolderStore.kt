@@ -1,0 +1,92 @@
+package ca.taibo.mediaplayer.db
+
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import ca.taibo.mediaplayer.model.FolderKind
+import ca.taibo.mediaplayer.model.MediaId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/** The folders the user picked and what the scanner saw in them. */
+interface FolderStore {
+    fun folders(): Flow<List<LibraryFolder>>
+
+    fun folderList(): List<LibraryFolder>
+
+    /**
+     * Saves [uri] as a [kind] folder unless it is, contains or sits inside a folder already added,
+     * in any kind. [overlaps] tells whether two folder uris share files; equal uris always do.
+     */
+    fun addFolder(uri: String, kind: FolderKind, nowMs: Long, overlaps: (String, String) -> Boolean): AddFolderResult
+
+    /** Forgets [uri] and everything scanned from it, then drops albums and artists left empty. */
+    fun removeFolder(uri: String)
+
+    fun scannedFiles(folder: String): List<ScannedFile>
+
+    fun saveScannedFile(folder: String, file: ScannedFile)
+
+    fun forgetScannedFile(uri: String)
+
+    /**
+     * Deletes local tracks, videos and book parts no file points at, then the albums, artists,
+     * seasons, shows and books left empty.
+     */
+    fun pruneOrphans()
+}
+
+internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
+    override fun folders(): Flow<List<LibraryFolder>> = collection.folders().asFlow().mapToList(Dispatchers.Default)
+        .map { rows -> rows.map { it.toFolder() } }
+
+    override fun folderList(): List<LibraryFolder> = collection.folders().executeAsList().map { it.toFolder() }
+
+    override fun addFolder(uri: String, kind: FolderKind, nowMs: Long, overlaps: (String, String) -> Boolean): AddFolderResult =
+        db.transactionWithResult {
+            val clash = collection.folders().executeAsList().firstOrNull { it.uri == uri || overlaps(it.uri, uri) }
+            if (clash != null) {
+                val existing = clash.toFolder()
+                AddFolderResult.Overlaps(existing.uri, existing.kind)
+            } else {
+                collection.addFolder(uri, kind.column, nowMs)
+                AddFolderResult.Added
+            }
+        }
+
+    override fun removeFolder(uri: String): Unit = db.transaction {
+        collection.scannedFiles(uri).executeAsList().forEach { collection.removeScannedFile(it.uri) }
+        collection.removeFolder(uri)
+        pruneOrphans()
+    }
+
+    override fun scannedFiles(folder: String): List<ScannedFile> =
+        collection.scannedFiles(folder).executeAsList().map {
+            ScannedFile(it.uri, it.size_bytes, it.modified_at, MediaId(it.track_id))
+        }
+
+    override fun saveScannedFile(folder: String, file: ScannedFile) {
+        collection.upsertScannedFile(
+            Scanned_file(file.uri, folder, file.sizeBytes, file.modifiedAtMs, file.trackId.value),
+        )
+    }
+
+    override fun forgetScannedFile(uri: String) {
+        collection.removeScannedFile(uri)
+    }
+
+    override fun pruneOrphans(): Unit = db.transaction {
+        collection.orphanTracks().executeAsList().forEach { id ->
+            media.deleteItem(id)
+            playback.removeSourcesOf(id)
+        }
+        collection.emptyBooks().executeAsList().forEach {
+            media.deleteItem(it)
+            media.deleteChapters(it)
+        }
+        collection.emptyAlbums().executeAsList().forEach { media.deleteItem(it) }
+        collection.emptyArtists().executeAsList().forEach { media.deleteItem(it) }
+        collection.emptySeasons().executeAsList().forEach { media.deleteItem(it) }
+        collection.emptyShows().executeAsList().forEach { media.deleteItem(it) }
+    }
+}

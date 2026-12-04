@@ -40,9 +40,9 @@ import ca.taibo.mediaplayer.engine.TorrentStats
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Track
-import ca.taibo.mediaplayer.streaming.DiscoveryStats
-import ca.taibo.mediaplayer.streaming.DiscoveryTotal
-import ca.taibo.mediaplayer.streaming.PreResolver
+import ca.taibo.mediaplayer.music.DiscoveryStats
+import ca.taibo.mediaplayer.music.DiscoveryTotal
+import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers

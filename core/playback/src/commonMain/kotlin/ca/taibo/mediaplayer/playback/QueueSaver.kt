@@ -1,6 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
-import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.db.QueueStore
 import ca.taibo.mediaplayer.db.SavedPosition
 import ca.taibo.mediaplayer.model.MediaId
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
  * Saves the queue as it changes and puts it back after the app restarts, paused where it was.
  * The items are rewritten only when the queue changes; the position at most every [everyMs].
  */
-class QueueSaver(private val library: MediaLibrary, private val now: () -> Long, private val everyMs: Long = 5_000) {
+class QueueSaver(private val library: QueueStore, private val now: () -> Long, private val everyMs: Long = 5_000) {
     private var savedKeys: List<Long>? = null
     private var savedAt = 0L
     private var savedPlaying = false

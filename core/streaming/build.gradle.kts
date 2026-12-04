@@ -17,7 +17,6 @@ kotlin {
             api(project(":core:db"))
             api(project(":core:engine"))
             api(project(":core:playback"))
-            implementation(project(":core:library"))
             api(libs.coroutines.core)
         }
         // The cache's file moves are plain java.io, shared by both targets.
@@ -27,9 +26,13 @@ kotlin {
         getByName("desktopMain") {
             kotlin.srcDir("src/jvmShared/kotlin")
         }
-        getByName("desktopTest").dependencies {
-            implementation(libs.kotlin.test)
-            implementation(libs.coroutines.test)
+        getByName("desktopTest") {
+            // The fake engine and cache files, shared with the music and video tests.
+            kotlin.srcDir("src/testShared/kotlin")
+            dependencies {
+                implementation(libs.kotlin.test)
+                implementation(libs.coroutines.test)
+            }
         }
     }
 }

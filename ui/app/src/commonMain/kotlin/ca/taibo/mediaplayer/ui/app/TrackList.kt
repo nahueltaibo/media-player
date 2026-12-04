@@ -38,7 +38,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,8 +47,6 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /** Play and Shuffle, side by side, at the top of every list of songs. */
 @Composable
@@ -125,7 +122,6 @@ fun TrackMenu(track: Track, services: AppServices, navigator: Navigator) {
     var open by remember { mutableStateOf(false) }
     var choosingPlaylist by remember { mutableStateOf(false) }
     val liked by remember(track.id) { services.library.isLiked(track.id) }.collectAsState(false)
-    val scope = rememberCoroutineScope()
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Filled.MoreVert, contentDescription = "More for ${track.title}", tint = AppTheme.colors.muted)
@@ -136,7 +132,7 @@ fun TrackMenu(track: Track, services: AppServices, navigator: Navigator) {
             MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { open = false; choosingPlaylist = true }
             MenuItem(if (liked) "Remove from Liked" else "Like", if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
                 open = false
-                scope.launch(Dispatchers.Default) { services.library.setLiked(track.id, !liked, services.now()) }
+                services.actions.setLiked(track.id, !liked)
             }
             val album = track.albumId
             if (album != null) MenuItem("Go to album", Icons.Filled.Album) { open = false; navigator.open(Route.Album(album)) }
@@ -161,7 +157,6 @@ private fun MenuItem(label: String, icon: ImageVector, onClick: () -> Unit) = Dr
 fun AddToPlaylistDialog(tracks: List<Track>, services: AppServices, onDone: () -> Unit) {
     val playlists by remember { services.library.playlists() }.collectAsState(emptyList())
     var name by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
     val ids = tracks.map { it.id }
     AlertDialog(
         onDismissRequest = onDone,
@@ -175,7 +170,7 @@ fun AddToPlaylistDialog(tracks: List<Track>, services: AppServices, onDone: () -
                             style = AppTheme.type.body,
                             color = AppTheme.colors.text,
                             modifier = Modifier.fillMaxWidth().clickable {
-                                scope.launch(Dispatchers.Default) { services.library.addToPlaylist(playlist.id, ids) }
+                                services.actions.addToPlaylist(playlist.id, ids)
                                 onDone()
                             }.padding(vertical = Space.m),
                         )
@@ -188,10 +183,7 @@ fun AddToPlaylistDialog(tracks: List<Track>, services: AppServices, onDone: () -
             TextButton(
                 enabled = name.isNotBlank(),
                 onClick = {
-                    scope.launch(Dispatchers.Default) {
-                        val id = services.library.createPlaylist(name.trim(), services.now())
-                        services.library.addToPlaylist(id, ids)
-                    }
+                    services.actions.createPlaylist(name, ids)
                     onDone()
                 },
             ) { Text("Create") }

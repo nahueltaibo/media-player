@@ -19,7 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.playback.AutoplayNext
-import ca.taibo.mediaplayer.streaming.SubtitleLanguages
+import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers

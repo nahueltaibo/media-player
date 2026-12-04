@@ -1,87 +1,54 @@
 package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.runtime.Composable
+import ca.taibo.mediaplayer.app.AppCore
 import ca.taibo.mediaplayer.cast.CastDevice
-import ca.taibo.mediaplayer.cast.Casting
-import ca.taibo.mediaplayer.db.MediaLibrary
-import ca.taibo.mediaplayer.engine.MusicCatalog
-import ca.taibo.mediaplayer.engine.Streaming
-import ca.taibo.mediaplayer.library.LibraryScanner
-import ca.taibo.mediaplayer.playback.Player
-import ca.taibo.mediaplayer.playback.SleepTimer
 import ca.taibo.mediaplayer.playback.VideoPlayback
-import ca.taibo.mediaplayer.streaming.AlbumResolver
 import ca.taibo.mediaplayer.streaming.BookPlayer
-import ca.taibo.mediaplayer.streaming.MediaCache
-import ca.taibo.mediaplayer.streaming.NextEpisodes
-import ca.taibo.mediaplayer.streaming.OfflineKeeper
-import ca.taibo.mediaplayer.streaming.OnlineSubtitles
-import ca.taibo.mediaplayer.streaming.PreResolver
-import ca.taibo.mediaplayer.streaming.PrivacySettings
-import ca.taibo.mediaplayer.streaming.SourceResolver
-import ca.taibo.mediaplayer.streaming.StreamFollower
-import ca.taibo.mediaplayer.streaming.StreamRules
-import ca.taibo.mediaplayer.streaming.SubtitleLanguages
-import ca.taibo.mediaplayer.streaming.TmdbAccess
-import ca.taibo.mediaplayer.streaming.VideoResolver
-import kotlinx.coroutines.CoroutineScope
 
-/** What the screens need from the platform. Each app builds one at start-up. */
-class AppServices(
-    val library: MediaLibrary,
-    val scanner: LibraryScanner,
-    val player: Player,
+/** How the user hands the app folders and files. */
+class Pickers(
     /** Shows the system folder picker; null when the user cancels. */
-    val pickFolder: suspend () -> String?,
-    /** Shows the system file picker and returns the small text file chosen; null when cancelled. */
-    val pickTextFile: suspend () -> String? = { null },
+    val folder: suspend () -> String?,
     /** A short name for a folder, for Settings. */
     val folderLabel: (String) -> String,
-    /** Gives up the access [pickFolder] took to a folder that was then refused. */
-    val releaseFolder: (String) -> Unit,
-    val now: () -> Long,
-    /** Null when the engine didn't load: the catalog and streaming stay hidden. */
-    val streaming: StreamingServices? = null,
-    /** Null where casting isn't set up; the cast button stays hidden. */
-    val casting: Casting? = null,
-    /** Plays movies and episodes; null where video can't play yet, as on desktop. */
-    val video: VideoPlayback? = null,
-    /** Plays the open video on a cast device; null where videos don't cast, and the button stays hidden. */
-    val castVideo: ((CastDevice) -> Unit)? = null,
-    /** Draws [video]'s picture full screen. */
-    val videoSurface: (@Composable (VideoPlayback) -> Unit)? = null,
+    /** Gives up the access [folder] took to a folder that was then refused. */
+    val releaseFolder: (String) -> Unit = {},
+    /** Shows the system file picker and returns the small text file chosen; null when cancelled. */
+    val textFile: suspend () -> String? = { null },
+)
+
+/** What the video screen needs from the platform's player. */
+class VideoUi(
+    /** Draws the video's picture full screen. */
+    val surface: @Composable (VideoPlayback) -> Unit,
+    /** Plays the open video on a cast device. */
+    val castTo: (CastDevice) -> Unit,
+)
+
+/** What the screens need: the shared services and the platform's own pieces. */
+class AppServices(
+    val core: AppCore,
+    val pickers: Pickers,
+    /** Null where video can't play yet, as on desktop. */
+    val videoUi: VideoUi? = null,
     /** Reads the open-source notices the app ships; null where it ships none. */
     val licences: (suspend () -> String)? = null,
-    /** The movie and TV catalog's key, for Settings; null where it isn't set up. */
-    val tmdb: TmdbAccess? = null,
-    /** Says whether movies and episodes play; null knows only the library's files. */
-    val videoResolver: VideoResolver? = null,
-    /** The languages to search subtitles in, for Settings; null where videos don't play. */
-    val subtitleLanguages: SubtitleLanguages? = null,
-    /** Finds and downloads subtitles in the player; null without an OpenSubtitles key. */
-    val subtitles: OnlineSubtitles? = null,
-    /** Finds the episode after the one playing; null knows only the library's episodes. */
-    val nextEpisodes: NextEpisodes? = null,
-    /** Lives as long as the app, for work a closing screen leaves behind. */
-    val background: CoroutineScope? = null,
-    /** Pauses playback later; null hides the sleep timer button. */
-    val sleepTimer: SleepTimer? = null,
 ) {
+    val library get() = core.library
+    val scanner get() = core.scanner
+    val player get() = core.player
+    val now get() = core.now
+    val streaming get() = core.streaming
+    val casting get() = core.casting
+    val tmdb get() = core.tmdb
+    val sleepTimer get() = core.sleepTimer
+    /** Lives as long as the app, for work a closing screen leaves behind. */
+    val background get() = core.scope
+    val video get() = core.video
+
+    val actions = LibraryActions(library, background, now)
+
     /** Starts books from where they stopped, at their own speed. */
     val books = BookPlayer(library, player)
 }
-
-/** The online side: the catalog, the engine and what ties them to the library. */
-class StreamingServices(
-    val engine: Streaming,
-    val catalog: MusicCatalog,
-    val sources: SourceResolver,
-    val resolver: AlbumResolver,
-    val cache: MediaCache,
-    val keeper: OfflineKeeper,
-    val follower: StreamFollower,
-    val rules: StreamRules,
-    val privacy: PrivacySettings,
-    /** Suggests albums for the Music home row; null where it isn't set up. */
-    val discovery: PreResolver? = null,
-)

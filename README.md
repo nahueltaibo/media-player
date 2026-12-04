@@ -31,7 +31,7 @@ Gradle also builds FFmpeg with Media3's FFmpeg extension (`player/ffmpeg/build-f
 Run the tests:
 
 ```powershell
-.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :desktopApp:test
+.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest :ui:app:desktopTest :desktopApp:test
 ```
 
 ```powershell
@@ -48,7 +48,12 @@ graph TD
     UI --> Design[ui:design: theme, cards, shelves, mini player]
     UI --> Library[core:library: folder scanner, tags, covers]
     UI --> Playback[core:playback: player API, play history]
-    UI --> Streaming[core:streaming: album resolver, cache, playhead follower]
+    Apps --> App[core:app: builds the services both apps share]
+    UI --> App
+    App --> Music[core:music: album resolver, discovery, offline]
+    App --> Video[core:video: video streams, TMDB browse, subtitles]
+    Music --> Streaming[core:streaming: sources, cache, playhead follower]
+    Video --> Streaming
     Streaming --> Engine
     Streaming --> Playback
     Apps --> Player[player:android: Media3 service]
@@ -64,6 +69,8 @@ graph TD
 
 - **`engine/`** is the Rust streaming engine, moved here from torrentplayer with its history. Its docs are in [`engine/docs`](engine/docs).
 - **`mediaplayer-ffi`** is the only crate the app links. Everything it exports becomes Kotlin through UniFFI, generated at build time from the compiled library.
+- **`mediaplayer-catalog`** holds the MusicBrainz, TMDB, ListenBrainz and OpenSubtitles clients. `mediaplayer-ffi` re-exports it, so its types land in their own Kotlin package.
+- **`core:app`** wires the services once for both apps. Each app passes in a `Platform` with its own player, folders and secrets.
 - **`buildSrc/RustTasks.kt`** holds the Gradle tasks that run Cargo, cargo-ndk and the binding generator.
 - **Scanning** reads tags only from files that are new or changed since the last scan. Each folder is a music, a watch or an audiobook folder and gives only that kind's files; a folder can't be, hold or sit inside another one. Only audiobook folders read `.m4b` files. Videos get a still and their quality from the file, and sidecar subtitles beside them become choices in the player. Android reads folders through the system picker, so the app needs no storage permission.
 - **Streaming** finds an album's torrent by searching the Internet Archive and public indexes, then matches each track to a file by title or track number. It measures a few seconds of download before choosing, and moves to the next torrent if a stream stalls; Choose another version on the album page lets you pick one. Songs stream through a loopback HTTP server, and the next two in the queue download ahead.

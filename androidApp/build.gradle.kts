@@ -100,6 +100,7 @@ dependencies {
     implementation(project(":core:db"))
     implementation(project(":core:streaming"))
     implementation(project(":core:cast"))
+    implementation(project(":core:app"))
     implementation(project(":player:android"))
     implementation(libs.activity.compose)
     implementation(libs.media3.ui)

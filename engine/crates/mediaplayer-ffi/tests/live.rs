@@ -1,8 +1,7 @@
 //! Calls the real catalog, search services and swarm. Run with `cargo test -- --ignored`.
 
-use mediaplayer_ffi::{
-    AudioOutput, Catalog, NetworkSetup, Streamer, TmdbCatalog, VideoKind, WebCatalog, WebSource,
-};
+use mediaplayer_catalog::{Catalog, TmdbCatalog, VideoKind, WebCatalog, WebSource};
+use mediaplayer_ffi::{AudioOutput, NetworkSetup, Streamer};
 
 #[test]
 #[ignore = "needs the network"]

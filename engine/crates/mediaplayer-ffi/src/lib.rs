@@ -11,36 +11,20 @@ use torrentplayer_torrent::{TorrentSource, magnet_info_hash};
 mod audio;
 #[cfg(not(target_os = "android"))]
 mod audio_stream;
-mod catalog;
-mod catalog_cache;
-mod listenbrainz;
 mod network;
 mod stream;
-mod subtitles;
 mod torrent_subtitles;
-mod video_catalog;
-mod web_catalog;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
-pub use catalog::{
-    Catalog, CatalogAlbum, CatalogAlbumDetail, CatalogArtist, CatalogError, CatalogTrack,
-};
-pub use listenbrainz::{ListenBrainz, SimilarArtist};
 pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
     NetworkRules, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit, TorrentSummary,
     TrackFileMatch, UploadPolicy, match_track_files,
 };
-pub use subtitles::{
-    OpenSubtitles, SubtitleDownload, SubtitleError, SubtitleHit, SubtitleQuery, opensubtitles_hash,
-};
 pub use torrent_subtitles::{SubtitleStream, TorrentSubtitle};
-pub use video_catalog::{
-    CastMember, EpisodeDetail, ExternalIds, MovieDetail, SeasonDetail, SeasonSummary, ShowDetail,
-    TmdbCatalog, VideoHit, VideoKind,
-};
-pub use web_catalog::{WebCatalog, WebSource};
 
 uniffi::setup_scaffolding!();
+// Keeps the catalog crate's exported symbols in this library.
+mediaplayer_catalog::uniffi_reexport_scaffolding!();
 
 /// The engine version this library was built from.
 #[uniffi::export]

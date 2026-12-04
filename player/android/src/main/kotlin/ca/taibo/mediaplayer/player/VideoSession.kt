@@ -43,8 +43,13 @@ import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.StreamSubtitle
+import ca.taibo.mediaplayer.playback.TrackChoice
+import ca.taibo.mediaplayer.playback.TrackPreference
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoState
+import ca.taibo.mediaplayer.playback.VideoTrackPicks
+import ca.taibo.mediaplayer.playback.chooseAudio
+import ca.taibo.mediaplayer.playback.chooseSubtitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,6 +92,7 @@ class VideoSession(
     override val state: StateFlow<VideoState> = _state.asStateFlow()
 
     private val _player = MutableStateFlow<ExoPlayer?>(null)
+    private val trackPicks = VideoTrackPicks(library)
 
     /** The ExoPlayer a video surface shows, while a video is open. */
     val player: StateFlow<Media3?> = _player.asStateFlow()
@@ -117,6 +123,11 @@ class VideoSession(
     // The item lists a preferred torrent subtitle, built before the audio's language was known.
     private var preferredUndecided = false
 
+    // The saved pick, applied by language whenever tracks change, until the user picks a track it can't name.
+    private var preference = TrackPreference()
+    private var autoAudio = true
+    private var autoText = true
+
     // Casting. [castGen] voids callbacks from a cast since replaced or dropped.
     private var castGen = 0
     private var castDevice: CastDevice? = null
@@ -145,6 +156,9 @@ class VideoSession(
         subtitleJob?.cancel()
         requested = item
         streamed = emptyList()
+        preference = TrackPreference()
+        autoAudio = true
+        autoText = true
         subtitleJob = scope.launch {
             torrentSubtitles(item.id).catch { e -> Log.w("VideoSession", "Torrent subtitles failed: $e") }
                 .collect { addStreamed(item, it) }
@@ -153,6 +167,7 @@ class VideoSession(
             stopMusic()
             val started = SystemClock.elapsedRealtime()
             val (file, subtitles) = playableSources(item)
+            preference = withContext(Dispatchers.IO) { trackPicks.preferenceFor(item) }
             release()
             this@VideoSession.item = item
             error = null
@@ -182,13 +197,14 @@ class VideoSession(
                     this@VideoSession.tracks = tracks
                     if (onDevice) remap()
                     val pending = pendingSubtitle
-                    pending?.let(::selectText)
+                    val picked = applyPick(pending)
+                    if (!picked) pending?.let(::selectText)
                     // Kept only until the reloaded item lists its text tracks, so it can't override a later pick.
                     if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) pendingSubtitle = null
                     if (preferredUndecided && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
                         preferredUndecided = false
                         // These tracks don't show the pick just applied yet, so it would look free.
-                        if (pending == null) showPreferred()
+                        if (pending == null && !picked) showPreferred()
                     }
                 }
 
@@ -486,9 +502,90 @@ class VideoSession(
     /** Shows the preferred torrent subtitle unless the user chose a track or Off, or the audio is in its language. */
     private fun showPreferred() {
         val exo = _player.value ?: return
+        if (preference.decidesSubtitles) return
         val preferred = streamed.firstOrNull { it.preferred } ?: return
         if (C.TRACK_TYPE_TEXT in exo.trackSelectionParameters.disabledTrackTypes || selectedText() != null) return
         if (showsPreferred(audioLanguage(), preferred.language)) selectText(preferred.id)
+    }
+
+    /**
+     * Shows the saved pick's audio and subtitle languages among the tracks just listed. True when
+     * it chose the text track, which then wins over [pending], the one a reload was to keep.
+     */
+    private fun applyPick(pending: String?): Boolean {
+        val exo = _player.value ?: return false
+        val audio = options(C.TRACK_TYPE_AUDIO)
+        var heard = audioLanguage()
+        if (autoAudio) {
+            val choice = chooseAudio(preference, audio)
+            if (choice is TrackChoice.Select) {
+                find(choice.id, C.TRACK_TYPE_AUDIO)?.let { (group, i) -> overrideTrack(exo, group, i) }
+                heard = audio.firstOrNull { it.id == choice.id }?.language
+                Log.i(TAG, "Applied saved audio ${preference.audio} (track ${choice.id})")
+            }
+        }
+        if (!autoText) return false
+        // A subtitle that shows only over foreign audio waits until the audio's language is known.
+        if (preference.subtitleWhenForeign && audio.isEmpty()) return false
+        val text = options(C.TRACK_TYPE_TEXT)
+        val shown = if (pending != null) textOption(pending, text) else text.firstOrNull { it.selected }
+        return when (val choice = chooseSubtitle(preference, text, shown, heard)) {
+            TrackChoice.Keep -> false
+            TrackChoice.Off -> {
+                if (C.TRACK_TYPE_TEXT !in exo.trackSelectionParameters.disabledTrackTypes) {
+                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    Log.i(TAG, "Applied saved subtitles: off")
+                }
+                true
+            }
+            is TrackChoice.Select -> {
+                val found = find(choice.id, C.TRACK_TYPE_TEXT) ?: return false
+                showText(exo, found.first, found.second)
+                Log.i(TAG, "Applied saved subtitle ${preference.subtitle} (track ${choice.id})")
+                true
+            }
+        }
+    }
+
+    // The text option of the track with format id [id], or read from the file at [id].
+    private fun textOption(id: String, options: List<MediaTrackOption>): MediaTrackOption? {
+        val keys = tracks.groups.withIndex().filter { it.value.type == C.TRACK_TYPE_TEXT }.flatMap { (g, group) ->
+            (0 until group.length).map { i -> "$g:$i" to group.getTrackFormat(i).id }
+        }
+        val n = matchTrack(keys.map { it.second }, id) ?: return null
+        return options.firstOrNull { it.id == keys[n].first }
+    }
+
+    private fun showText(exo: ExoPlayer, group: Tracks.Group, index: Int) {
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+    }
+
+    // Saves a pick the user made, off the main thread.
+    private fun savePick(save: VideoTrackPicks.(Playable) -> Unit) {
+        val item = item ?: return
+        scope.launch(Dispatchers.IO) { trackPicks.save(item) }
+    }
+
+    private fun userPickedAudio(language: String?) {
+        if (language == null) {
+            autoAudio = false
+            return
+        }
+        preference = preference.copy(audio = language)
+        savePick { pickedAudio(it, language) }
+        Log.i(TAG, "Saved audio $language")
+    }
+
+    private fun userPickedSubtitle(language: String?, off: Boolean) {
+        autoText = false
+        preference = if (off) {
+            preference.copy(subtitle = null, subtitlesOff = true, subtitleWhenForeign = false)
+        } else {
+            preference.copy(subtitle = language, subtitlesOff = false, subtitleWhenForeign = false)
+        }
+        savePick { if (off) pickedSubtitlesOff(it) else pickedSubtitle(it, language) }
+        Log.i(TAG, "Saved subtitle ${if (off) "off" else language ?: "of unknown language"}")
     }
 
     private fun audioLanguage(): String? = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
@@ -544,6 +641,7 @@ class VideoSession(
         if (onDevice) return@withPlayer castSelect(audio = id)
         val (group, index) = find(id, C.TRACK_TYPE_AUDIO) ?: return@withPlayer
         overrideTrack(exo, group, index)
+        userPickedAudio(options(C.TRACK_TYPE_AUDIO).firstOrNull { it.id == id }?.language)
     }
 
     /** Picks a track on the device, or says why it can't; [text] is "" for no subtitle. */
@@ -554,11 +652,13 @@ class VideoSession(
             val entry = map.audio(audio) ?: return
             if (entry.receiverId == null) return showNotice("$name plays the video's default audio track.")
             castAudio = entry.key
+            userPickedAudio(entry.option.language)
         }
         if (text != null) {
             val entry = map.text(text.ifEmpty { null })
             if (text.isNotEmpty() && entry?.receiverId == null) return showNotice("This subtitle can't be shown on $name.")
             castText = entry?.key
+            userPickedSubtitle(entry?.option?.language, off = entry == null)
         }
         remote?.selectTracks(map.text(castText)?.receiverId, map.audio(castAudio)?.receiverId)
         publishCast()
@@ -567,15 +667,13 @@ class VideoSession(
     override fun selectSubtitle(id: String?) = withPlayer { exo ->
         if (onDevice) return@withPlayer castSelect(text = id ?: "")
         pendingSubtitle = null
-        val builder = exo.trackSelectionParameters.buildUpon()
         val found = id?.let { find(it, C.TRACK_TYPE_TEXT) }
         if (found == null) {
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         } else {
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(found.first.mediaTrackGroup, found.second))
+            showText(exo, found.first, found.second)
         }
-        exo.trackSelectionParameters = builder.build()
+        userPickedSubtitle(id?.let { options(C.TRACK_TYPE_TEXT).firstOrNull { it.id == id }?.language }, off = found == null)
     }
 
     override suspend fun showSubtitle(path: String): Boolean = withContext(Dispatchers.Main) {
@@ -588,6 +686,7 @@ class VideoSession(
         sidecars = subtitles
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         reload(exo, current, select = path, shown = path)
+        userPickedSubtitle(subtitles.first { it.path == path }.language, off = false)
         if (onDevice) {
             castText = path
             remote?.updateSubtitles(castSubtitles(), show = path)
@@ -664,13 +763,15 @@ class VideoSession(
         val named = found.map { (_, i, group) ->
             val format = group.getTrackFormat(i)
             val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }
-            language to format.label
+            Triple(language, format.label, format.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
         }
         val labels = trackLabels(
-            named.map { (language, label) -> language?.let { Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) } to label },
+            named.map { (language, label, _) -> language?.let { Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) } to label },
             if (type == C.TRACK_TYPE_AUDIO) "Track" else "Subtitles",
         )
-        return found.mapIndexed { n, (g, i, group) -> MediaTrackOption("$g:$i", labels[n], named[n].first, group.isTrackSelected(i)) }
+        return found.mapIndexed { n, (g, i, group) ->
+            MediaTrackOption("$g:$i", labels[n], named[n].first, group.isTrackSelected(i), forced = named[n].third)
+        }
     }
 
     private fun find(id: String, type: Int): Pair<Tracks.Group, Int>? {
@@ -696,6 +797,7 @@ class VideoSession(
 
     /** Whether the preferred torrent subtitle is flagged to show; decided once tracks list the audio. */
     private fun preferredFlag(): Boolean {
+        if (preference.decidesSubtitles) return false
         val preferred = streamed.firstOrNull { it.preferred } ?: return false
         if (tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) {
             preferredUndecided = true
@@ -760,6 +862,7 @@ class VideoSession(
     private fun uriOf(path: String): Uri = if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path)
 
     private companion object {
+        const val TAG = "VideoSession"
         const val TICK_MS = 500L
         const val HANDOFF_WAIT_MS = 3_000L
         const val NOTICE_MS = 8_000L

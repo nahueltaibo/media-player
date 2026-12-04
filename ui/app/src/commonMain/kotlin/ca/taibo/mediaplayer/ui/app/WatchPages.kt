@@ -532,7 +532,7 @@ private fun Overview(text: String) {
 
 @Composable
 internal fun rememberVideoResolver(services: AppServices): VideoResolver =
-    services.videoResolver ?: remember(services) { LibraryVideoResolver(services.library) }
+    services.video?.resolver ?: remember(services) { LibraryVideoResolver(services.library) }
 
 /** What the resolver knows of [target], then what its pre-resolve finds, again whenever [keys] change. */
 @Composable

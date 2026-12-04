@@ -105,7 +105,7 @@ internal fun SettingsSheet(
                 ofKind.forEach { folder ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            services.folderLabel(folder.uri),
+                            services.pickers.folderLabel(folder.uri),
                             style = AppTheme.type.body,
                             color = c.text,
                             maxLines = 1,
@@ -178,8 +178,9 @@ internal fun SettingsSheet(
             }
             // Autoplay matters only where videos play.
             val autoplay = remember(services) { services.video?.let { AutoplayNext(services.library) } }
-            if (autoplay != null || services.subtitleLanguages != null) PlaybackSection(autoplay, services.subtitleLanguages)
-            services.tmdb?.let { TmdbSection(it) }
+            val subtitleLanguages = services.video?.subtitleLanguages
+            if (autoplay != null || subtitleLanguages != null) PlaybackSection(autoplay, subtitleLanguages)
+            TmdbSection(services.tmdb)
             if (services.player.skipSilenceSupported) ListenSection(services)
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
@@ -204,13 +205,11 @@ internal fun SettingsSheet(
                     },
                 )
             }
-            if (services.tmdb != null) {
-                Text(
-                    "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-                    style = AppTheme.type.caption,
-                    color = c.muted,
-                )
-            }
+            Text(
+                "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                style = AppTheme.type.caption,
+                color = c.muted,
+            )
             services.licences?.let { read ->
                 TextButton(onClick = { scope.launch { licences = runCatching { read() } } }) { Text("Open-source licences") }
                 licences?.exceptionOrNull()?.let {

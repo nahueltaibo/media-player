@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.ui.app
 
+import ca.taibo.mediaplayer.app.StreamingServices
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

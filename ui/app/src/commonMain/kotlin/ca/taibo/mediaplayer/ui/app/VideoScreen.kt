@@ -89,13 +89,13 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun VideoScreen(services: AppServices, navigator: Navigator) {
-    val video = services.video ?: return
+    val video = services.video?.playback ?: return
     val item = navigator.video ?: return
     val state by video.state.collectAsState()
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
-    val episodes = services.nextEpisodes ?: remember(services) { NextEpisodes(services.library, today = { services.now() / DAY_MS }) }
+    val episodes = services.video?.nextEpisodes ?: remember(services) { NextEpisodes(services.library, today = { services.now() / DAY_MS }) }
     var next by remember(item) { mutableStateOf<Episode?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(item) {
@@ -148,7 +148,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         onDispose {
             video.close()
             // The screen's own scope is gone by now.
-            services.background?.launch(Dispatchers.IO) { episodes.release() }
+            services.background.launch(Dispatchers.IO) { episodes.release() }
         }
     }
     // Controls fade a few seconds after the last touch, once the video plays.
@@ -176,8 +176,8 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             )
         },
     ) {
-        services.videoSurface?.invoke(video)
-        val castState = services.casting?.videoCast?.collectAsState()?.value
+        services.videoUi?.surface?.invoke(video)
+        val castState = services.casting.videoCast.collectAsState().value
         val castingTo = state.castingTo
         val connecting = (castState as? VideoCastState.Connecting)?.device?.name
         if (castingTo != null || connecting != null) {
@@ -197,8 +197,8 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
         } else if (state.buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         }
-        val castVideo = services.castVideo
-        val castButton: (@Composable () -> Unit)? = services.casting?.takeIf { castVideo != null }?.let { casting ->
+        val castVideo = services.videoUi?.castTo
+        val castButton: (@Composable () -> Unit)? = services.casting.takeIf { castVideo != null }?.let { casting ->
             { CastButton(casting, onPick = castVideo, tint = Color.White) }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
@@ -238,7 +238,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                     .background(Color.Black.copy(alpha = 0.7f)).padding(Space.m),
             )
         }
-        if (menu) TrackMenu(item, video, services.subtitles, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
+        if (menu) TrackMenu(item, video, services.video?.subtitles, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
         state.error?.let {
             Text(
                 it, color = Color.White, style = AppTheme.type.body,

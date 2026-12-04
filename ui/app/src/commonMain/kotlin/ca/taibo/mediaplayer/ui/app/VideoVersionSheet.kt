@@ -71,7 +71,7 @@ internal fun VideoVersionSheet(
         if (message == null) {
             onChanged(withContext(Dispatchers.IO) { resolver.known(target) })
             // The open video moves to the new torrent from where it was; a retry that kept it doesn't interrupt.
-            val video = services.video
+            val video = services.video?.playback
             val open = video?.state?.value
             val item = open?.item
             val changed = withContext(Dispatchers.IO) { inUse() } != before

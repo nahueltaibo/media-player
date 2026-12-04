@@ -102,7 +102,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                 modifier = Modifier.weight(1f).padding(horizontal = Space.s),
             )
             if (!spoken) {
-                services.casting?.let { CastButton(it) }
+                CastButton(services.casting)
                 IconButton(onClick = { navigator.queueOpen = true }) {
                     Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = c.text)
                 }
@@ -145,7 +145,7 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
             SpokenControls(state, services, book, chapter)
         } else {
             Controls(state, services)
-            services.sleepTimer?.let { timer ->
+            services.sleepTimer.let { timer ->
                 Row(Modifier.fillMaxWidth().padding(top = Space.s), horizontalArrangement = Arrangement.Center) {
                     SleepTimerChip(timer, state, null, null)
                 }
@@ -336,7 +336,7 @@ private fun SpokenControls(state: PlayerState, services: AppServices, book: Book
             )
         }
     }
-    services.sleepTimer?.let { timer ->
+    services.sleepTimer.let { timer ->
         val left = if (book != null && chapter != null) {
             (chapterLength(book, chapter) ?: 0L) - ((state.bookPositionMs ?: 0L) - book.chapters[chapter].startMs)
         } else {

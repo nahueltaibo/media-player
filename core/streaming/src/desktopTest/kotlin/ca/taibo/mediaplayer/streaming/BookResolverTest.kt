@@ -250,6 +250,10 @@ class BookResolverTest {
     fun aPackOfSeveralBooksInNumberedFoldersIsntOneBook() {
         val files = listOf(audio(0, "Book 1/01.mp3"), audio(1, "Book 2/01.mp3"), audio(2, "Book 3/01.mp3"))
         assertTrue(BookResolver.bookFiles(files, "Pride and Prejudice", "Jane Austen Complete (Pride and Prejudice, Emma, Persuasion)").isEmpty())
+        val nested = listOf(audio(0, "Book 1/CD 1/01.mp3"), audio(1, "Book 1/CD 2/01.mp3"), audio(2, "Book 2/CD 1/01.mp3"))
+        assertTrue(BookResolver.bookFiles(nested, "Pride and Prejudice", "Jane Austen Complete (Pride and Prejudice, Emma)").isEmpty())
+        val oneBook = listOf(audio(0, "Recording/Disc One/01.mp3"), audio(1, "Recording/Disc Two/01.mp3"))
+        assertEquals(2, BookResolver.bookFiles(oneBook, "Pride and Prejudice", "Pride and Prejudice").size)
         val discs = listOf(audio(0, "Disc One/01.mp3"), audio(1, "CD 2/01.mp3"))
         assertEquals(2, BookResolver.bookFiles(discs, "Pride and Prejudice", "Pride and Prejudice").size)
     }

@@ -376,7 +376,8 @@ class BookResolver(
                     .map { wanted -> audio.mapNotNull { f -> match(f, wanted)?.let { f to it } } }
                     .firstOrNull { it.isNotEmpty() }
                 val best = scored?.minOf { it.second.second }
-                val discsOnly = audio.all { discLike(it.path.substringBeforeLast('/', "").substringAfterLast('/')) }
+                // One book split up: its files' folders are discs or parts, under one folder or none.
+                val discsOnly = audio.map { f -> f.path.split('/').dropLast(1).filterNot(::discLike) }.toSet().size == 1
                 when {
                     // Two folders as well named are two books: the one with more files is the whole one.
                     scored != null -> scored.filter { it.second.second == best }.groupBy { it.second.first }.values.maxBy { it.size }.map { it.first }

@@ -1,0 +1,143 @@
+package ca.taibo.mediaplayer.streaming
+
+import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.engine.TorrentFileInfo
+import ca.taibo.mediaplayer.engine.TorrentHit
+import ca.taibo.mediaplayer.engine.TorrentInfo
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.Chapter
+import ca.taibo.mediaplayer.model.MediaSource
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class BookResolverTest {
+    private val library = openMediaLibrary(null)
+    private val engine = FakeStreaming()
+    private var clock = 1_000L
+    private val sources = SourceResolver(library, engine, FakeFiles(), { clock })
+    private val resolver = BookResolver(library, engine, sources, { clock }, opening = EmptyCoroutineContext)
+    private val pride = Book(
+        CatalogIds.book("OL66554W"), "Pride and Prejudice", "Jane Austen",
+        artworkUrl = "https://covers/pride.jpg", overview = "Elizabeth meets Darcy.", year = 1813,
+    )
+
+    private fun audio(index: Int, path: String, size: Long = 480_000) = TorrentFileInfo(index, path, size, audio = true, video = false)
+
+    private fun torrent(hash: String, title: String, vararg files: TorrentFileInfo, seeders: Int = 10): TorrentHit {
+        engine.torrentsByLink["magnet:$hash"] = TorrentInfo(hash, title, files.toList())
+        return TorrentHit(title, "magnet:$hash", hash, null, seeders, false, 0)
+    }
+
+    private fun parts() = library.children(pride.id).filterIsInstance<BookPart>()
+
+    @Test
+    fun aSingleFolderBookBecomesPartsWithEstimatedLengthsAndAChapterEach() = runBlocking {
+        engine.hits = listOf(
+            torrent(
+                "aa", "Jane Austen - Pride and Prejudice [MP3 64kbps]",
+                audio(0, "Pride and Prejudice/10 - Chapter Ten.mp3"),
+                audio(1, "Pride and Prejudice/02 - Chapter Two.mp3"),
+                audio(2, "Pride and Prejudice/01 - Chapter One.mp3"),
+                TorrentFileInfo(3, "Pride and Prejudice/cover.jpg", 1_000, audio = false, video = false),
+            ),
+        )
+        assertEquals(BookAvailability.Found, resolver.resolve(pride))
+
+        val parts = parts()
+        assertEquals(listOf("Chapter One", "Chapter Two", "Chapter Ten"), parts.map { it.title })
+        assertEquals(listOf(CatalogIds.part("OL66554W", 0), CatalogIds.part("OL66554W", 1), CatalogIds.part("OL66554W", 2)), parts.map { it.id })
+        // 480 000 bytes at 64 kbps is a minute.
+        assertEquals(listOf(60_000L, 60_000L, 60_000L), parts.map { it.durationMs })
+        assertEquals(MediaSource.TorrentFile("aa", 2), library.sources(parts[0].id).single().source)
+        val book = library.item(pride.id) as Book
+        assertEquals(listOf(Chapter("Chapter One", 0), Chapter("Chapter Two", 60_000), Chapter("Chapter Ten", 120_000)), book.chapters)
+        assertEquals(180_000L, book.durationMs)
+        assertEquals(1813, book.year)
+        assertEquals("Elizabeth meets Darcy.", book.overview)
+        assertEquals(listOf(pride.id), library.books().first().map { it.book.id })
+        assertEquals(listOf("Jane Austen Pride and Prejudice", "Pride and Prejudice audiobook"), engine.queries)
+        assertEquals(BookAvailability.Found, resolver.availability(pride.id))
+    }
+
+    @Test
+    fun aSeriesPackGivesOnlyTheBooksOwnFolder() = runBlocking {
+        engine.hits = listOf(
+            torrent(
+                "pack", "Jane Austen - Complete Collection (Pride and Prejudice, Emma)",
+                audio(0, "Jane Austen Collection/Emma/01.mp3"),
+                audio(1, "Jane Austen Collection/Pride and Prejudice/CD 2/01.mp3"),
+                audio(2, "Jane Austen Collection/Pride and Prejudice/CD 1/02.mp3"),
+                audio(3, "Jane Austen Collection/Pride and Prejudice/CD 1/01.mp3"),
+                audio(4, "Jane Austen Collection/Pride and Prejudice and Zombies/01.mp3"),
+            ),
+        )
+        resolver.resolve(pride)
+        assertEquals(listOf(3, 2, 1), parts().map { (library.sources(it.id).single().source as MediaSource.TorrentFile).fileIndex })
+    }
+
+    @Test
+    fun aTorrentWithNoAudioIsPassedOver() = runBlocking {
+        engine.hits = listOf(
+            torrent("ebook", "Pride and Prejudice (epub, mobi)", TorrentFileInfo(0, "Pride and Prejudice.epub", 900_000, audio = false, video = false)),
+            torrent("good", "Pride and Prejudice Unabridged", audio(0, "Pride and Prejudice.m4b", 9_600_000)),
+        )
+        assertEquals(BookAvailability.Found, resolver.resolve(pride))
+        assertEquals(listOf("Pride and Prejudice"), parts().map { it.title })
+        assertTrue("ebook" !in engine.added, "an unfit torrent is removed")
+    }
+
+    @Test
+    fun noCopyIsNotFoundAndWaitsBeforeSearchingAgainUnlessForced() = runBlocking {
+        engine.hits = listOf(torrent("other", "Emma (Unabridged)", audio(0, "Emma.mp3")))
+        assertEquals(BookAvailability.NotFound(searchFailed = false), resolver.resolve(pride))
+        assertEquals(BookAvailability.NotFound(searchFailed = false), resolver.availability(pride.id))
+        assertTrue(library.books().first().isEmpty(), "a book without parts stays out of Books")
+        val searches = engine.searches
+
+        clock += 60 * 60_000L
+        assertEquals(BookAvailability.NotFound(searchFailed = false), resolver.resolve(pride))
+        assertEquals(searches, engine.searches, "a miss waits a day")
+
+        engine.hits = listOf(torrent("aa", "Pride and Prejudice", audio(0, "01.mp3")))
+        assertEquals(BookAvailability.Found, resolver.resolve(pride, force = true))
+    }
+
+    @Test
+    fun aFailedSearchSaysSo() = runBlocking {
+        engine.searchFails = true
+        assertEquals(BookAvailability.NotFound(searchFailed = true), resolver.resolve(pride))
+    }
+
+    @Test
+    fun movingToATorrentWithFewerFilesRewritesThePartsAndChapters() = runBlocking {
+        engine.hits = listOf(
+            torrent("three", "Pride and Prejudice", audio(0, "P/01.mp3"), audio(1, "P/02.mp3"), audio(2, "P/03.mp3")),
+        )
+        resolver.resolve(pride)
+        assertEquals(3, parts().size)
+
+        engine.hits = listOf(torrent("two", "Pride and Prejudice [M4B 32kbps]", audio(0, "P/Part 1.m4b"), audio(1, "P/Part 2.m4b")))
+        assertEquals(BookAvailability.Found, resolver.resolve(pride, force = true))
+        val parts = parts()
+        assertEquals(2, parts.size)
+        assertTrue(parts.all { p -> library.sources(p.id).all { (it.source as MediaSource.TorrentFile).infoHash == "two" } })
+        assertEquals(null, library.item(CatalogIds.part("OL66554W", 2)), "no stale part is left")
+        val book = library.item(pride.id) as Book
+        assertEquals(listOf(0L, 120_000L), book.chapters.map { it.startMs })
+        assertEquals(240_000L, book.durationMs)
+    }
+
+    @Test
+    fun releaseTitlesNameTheirBitrate() {
+        assertEquals(64, BookResolver.bitrateOf("Book [MP3 64kbps]"))
+        assertEquals(128, BookResolver.bitrateOf("Book 128 Kbps"))
+        assertEquals(32, BookResolver.bitrateOf("Book (32kbit)"))
+        assertEquals(BookResolver.DEFAULT_KBPS, BookResolver.bitrateOf("Book"))
+        assertEquals(BookResolver.DEFAULT_KBPS, BookResolver.bitrateOf("Book 999kbps"))
+    }
+}

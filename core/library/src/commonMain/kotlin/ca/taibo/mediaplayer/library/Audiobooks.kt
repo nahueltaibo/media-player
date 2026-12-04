@@ -54,11 +54,14 @@ internal fun groupBooks(files: List<AudioFile>): List<BookGroup> {
 
 private val PART_FOLDER = Regex("""(cd|disc|disk|part)\s*[-_.]?\s*\d+""", RegexOption.IGNORE_CASE)
 
-/** `CD 1`, `Disc 2`, `disk03`, `Part 3`. */
-internal fun isPartFolder(name: String) = PART_FOLDER.matches(name.trim())
+/** `CD 1`, `Disc 2`, `disk03`, `Part 3`: a folder holding one part of a book, scanned or streamed. */
+fun isPartFolder(name: String) = PART_FOLDER.matches(name.trim())
 
-/** Compares names with their digit runs as numbers, ignoring case, so `2` comes before `10`. */
-internal val naturalOrder: Comparator<String> = Comparator { a, b ->
+/**
+ * Compares names with their digit runs as numbers, ignoring case, so `2` comes before `10`. Orders
+ * a book's files, on the device or in a torrent.
+ */
+val naturalOrder: Comparator<String> = Comparator { a, b ->
     val x = chunks(a)
     val y = chunks(b)
     for (i in 0 until minOf(x.size, y.size)) {
@@ -94,7 +97,7 @@ internal fun bookTitleOf(name: String): String {
 private val LEADING_NUMBER = Regex("""^\d+\s*[-_.)]*\s*""")
 
 /** A part's file name as a chapter title, without its extension and leading number: `01 - Intro.mp3` is `Intro`. */
-internal fun partTitleOf(fileName: String): String {
+fun partTitleOf(fileName: String): String {
     val stem = fileName.substringBeforeLast('.').replace('_', ' ').trim()
     return stem.replace(LEADING_NUMBER, "").trim().ifEmpty { stem }
 }

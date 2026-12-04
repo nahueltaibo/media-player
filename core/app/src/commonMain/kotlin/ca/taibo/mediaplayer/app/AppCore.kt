@@ -27,6 +27,7 @@ import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.music.AlbumResolver
 import ca.taibo.mediaplayer.streaming.BookMatcher
+import ca.taibo.mediaplayer.streaming.BookResolver
 import ca.taibo.mediaplayer.music.ArtistPhotos
 import ca.taibo.mediaplayer.streaming.CacheFiles
 import ca.taibo.mediaplayer.music.Discovery
@@ -122,6 +123,8 @@ class StreamingServices(
     val catalog: MusicCatalog,
     val sources: SourceResolver,
     val resolver: AlbumResolver,
+    /** Finds torrents for Open Library books. */
+    val books: BookResolver,
     val cache: MediaCache,
     val keeper: OfflineKeeper,
     val follower: StreamFollower,
@@ -205,6 +208,7 @@ fun buildAppCore(p: Platform): AppCore {
     var videoResolver: StreamingVideoResolver? = null
     val streaming = engine?.let {
         val resolver = AlbumResolver(library, engine, sources, now)
+        val bookResolver = BookResolver(library, engine, sources, now, log = p.listenLog)
         // A stall moves a TMDB video to its next torrent, a track to its album's.
         val follower = StreamFollower(
             engine, sources, cache, now,
@@ -240,7 +244,7 @@ fun buildAppCore(p: Platform): AppCore {
         follower.follow(player, scope, playback)
         keeper.follow(scope)
         ArtistPhotos(library, catalog).follow(scope)
-        StreamingServices(engine, catalog, sources, resolver, cache, keeper, follower, rules, privacy, preResolver)
+        StreamingServices(engine, catalog, sources, resolver, bookResolver, cache, keeper, follower, rules, privacy, preResolver)
     }
 
     val video = p.video?.let { setup ->

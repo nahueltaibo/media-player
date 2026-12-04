@@ -17,6 +17,8 @@ kotlin {
             api(project(":core:db"))
             api(project(":core:engine"))
             api(project(":core:playback"))
+            // Books from torrents order and name their files as scanned books do, and read their chapters alike.
+            api(project(":core:library"))
             api(libs.coroutines.core)
         }
         // The cache's file moves are plain java.io, shared by both targets.

@@ -489,6 +489,77 @@ class BookLibraryTest {
     }
 }
 
+class SchemaTenMigrationTest {
+    @Test
+    fun migrationDropsFeedsAndKeepsBooksAndMusic() = runBlocking {
+        val snapshot = File("src/commonMain/sqldelight/databases/9.db")
+        val copy = File.createTempFile("schema9", ".db").also { it.deleteOnExit() }
+        snapshot.copyTo(copy, overwrite = true)
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${copy.absolutePath}", Properties())
+        listOf(
+            // A subscribed podcast with two episodes, one started and one downloaded.
+            "INSERT INTO item(id, kind, title, sort_title, feed_url, added_at) VALUES ('pod:1', 'podcast', 'Radiolab', 'radiolab', 'https://feeds.example.com/radiolab', 1)",
+            "INSERT INTO item(id, kind, title, sort_title, parent_id, parent_title, enclosure_url, published_at, duration_ms, added_at) " +
+                "VALUES ('pod:ep:1', 'podcast_episode', 'Episode 1', 'episode 1', 'pod:1', 'Radiolab', 'https://cdn.example.com/1.mp3', 5, 3600000, 1)",
+            "INSERT INTO item(id, kind, title, sort_title, parent_id, parent_title, enclosure_url, published_at, duration_ms, added_at) " +
+                "VALUES ('pod:ep:2', 'podcast_episode', 'Episode 2', 'episode 2', 'pod:1', 'Radiolab', 'https://cdn.example.com/2.mp3', 6, 3600000, 1)",
+            "INSERT INTO subscription(podcast_id, added_at, refreshed_at) VALUES ('pod:1', 1, 2)",
+            "INSERT INTO source(item_id, kind, location, added_at) VALUES ('pod:ep:1', 'remote', 'https://cdn.example.com/1.mp3', 1)",
+            "INSERT INTO source(item_id, kind, location, size_bytes, pinned, added_at) VALUES ('pod:ep:2', 'cache', '/cache/pod_ep_2.mp3', 100, 1, 1)",
+            "INSERT INTO progress(item_id, position_ms, duration_ms, played, updated_at) VALUES ('pod:ep:1', 60000, 3600000, 0, 10)",
+            "INSERT INTO play(item_id, played_at) VALUES ('pod:ep:1', 3)",
+            "INSERT INTO liked(item_id, liked_at) VALUES ('pod:ep:1', 1)",
+            "INSERT INTO setting(key, value) VALUES ('listen.speed:pod:1', '1.5')",
+            // A book, started, at its own speed.
+            "INSERT INTO item(id, kind, title, subtitle, sort_title, duration_ms, added_at) VALUES ('local:book:1', 'book', 'Dune', 'Frank Herbert', 'dune', 40000, 1)",
+            "INSERT INTO item(id, kind, title, subtitle, sort_title, parent_id, parent_title, number, duration_ms, added_at) " +
+                "VALUES ('local:part:0', 'book_part', 'Dune 0', 'Frank Herbert', 'dune 0', 'local:book:1', 'Dune', 0, 40000, 1)",
+            "INSERT INTO source(item_id, kind, location, added_at) VALUES ('local:part:0', 'user', '/books/dune/0.mp3', 1)",
+            "INSERT INTO progress(item_id, position_ms, duration_ms, played, updated_at) VALUES ('local:book:1', 5000, 40000, 0, 20)",
+            "INSERT INTO setting(key, value) VALUES ('listen.speed:local:book:1', '1.2')",
+            // Music, in a playlist and a saved queue that mix in episodes.
+            "INSERT INTO item(id, kind, title, sort_title, added_at) VALUES ('mb:t1', 'track', 'One', 'one', 1)",
+            "INSERT INTO item(id, kind, title, sort_title, added_at) VALUES ('mb:t2', 'track', 'Two', 'two', 1)",
+            "INSERT INTO source(item_id, kind, location, added_at) VALUES ('mb:t1', 'user', '/music/1.mp3', 1)",
+            "INSERT INTO liked(item_id, liked_at) VALUES ('mb:t1', 1)",
+            "INSERT INTO playlist(id, name, created_at) VALUES (1, 'Mix', 1)",
+            "INSERT INTO playlist_item(playlist_id, position, item_id) VALUES (1, 0, 'mb:t1')",
+            "INSERT INTO playlist_item(playlist_id, position, item_id) VALUES (1, 1, 'pod:ep:2')",
+            "INSERT INTO saved_queue(position, item_id) VALUES (0, 'mb:t1')",
+            "INSERT INTO saved_queue(position, item_id) VALUES (1, 'pod:ep:1')",
+            "INSERT INTO saved_queue(position, item_id) VALUES (2, 'mb:t2')",
+            "INSERT INTO saved_player(id, current_position, position_ms, shuffle, repeat_mode) VALUES (1, 2, 5000, 0, 'Off')",
+        ).forEach { driver.execute(null, it, 0) }
+
+        MediaDatabase.Schema.migrate(driver, 9, 10)
+
+        fun count(sql: String): Long =
+            driver.executeQuery(null, sql, { c -> QueryResult.Value(if (c.next().value) c.getLong(0)!! else -1L) }, 0).value
+
+        assertEquals(0, count("SELECT count(*) FROM sqlite_master WHERE name IN ('subscription', 'item_published')"))
+        assertEquals(0, count("SELECT count(*) FROM item WHERE id LIKE 'pod:%'"))
+        listOf("source", "progress", "play", "liked", "playlist_item", "saved_queue").forEach {
+            assertEquals(0, count("SELECT count(*) FROM $it WHERE item_id LIKE 'pod:%'"), it)
+        }
+        assertEquals(0, count("SELECT count(*) FROM item_search WHERE title LIKE 'Episode%'"))
+        assertEquals(0, count("SELECT count(*) FROM setting WHERE key = 'listen.speed:pod:1'"))
+        assertEquals(1, count("SELECT count(*) FROM setting WHERE key = 'listen.speed:local:book:1'"))
+        assertEquals(1, count("SELECT count(*) FROM playlist_item"))
+        assertEquals(1, count("SELECT count(*) FROM liked"))
+        driver.close()
+
+        val library = MediaLibrary(MediaDatabase(JdbcSqliteDriver("jdbc:sqlite:${copy.absolutePath}", Properties())))
+        assertEquals("Dune", (library.item(MediaId("local:book:1")) as Book).title)
+        assertEquals(listOf(MediaId("local:book:1")), library.continueListening().first().map { it.id })
+        assertEquals(listOf(MediaId("local:book:1")), library.books().first().map { it.book.id })
+        assertEquals(listOf(MediaId("local:part:0")), library.children(MediaId("local:book:1")).map { it.id })
+        // The queue lost a row, so it restores from its first track.
+        val saved = library.savedQueue()
+        assertEquals(listOf("mb:t1", "mb:t2"), saved?.tracks?.map { it.id.value })
+        assertEquals(SavedPosition(0, 0, false, "Off"), saved?.position)
+    }
+}
+
 class FolderKindMigrationTest {
     @Test
     fun listenMigrationKeepsMusicAndWatchFolders() {

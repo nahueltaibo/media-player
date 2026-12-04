@@ -198,10 +198,13 @@ SELECT * FROM item WHERE kind = 'track' AND lower(genre) = lower(:genre)
     AND id IN (SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1)
 ORDER BY subtitle, parent_title, number;
 
+-- A catalog book lists only once it has parts: opening its page writes no row, and Play or
+-- Keep offline writes one before a copy is found.
 search:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds
     AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group))
+    AND (item.kind != 'book' OR item.id LIKE 'local:%' OR item.id IN (SELECT parent_id FROM item WHERE kind = 'book_part' AND parent_id IS NOT NULL))
 ORDER BY item.sort_title
 LIMIT :limit;
 
@@ -209,7 +212,8 @@ LIMIT :limit;
 searchPlayable:
 SELECT item.* FROM item_search JOIN item ON item.rowid = item_search.rowid
 WHERE item_search MATCH :query AND item.kind IN :kinds
-    AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group)) AND (
+    AND (item.kind != 'show' OR item.id IN (SELECT group_id FROM show_group))
+    AND (item.kind != 'book' OR item.id LIKE 'local:%' OR item.id IN (SELECT parent_id FROM item WHERE kind = 'book_part' AND parent_id IS NOT NULL)) AND (
     item.kind NOT IN ('artist', 'album', 'track')
     OR item.id IN (
         SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
@@ -229,12 +233,14 @@ chapters:
 SELECT * FROM chapter WHERE book_id = ? ORDER BY start_ms;
 
 -- Every book with how far it was played, by title. Without chapters: progress saves rerun it.
+-- A catalog book joins once it has parts, as in search.
 booksWithProgress:
 SELECT item.id, item.title, item.subtitle, item.duration_ms, item.artwork_url,
     progress.position_ms AS progress_position, progress.duration_ms AS progress_duration,
     progress.played AS progress_played, progress.updated_at AS progress_updated
 FROM item LEFT JOIN progress ON progress.item_id = item.id
 WHERE item.kind = 'book'
+    AND (item.kind != 'book' OR item.id LIKE 'local:%' OR item.id IN (SELECT parent_id FROM item WHERE kind = 'book_part' AND parent_id IS NOT NULL))
 ORDER BY item.sort_title;
 
 insertChapter:

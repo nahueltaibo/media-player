@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
+import ca.taibo.mediaplayer.db.ProgressStore
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
@@ -82,6 +83,25 @@ class CatalogBookProgressTest {
         assertEquals(1, player.calls.count { it.startsWith("updatePartDuration") })
         report(0, 2_000, 75_000)
         assertEquals(1, player.calls.count { it.startsWith("updatePartDuration") }, "nothing more once the queue agrees")
+    }
+
+    @Test
+    fun aPlayerThatDoesntApplyTheLengthCausesOneWriteOnly() {
+        var writes = 0
+        val counting = object : ProgressStore by library {
+            override fun setPartDuration(id: MediaId, durationMs: Long): Boolean {
+                writes++
+                return library.setPartDuration(id, durationMs)
+            }
+        }
+        val measuring = ListenProgress(counting, { clock })
+        // The queue keeps its estimate, as a player applying the length late or never would.
+        repeat(5) { tick ->
+            val state = player.state.value.copy(index = 0, positionMs = 1_000L + tick * 500, durationMs = 75_000)
+            assertEquals(parts[0].id to 75_000L, measuring.measure(state))
+        }
+        assertEquals(1, writes)
+        assertEquals(75_000L, stored(0).durationMs)
     }
 
     @Test

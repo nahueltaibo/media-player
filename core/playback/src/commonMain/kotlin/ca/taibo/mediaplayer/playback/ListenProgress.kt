@@ -29,6 +29,8 @@ class ListenProgress(private val library: ProgressStore, private val now: () -> 
     private var startedAt = 0L
     // A new start that hasn't reported its own position yet: it may still show 0 before seeking to where it resumes.
     private var settling = false
+    // The last part length written, so a player that applies it late, or never, doesn't cause a write each tick.
+    private var written: Pair<MediaId, Long>? = null
 
     /** Feeds one state; returns what it saved, if anything. */
     fun onState(state: PlayerState): PlaybackProgress? {
@@ -67,8 +69,12 @@ class ListenProgress(private val library: ProgressStore, private val now: () -> 
         if (!isCatalog(part)) return null
         if (part.durationMs?.let { abs(it - measured) < SAME_LENGTH_MS } == true) return null
         // The library may have it already, as from a cached file's own length: the queue still needs it.
-        library.setPartDuration(part.id, measured)
-        return part.id to measured
+        val measuredPart = part.id to measured
+        if (written != measuredPart) {
+            library.setPartDuration(part.id, measured)
+            written = measuredPart
+        }
+        return measuredPart
     }
 
     private fun isPlayed(state: PlayerState, target: ListenTarget): Boolean {

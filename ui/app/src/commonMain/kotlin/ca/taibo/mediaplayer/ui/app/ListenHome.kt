@@ -89,9 +89,13 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
     }
     // Open Library is asked once per search; the library's part is searched again as books come
     // and go (a scan's new book, a progress save), keeping the catalog's results on screen.
-    val localFound by produceState<List<Book>?>(null, submitted, books) {
-        value = if (submitted.isEmpty()) null else withContext(Dispatchers.IO) { browse.local(submitted) }
+    // Tagged with its query, so a new query never shows the last one's books.
+    val localSearch by produceState<Pair<String, List<Book>>?>(null, submitted, books) {
+        val asked = submitted
+        if (value?.first != asked) value = null
+        if (asked.isNotEmpty()) value = asked to withContext(Dispatchers.IO) { browse.local(asked) }
     }
+    val localFound = localSearch?.takeIf { it.first == submitted }?.second
     val search by produceState<BookSearch?>(null, submitted) {
         if (submitted.isEmpty()) {
             value = null

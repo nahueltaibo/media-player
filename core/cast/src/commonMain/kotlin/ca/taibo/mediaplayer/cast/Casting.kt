@@ -99,7 +99,7 @@ class Casting(
         connecting?.cancel()
         connecting = scope.launch {
             lock.withLock {
-                // Podcasts and books play here only; the session and the episode stay as they are.
+                // Books play here only; the session and the book stay as they are.
                 if (spokenHere()) {
                     _notices.tryEmit(SPOKEN_NOTICE)
                     return@withLock
@@ -195,7 +195,7 @@ class Casting(
             val snapshot = remote.value?.state?.value?.snapshot()
             leaveCurrent(endSession = true)
             _session.value = CastSession.Local
-            // An episode that took over here stays; only cast music comes back.
+            // A book that took over here stays; only cast music comes back.
             if (!spokenHere()) snapshot?.let { local.take(it, play = false) }
         }
         video?.let { previous ->
@@ -271,14 +271,14 @@ class Casting(
 
     private fun active(): Player = if (spokenSwitch?.isActive == true) local else remote.value ?: local
 
-    // A podcast or book plays here, paused or about to; one that ended no longer holds casting back.
+    // A book plays here, paused or about to; one that ended no longer holds casting back.
     private fun spokenHere(): Boolean =
         spokenSwitch?.isActive == true || local.state.value.let { it.spoken && !it.ended }
 
     /**
      * Plays a spoken item, or a book's parts, here through [start]. Music on a device stops there
      * first, as [disconnect] would, and a connection still in progress is dropped, so it can't
-     * take over and stop the episode.
+     * take over and stop the book.
      */
     private fun playSpoken(start: (Player) -> Unit) {
         connecting?.cancel()
@@ -333,7 +333,7 @@ class Casting(
 
         override fun play(item: Playable, startMs: Long, speed: Float) = playSpoken { it.play(item, startMs, speed) }
 
-        // A device can't play spoken items, so a book plays here as an episode does.
+        // A device can't play spoken items, so a book plays here.
         override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) =
             playSpoken { it.playParts(parts, startMs, speed) }
 
@@ -353,6 +353,6 @@ class Casting(
     }
 
     companion object {
-        const val SPOKEN_NOTICE = "Casting podcasts isn't supported yet"
+        const val SPOKEN_NOTICE = "Casting audiobooks isn't supported yet"
     }
 }

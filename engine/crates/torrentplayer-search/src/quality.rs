@@ -179,7 +179,7 @@ pub enum Playability {
 pub enum ContentKind {
     /// Movies, TV, anime, or a title with video markers.
     Video,
-    /// Music, audiobooks, podcasts: playable, without a picture.
+    /// Music and audiobooks: playable, without a picture.
     Audio,
     /// Books, software, or games: nothing to play.
     NotVideo,

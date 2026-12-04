@@ -180,7 +180,7 @@ internal fun SettingsSheet(
             val autoplay = remember(services) { services.video?.let { AutoplayNext(services.library) } }
             if (autoplay != null || services.subtitleLanguages != null) PlaybackSection(autoplay, services.subtitleLanguages)
             services.tmdb?.let { TmdbSection(it) }
-            if (services.podcasts != null) ListenSection(services)
+            if (services.player.skipSilenceSupported) ListenSection(services)
 
             Text("Appearance", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

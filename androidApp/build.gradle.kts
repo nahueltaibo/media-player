@@ -91,14 +91,6 @@ androidComponents {
             "OPENSUBTITLES_API_KEY",
             openSubtitlesApiKey().map { com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "OpenSubtitles key, or empty") },
         )
-        variant.buildConfigFields?.put(
-            "PODCASTINDEX_API_KEY",
-            podcastIndexApiKey().map { com.android.build.api.variant.BuildConfigField("String", javaString(it), "Podcast Index key, or empty") },
-        )
-        variant.buildConfigFields?.put(
-            "PODCASTINDEX_API_SECRET",
-            podcastIndexApiSecret().map { com.android.build.api.variant.BuildConfigField("String", javaString(it), "Podcast Index secret, or empty") },
-        )
     }
 }
 

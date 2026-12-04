@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Durations</title>
-<item><title>E1</title><guid>d1</guid><enclosure url="https://media.example.com/d1.mp3"/><itunes:duration>1800</itunes:duration></item>
-<item><title>E2</title><guid>d2</guid><enclosure url="https://media.example.com/d2.mp3"/><itunes:duration>1:02:03</itunes:duration></item>
-<item><title>E3</title><guid>d3</guid><enclosure url="https://media.example.com/d3.mp3"/><itunes:duration>12:34</itunes:duration></item>
-<item><title>E4</title><guid>d4</guid><enclosure url="https://media.example.com/d4.mp3"/><itunes:duration>90.5</itunes:duration></item>
-<item><title>E5</title><guid>d5</guid><enclosure url="https://media.example.com/d5.mp3"/><itunes:duration></itunes:duration></item>
-<item><title>E6</title><guid>d6</guid><enclosure url="https://media.example.com/d6.mp3"/><itunes:duration>abc</itunes:duration></item>
-</channel></rss>

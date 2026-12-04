@@ -11,9 +11,6 @@ sealed interface MediaSource {
     /** One file of a torrent, streamed through the engine until it completes. */
     data class TorrentFile(val infoHash: String, val fileIndex: Int) : MediaSource
 
-    /** A direct HTTP download, such as a podcast episode's enclosure. */
-    data class Remote(val url: String) : MediaSource
-
     /**
      * A subtitle file beside a video, such as `clip.en.srt`, or one downloaded for it when
      * [online]. It isn't something to play on its own: players add it to the video. [language]

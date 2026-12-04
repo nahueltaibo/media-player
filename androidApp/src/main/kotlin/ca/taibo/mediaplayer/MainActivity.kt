@@ -75,9 +75,6 @@ class MainActivity : ComponentActivity() {
             videoResolver = app.videoResolver,
             nextEpisodes = app.nextEpisodes,
             background = app.scope,
-            podcasts = app.podcasts,
-            podcastIndex = app.podcastIndex,
-            downloads = app.downloads,
             sleepTimer = app.sleepTimer,
         )
         setContent {

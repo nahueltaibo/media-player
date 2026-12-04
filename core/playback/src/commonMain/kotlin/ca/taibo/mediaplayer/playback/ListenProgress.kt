@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Saves where a podcast episode or book is: every [everyMs] while it plays, when it pauses or
+ * Saves where a book is: every [everyMs] while it plays, when it pauses or
  * ends, and when another item replaces it. Plays are [PlayHistory]'s to count, so this only
  * saves progress. Music isn't followed. A book's progress is the book's, across its parts, so
  * going on to the next part isn't a change of item.

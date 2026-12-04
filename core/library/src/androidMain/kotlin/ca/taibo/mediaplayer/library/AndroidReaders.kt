@@ -9,7 +9,12 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.inspector.MetadataRetriever
+import ca.taibo.mediaplayer.model.Chapter
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 
 /** Walks a folder picked with the system folder picker (a document tree URI). */
 class SafFolderReader(private val context: Context) : FolderReader {
@@ -168,5 +173,33 @@ class RetrieverVideoReader(private val context: Context) : VideoReader {
 
     private companion object {
         const val STILL_WIDTH = 480
+    }
+}
+
+/**
+ * Reads chapters through Media3's extractors, which turn MP4 `chpl` and ID3 `CHAP` into
+ * [androidx.media3.extractor.metadata.Chapter] entries, and the length the container gives.
+ */
+@UnstableApi
+class Media3ChapterReader(private val context: Context) : ChapterReader {
+    override fun read(file: AudioFile): FileChapters =
+        MetadataRetriever.Builder(context, MediaItem.fromUri(file.uri)).build().use { r ->
+            val groups = r.retrieveTrackGroups().get(TIMEOUT_S, TimeUnit.SECONDS)
+            val durationUs = runCatching { r.retrieveDurationUs().get(TIMEOUT_S, TimeUnit.SECONDS) }.getOrNull()
+            val chapters = (0 until groups.length).asSequence()
+                .flatMap { g -> (0 until groups[g].length).asSequence().map { groups[g].getFormat(it) } }
+                .mapNotNull { it.metadata }
+                .flatMap { m -> (0 until m.length()).asSequence().map { m[it] } }
+                .filterIsInstance<androidx.media3.extractor.metadata.Chapter>()
+                .filterNot { it.isHidden }
+                .map { Chapter(it.title?.value.orEmpty(), it.startTimeMs) }
+                .distinctBy { it.startMs }
+                .sortedBy { it.startMs }
+                .toList()
+            FileChapters(durationUs?.takeIf { it > 0 }?.let { it / 1000 }, chapters)
+        }
+
+    private companion object {
+        const val TIMEOUT_S = 20L
     }
 }

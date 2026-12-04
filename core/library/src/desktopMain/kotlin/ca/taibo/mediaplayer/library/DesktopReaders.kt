@@ -43,10 +43,25 @@ class JaudiotaggerTagReader : TagReader {
             discNumber = parseNumber(get(FieldKey.DISC_NO)),
             year = parseYear(get(FieldKey.YEAR)),
             genre = get(FieldKey.GENRE),
-            durationMs = audio.audioHeader?.trackLength?.toLong()?.times(1000),
+            durationMs = audio.audioHeader?.preciseTrackLength?.let { (it * 1000).toLong() }?.takeIf { it > 0 },
         )
     }
 
     override fun embeddedArtwork(file: AudioFile): ByteArray? =
         AudioFileIO.read(File(file.uri)).tag?.firstArtwork?.binaryData
+}
+
+/**
+ * Chapters from an MP3's ID3 `CHAP` frames, and the file's length from jaudiotagger. jaudiotagger
+ * reads `CHAP` frames but drops the `TIT2` inside them, so the tag's bytes are read for titles. An
+ * M4B gives no chapters here, so it plays as one.
+ */
+class JaudiotaggerChapterReader : ChapterReader {
+    override fun read(file: AudioFile): FileChapters {
+        val f = File(file.uri)
+        val duration = runCatching { AudioFileIO.read(f).audioHeader?.preciseTrackLength }.getOrNull()
+            ?.let { (it * 1000).toLong() }?.takeIf { it > 0 }
+        val chapters = if (f.extension.equals("mp3", ignoreCase = true)) f.inputStream().buffered().use(::readId3Chapters) else emptyList()
+        return FileChapters(duration, chapters)
+    }
 }

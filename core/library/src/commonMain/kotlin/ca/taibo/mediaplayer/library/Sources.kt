@@ -1,5 +1,7 @@
 package ca.taibo.mediaplayer.library
 
+import ca.taibo.mediaplayer.model.Chapter
+
 /**
  * An audio or video file found in a picked folder. [coverUri] is a cover image next to it, if any.
  * A video carries the URIs of its sidecar [subtitles], and [folders] names the folders from the
@@ -60,6 +62,14 @@ interface VideoReader {
 
     /** A still from [atMs] into the video, as image bytes small enough for a card. */
     fun frame(file: AudioFile, atMs: Long): ByteArray?
+}
+
+/** A file's own chapters, from 0 within the file, and its length as the container says. */
+data class FileChapters(val durationMs: Long? = null, val chapters: List<Chapter> = emptyList())
+
+/** Reads the chapters an audiobook file holds: MP4 `chpl` and ID3 `CHAP`, where the platform can. */
+interface ChapterReader {
+    fun read(file: AudioFile): FileChapters
 }
 
 /** Stores album covers on disk and returns a URI the image loader and the player can read. */

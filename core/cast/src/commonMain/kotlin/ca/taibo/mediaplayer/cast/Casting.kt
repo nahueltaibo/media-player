@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.cast
 
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
@@ -275,12 +276,13 @@ class Casting(
         spokenSwitch?.isActive == true || local.state.value.let { it.spoken && !it.ended }
 
     /**
-     * Plays a spoken item here. Music on a device stops there first, as [disconnect] would, and
-     * a connection still in progress is dropped, so it can't take over and stop the episode.
+     * Plays a spoken item, or a book's parts, here through [start]. Music on a device stops there
+     * first, as [disconnect] would, and a connection still in progress is dropped, so it can't
+     * take over and stop the episode.
      */
-    private fun playSpoken(item: Playable, startMs: Long, speed: Float) {
+    private fun playSpoken(start: (Player) -> Unit) {
         connecting?.cancel()
-        local.play(item, startMs, speed)
+        start(local)
         if (remote.value == null && _session.value !is CastSession.Connecting) return
         spokenSwitch = scope.launch {
             lock.withLock {
@@ -329,7 +331,15 @@ class Casting(
 
         override fun stop() = active().stop()
 
-        override fun play(item: Playable, startMs: Long, speed: Float) = playSpoken(item, startMs, speed)
+        override fun play(item: Playable, startMs: Long, speed: Float) = playSpoken { it.play(item, startMs, speed) }
+
+        // A device can't play spoken items, so a book plays here as an episode does.
+        override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) =
+            playSpoken { it.playParts(parts, startMs, speed) }
+
+        override fun seekToEntry(entry: QueueEntry, positionMs: Long) = active().seekToEntry(entry, positionMs)
+
+        override fun pauseAtEndOfItem(on: Boolean) = active().pauseAtEndOfItem(on)
 
         override fun skip(deltaMs: Long) = active().skip(deltaMs)
 

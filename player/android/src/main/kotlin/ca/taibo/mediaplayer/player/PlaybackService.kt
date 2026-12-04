@@ -84,6 +84,12 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 insecure = false
+                // The sleep timer's pause at the end was for the item before. One that played to
+                // its end is left alone: the pause fires and clears it there.
+                if (player.pauseAtEndOfMediaItems && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    player.pauseAtEndOfMediaItems = false
+                    ListenLog.log("pause at end off")
+                }
                 mediaItem?.let { apply(it, host) }
                 if (applied?.speech == true) {
                     ListenLog.log("play ${mediaItem?.mediaMetadata?.title} url=${mediaItem?.localConfiguration?.uri} at ${player.currentPosition} speed=${player.playbackParameters.speed}")
@@ -98,6 +104,14 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onPlaybackParametersChanged(parameters: PlaybackParameters) {
                 if (applied?.speech == true) ListenLog.log("speed ${parameters.speed} at ${player.currentPosition}")
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    // Fired once: playing on goes through the next item as usual.
+                    player.pauseAtEndOfMediaItems = false
+                    ListenLog.log("sleep timer paused at end of item at ${player.currentPosition}")
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -188,6 +202,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(SessionCommand(COMMAND_SKIP_SILENCE, Bundle.EMPTY))
+                .add(SessionCommand(COMMAND_PAUSE_AT_END, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -200,6 +215,12 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == COMMAND_PAUSE_AT_END) {
+                val on = args.getBoolean(EXTRA_PAUSE_AT_END)
+                exo?.pauseAtEndOfMediaItems = on
+                ListenLog.log("pause at end ${if (on) "on" else "off"} at ${exo?.currentPosition}")
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand.customAction != COMMAND_SKIP_SILENCE) return super.onCustomCommand(session, controller, customCommand, args)
             skipSilence = args.getBoolean(EXTRA_SKIP_SILENCE)
             // Music never skips silence; the switch waits for the next spoken item.
@@ -308,6 +329,10 @@ private const val SKIP_FORWARD_MS = 30_000L
 /** Turns skip silence on or off; its argument is [EXTRA_SKIP_SILENCE]. */
 internal const val COMMAND_SKIP_SILENCE = "ca.taibo.mediaplayer.SKIP_SILENCE"
 internal const val EXTRA_SKIP_SILENCE = "skip_silence"
+
+/** Pauses at the end of the current item, for the sleep timer; its argument is [EXTRA_PAUSE_AT_END]. */
+internal const val COMMAND_PAUSE_AT_END = "ca.taibo.mediaplayer.PAUSE_AT_END"
+internal const val EXTRA_PAUSE_AT_END = "pause_at_end"
 
 /** Session extra: the current item needs an insecure connection, which the app doesn't allow. */
 internal const val EXTRA_INSECURE = "insecure"

@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,23 @@ data class PlayerState(
     val ended: Boolean = false,
 ) {
     val current: QueueEntry? get() = queue.getOrNull(index)
+
+    /** The queued book's parts in order, when the whole queue is one book's parts. */
+    val bookParts: List<BookPart>? =
+        queue.takeIf { q -> q.isNotEmpty() && q.all { it.item is BookPart } }?.map { it.item as BookPart }
+
+    /**
+     * Where playback is across the whole book, when a book is queued: earlier parts count their
+     * scanned length. Derived here, so no player has to report it.
+     */
+    val bookPositionMs: Long? = bookParts?.takeIf { index >= 0 }?.let { parts ->
+        parts.take(index).sumOf { it.durationMs ?: 0 } + positionMs
+    }
+
+    /** The whole book's length, with the current part's as the player measures it when known. */
+    val bookDurationMs: Long? = bookParts?.takeIf { index >= 0 }?.let { parts ->
+        parts.withIndex().sumOf { (i, p) -> (if (i == index) durationMs ?: p.durationMs else p.durationMs) ?: 0 }
+    }
 
     /** A podcast episode or a book is queued, rather than music. */
     val spoken: Boolean get() = current?.let { it.track == null } ?: false
@@ -121,7 +139,26 @@ interface Player {
      */
     fun play(item: Playable, startMs: Long, speed: Float)
 
-    /** Moves [deltaMs] from where the player is now, forward or back, within the item. */
+    /**
+     * Replaces the queue with a book's [parts], in order, and plays from [startMs] across the
+     * whole book at [speed]: the part holding that position, at the right offset. Shuffle and
+     * repeat turn off, and playback stops after the last part.
+     */
+    fun playParts(parts: List<BookPart>, startMs: Long, speed: Float)
+
+    /**
+     * Moves to [positionMs] in queued [entry] as one step, keeping play or pause. Two steps would
+     * race: [skipTo] always plays and starts at 0.
+     */
+    fun seekToEntry(entry: QueueEntry, positionMs: Long)
+
+    /** Pauses when the current item ends instead of going on to the next, until turned off. */
+    fun pauseAtEndOfItem(on: Boolean)
+
+    /**
+     * Moves [deltaMs] from where the player is now, forward or back, within the item, or across
+     * parts when a book is queued.
+     */
     fun skip(deltaMs: Long)
 
     /** Sets the speed of what plays. Ignored where [speedSupported] is false. */
@@ -135,6 +172,15 @@ interface Player {
 
     /** Whether [setSkipSilence] works here. */
     val skipSilenceSupported: Boolean
+}
+
+/**
+ * Where [deltaMs] from [positionMs] into part [part] of [parts] lands, across part boundaries,
+ * clamped to the book. Every player's cross-part skip goes through it, from its own exact position.
+ */
+fun skipInBook(parts: List<BookPart>, part: Int, positionMs: Long, deltaMs: Long): PartPosition {
+    val timeline = BookTimeline(parts.map { it.durationMs ?: 0 }, emptyList())
+    return timeline.locate(timeline.bookPosition(part, positionMs) + deltaMs)
 }
 
 /** For builds without playback yet: keeps no queue and says so. */
@@ -158,6 +204,9 @@ class UnavailablePlayer : Player {
     override fun take(snapshot: QueueSnapshot, play: Boolean) = Unit
     override fun stop() = Unit
     override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+    override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) = Unit
+    override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+    override fun pauseAtEndOfItem(on: Boolean) = Unit
     override fun skip(deltaMs: Long) = Unit
     override fun setSpeed(speed: Float) = Unit
     override fun setSkipSilence(on: Boolean) = Unit

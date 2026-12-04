@@ -3,7 +3,9 @@ package ca.taibo.mediaplayer.desktop
 import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.engine.ffi.Streamer
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
+import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.UNSUPPORTED_FORMAT_MESSAGE
@@ -11,6 +13,7 @@ import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.RepeatMode
+import ca.taibo.mediaplayer.playback.skipInBook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +55,8 @@ class DesktopPlayer(
     private var wasPlaying = false
     // Item order from before shuffling, so turning shuffle off restores it.
     private var unshuffled: List<QueueEntry> = emptyList()
+    // The sleep timer's "end of chapter": the next part loads paused instead of playing.
+    private var pauseAtEnd = false
 
     init {
         scope.launch {
@@ -194,9 +199,33 @@ class DesktopPlayer(
         load(startMs, play = true)
     }
 
+    override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) = change {
+        if (parts.isEmpty()) return@change
+        val queue = parts.map { QueueEntry(nextKey++, it) }
+        unshuffled = queue
+        val at = BookTimeline(parts.map { it.durationMs ?: 0 }, emptyList()).locate(startMs)
+        // Desktop audio has no speed control, so it plays at 1.
+        _state.value = PlayerState(queue, at.part)
+        load(at.offsetMs, play = true)
+    }
+
+    override fun seekToEntry(entry: QueueEntry, positionMs: Long) = change {
+        val i = _state.value.queue.indexOfFirst { it.key == entry.key }
+        if (i < 0) return@change
+        moveTo(i, positionMs)
+    }
+
+    override fun pauseAtEndOfItem(on: Boolean) = change { pauseAtEnd = on }
+
     override fun skip(deltaMs: Long) = change {
         // The output's own position: the state's may be a poll behind.
         val status = output.status()
+        val parts = _state.value.bookParts
+        if (parts != null) {
+            val to = skipInBook(parts, _state.value.index, status.positionMs.toLong(), deltaMs)
+            moveTo(to.part, to.offsetMs)
+            return@change
+        }
         val target = (status.positionMs.toLong() + deltaMs).coerceAtLeast(0)
         val duration = status.durationMs?.toLong() ?: _state.value.durationMs
         seek(duration?.let { target.coerceAtMost(it) } ?: target)
@@ -212,8 +241,21 @@ class DesktopPlayer(
 
     // Runs inside the lane.
 
+    /** Goes to [positionMs] in queue entry [index], playing only if it was. */
+    private fun moveTo(index: Int, positionMs: Long) {
+        if (index == _state.value.index) {
+            seek(positionMs)
+            return
+        }
+        val playing = output.status().playing
+        _state.value = _state.value.copy(index = index)
+        load(positionMs, play = playing)
+    }
+
     private fun load(startMs: Long, play: Boolean) {
         val entry = _state.value.current ?: return
+        // Pausing at an item's end is for the item playing when it was asked.
+        pauseAtEnd = false
         try {
             when (val source = resolve(entry.item)) {
                 is AudioSource.File -> output.load(source.path, startMs.toULong())
@@ -269,8 +311,24 @@ class DesktopPlayer(
             error = status.error ?: _state.value.error,
         )
         if (status.finished && wasPlaying) {
-            // A podcast or book stops at its end: there is no queue after it.
-            if (_state.value.spoken) _state.value = _state.value.copy(ended = true, playing = false) else advance(userAsked = false)
+            val s = _state.value
+            when {
+                // A book goes on to its next part; with pauseAtEnd it waits there, paused at 0.
+                s.bookParts != null && s.index < s.queue.lastIndex -> {
+                    val play = !pauseAtEnd
+                    pauseAtEnd = false
+                    _state.value = s.copy(index = s.index + 1)
+                    wasPlaying = false
+                    load(0, play)
+                    return
+                }
+                // A podcast, or a book's last part, stops at its end: there is no queue after it.
+                s.spoken -> {
+                    pauseAtEnd = false
+                    _state.value = s.copy(ended = true, playing = false)
+                }
+                else -> advance(userAsked = false)
+            }
         }
         wasPlaying = status.playing
     }

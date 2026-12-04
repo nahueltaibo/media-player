@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
@@ -52,9 +53,15 @@ class QueueItems(
      */
     fun speed(mediaId: String): Float? = speeds[mediaId]
 
-    /** Keeps [mediaId]'s speed after the user changed it, so reloading it keeps the new one. */
+    /**
+     * Keeps [mediaId]'s speed after the user changed it, so reloading it keeps the new one. Every
+     * part of the same book takes it too, or the service would set the old one at the next part.
+     */
     fun setSpeed(mediaId: String, speed: Float) {
-        if (entries.containsKey(mediaId)) speeds[mediaId] = speed
+        val entry = entries[mediaId] ?: return
+        speeds[mediaId] = speed
+        val book = (entry.item as? BookPart)?.bookId ?: return
+        entries.forEach { (id, e) -> if ((e.item as? BookPart)?.bookId == book) speeds[id] = speed }
     }
 
     /** Turns a lazy item's address into the track's own when the player opens it. */
@@ -101,6 +108,13 @@ class QueueItems(
             .setAlbumTitle(item.podcastTitle)
             .setArtworkUri(artwork(item.artworkUrl))
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+        // The lock screen shows the book and its author, not the file.
+        is BookPart -> MediaMetadata.Builder()
+            .setTitle(item.bookTitle ?: item.title)
+            .setArtist(item.author)
+            .setAlbumTitle(item.bookTitle)
+            .setArtworkUri(artwork(item.artworkUrl))
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
         else -> MediaMetadata.Builder()
             .setTitle(item.title)
             .setArtworkUri(artwork(item.artworkUrl))

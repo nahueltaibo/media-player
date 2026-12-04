@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.cast
 
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.PodcastEpisode
@@ -66,6 +67,13 @@ private class LocalPlayer : Player {
         mutable.value = PlayerState(listOf(QueueEntry(99, item)), 0, playing = true, positionMs = startMs, speed = speed)
     }
 
+    override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) {
+        played += parts
+        mutable.value = PlayerState(parts.mapIndexed { i, p -> QueueEntry(100L + i, p) }, 0, playing = true, speed = speed)
+    }
+
+    override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+    override fun pauseAtEndOfItem(on: Boolean) = Unit
     override fun skip(deltaMs: Long) = Unit
     override fun setSpeed(speed: Float) = Unit
     override fun setSkipSilence(on: Boolean) = Unit
@@ -549,6 +557,22 @@ class CastingTest {
         assertTrue(local.taken.isEmpty())
         assertEquals(episode, casting.player.state.value.current?.item)
         assertNull(casting.player.state.value.snapshot())
+    }
+
+    @Test
+    fun aBookEndsTheMusicCastAndPlaysHere() = runTest {
+        playingHere()
+        val casting = casting()
+        casting.connect(tv)
+        runCurrent()
+        val parts = (0..1).map { BookPart(MediaId("local:part:$it"), "P$it", MediaId("local:book:1"), "Dune", null, it, 20_000) }
+        casting.player.playParts(parts, 25_000, 1.5f)
+        runCurrent()
+        assertEquals(CastSession.Local, casting.session.value)
+        assertEquals("stop", renderer.log.last())
+        assertEquals<List<Playable>>(parts, local.played)
+        assertTrue(local.taken.isEmpty())
+        assertEquals(parts.first(), casting.player.state.value.current?.item)
     }
 
     @Test

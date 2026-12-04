@@ -4,6 +4,7 @@ import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.DownloadProgress
 import ca.taibo.mediaplayer.engine.FileDownload
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.PodcastEpisode
@@ -50,6 +51,12 @@ private class RecordingPlayer : Player {
     override fun reload() = Unit
     override fun take(snapshot: QueueSnapshot, play: Boolean) = Unit
     override fun stop() = Unit
+    val partPlays = mutableListOf<Triple<List<BookPart>, Long, Float>>()
+    override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) {
+        partPlays += Triple(parts, startMs, speed)
+    }
+    override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+    override fun pauseAtEndOfItem(on: Boolean) = Unit
     override fun skip(deltaMs: Long) = Unit
     override fun setSpeed(speed: Float) = Unit
     override fun setSkipSilence(on: Boolean) = Unit

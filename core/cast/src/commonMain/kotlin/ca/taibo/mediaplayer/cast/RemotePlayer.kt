@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.cast
 
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
@@ -180,6 +181,13 @@ class RemotePlayer(
 
     // Casting plays spoken items here, never on a device: Casting keeps them local.
     override fun play(item: Playable, startMs: Long, speed: Float) = Unit
+
+    // Devices can't play spoken items; casting plays books on the phone instead.
+    override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) = Unit
+
+    override fun seekToEntry(entry: QueueEntry, positionMs: Long) = Unit
+
+    override fun pauseAtEndOfItem(on: Boolean) = Unit
 
     override fun skip(deltaMs: Long) = change {
         val s = _state.value

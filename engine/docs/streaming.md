@@ -116,6 +116,28 @@ positions for librqbit.
   would call back into Rust for reads and seeks with no HTTP overhead. Whether it or the HTTP
   server feeds libmpv will be measured and recorded in an ADR.
 
+## Search modes
+
+The app searches torrents in one of three modes (`SearchMode` in `mediaplayer-ffi`, which sets
+the `Query` in `torrentplayer-search`):
+
+| Mode    | Categories | Ranked by                      | Answers                         |
+| ------- | ---------- | ------------------------------ | ------------------------------- |
+| `Video` | all        | watch score                    | once the results settle         |
+| `Music` | Audio 3000 | watch score, then music points | when every provider has answered |
+| `Books` | Audio 3000 | watch score, then book points  | when every provider has answered |
+
+Relevance always comes first: a result holding every query word beats one that doesn't. In
+music and book searches, audio comes before video in each relevance group, and the best pick is
+never a video, a book file or a program.
+
+**Book points** prefer how an audiobook plays best: one M4B with chapters, then MP3, then other
+lossy formats, with lossless last. "Unabridged" adds points; "abridged", or a collection, series
+or box set, takes some away unless the query asks for it. Book searches drop "audiobook" and
+"unabridged" from the words relevance and the Internet Archive look for, since releases and
+LibriVox items often leave them out. The Internet Archive is asked for `audio OR etree` items,
+as for music. The full table is in `crates/torrentplayer-search/src/rank.rs`.
+
 ## Metrics
 
 Exposed to the developer debug overlay (<kbd>D</kbd>, unless the `advanced.debugOverlay` setting

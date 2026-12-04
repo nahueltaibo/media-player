@@ -21,7 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.engine.UploadPolicy
 import ca.taibo.mediaplayer.streaming.PlaySource
-import ca.taibo.mediaplayer.streaming.PreResolver
+import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.streaming.RuleSettings
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.design.AppTheme

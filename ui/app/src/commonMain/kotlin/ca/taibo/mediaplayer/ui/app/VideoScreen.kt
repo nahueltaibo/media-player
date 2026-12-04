@@ -71,8 +71,8 @@ import ca.taibo.mediaplayer.playback.UpNext
 import ca.taibo.mediaplayer.playback.UpNextCountdown
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
-import ca.taibo.mediaplayer.streaming.OnlineSubtitles
-import ca.taibo.mediaplayer.streaming.NextEpisodes
+import ca.taibo.mediaplayer.video.OnlineSubtitles
+import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException

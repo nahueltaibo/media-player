@@ -18,6 +18,8 @@ kotlin {
             api(project(":core:library"))
             api(project(":core:playback"))
             api(project(":core:streaming"))
+            api(project(":core:music"))
+            api(project(":core:video"))
             api(libs.coroutines.core)
         }
         getByName("desktopTest").dependencies {

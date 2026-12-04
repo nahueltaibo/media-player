@@ -17,8 +17,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import ca.taibo.mediaplayer.streaming.TmdbAccess
-import ca.taibo.mediaplayer.streaming.TmdbKeySource
+import ca.taibo.mediaplayer.video.TmdbAccess
+import ca.taibo.mediaplayer.video.TmdbKeySource
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers

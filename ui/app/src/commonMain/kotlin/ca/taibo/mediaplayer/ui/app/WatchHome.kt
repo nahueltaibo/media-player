@@ -69,9 +69,9 @@ import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.timeLeft
-import ca.taibo.mediaplayer.streaming.WatchBrowse
-import ca.taibo.mediaplayer.streaming.WatchEntry
-import ca.taibo.mediaplayer.streaming.WatchResults
+import ca.taibo.mediaplayer.video.WatchBrowse
+import ca.taibo.mediaplayer.video.WatchEntry
+import ca.taibo.mediaplayer.video.WatchResults
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.EmptyState

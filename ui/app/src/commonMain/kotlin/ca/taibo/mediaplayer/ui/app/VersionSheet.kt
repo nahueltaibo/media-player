@@ -33,8 +33,8 @@ import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
-import ca.taibo.mediaplayer.streaming.AlbumAvailability
-import ca.taibo.mediaplayer.streaming.TrackAvailability
+import ca.taibo.mediaplayer.music.AlbumAvailability
+import ca.taibo.mediaplayer.music.TrackAvailability
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers

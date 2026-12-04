@@ -29,8 +29,8 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.streaming.TmdbIds
-import ca.taibo.mediaplayer.streaming.VideoAvailability
-import ca.taibo.mediaplayer.streaming.VideoResolver
+import ca.taibo.mediaplayer.video.VideoAvailability
+import ca.taibo.mediaplayer.video.VideoResolver
 import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space

@@ -25,12 +25,12 @@ import ca.taibo.mediaplayer.player.QueueItems
 import ca.taibo.mediaplayer.player.VideoSession
 import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.FileCache
-import ca.taibo.mediaplayer.streaming.FileSample
-import ca.taibo.mediaplayer.streaming.SubtitleLanguages
-import ca.taibo.mediaplayer.streaming.pruneSubtitleFiles
+import ca.taibo.mediaplayer.video.FileSample
+import ca.taibo.mediaplayer.video.SubtitleLanguages
+import ca.taibo.mediaplayer.video.pruneSubtitleFiles
 import ca.taibo.mediaplayer.streaming.removeEpisodeFiles
-import ca.taibo.mediaplayer.streaming.sampleChannel
-import ca.taibo.mediaplayer.streaming.sampleFile
+import ca.taibo.mediaplayer.video.sampleChannel
+import ca.taibo.mediaplayer.video.sampleFile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

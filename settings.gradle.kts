@@ -23,6 +23,8 @@ include(
     ":core:library",
     ":core:playback",
     ":core:streaming",
+    ":core:music",
+    ":core:video",
     ":core:cast",
     ":core:app",
     ":player:android",

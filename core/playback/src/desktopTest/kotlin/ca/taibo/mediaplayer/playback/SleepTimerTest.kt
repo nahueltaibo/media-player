@@ -178,4 +178,17 @@ class SleepTimerTest {
         assertEquals(SleepOption.EndOfChapter, perPart.state.value?.option)
         assertEquals(listOf("pauseAtEnd true"), player.calls)
     }
+
+    @Test
+    fun atThreeTimesTheSpeedTickLagIsntTakenForASeek() = runTest {
+        val timer = timer()
+        // Two A ends 3 s of book later, 1 s at 3x.
+        player.mutable.value = at(1, 7_000, speed = 3f)
+        timer.set(SleepOption.EndOfChapter, chapters)
+        runCurrent()
+        // Half a second later a late tick lands 300 ms past the end: played on, not a seek.
+        player.mutable.value = at(1, 10_300, speed = 3f)
+        advanceTimeBy(501)
+        assertEquals(listOf("pause"), player.calls)
+    }
 }

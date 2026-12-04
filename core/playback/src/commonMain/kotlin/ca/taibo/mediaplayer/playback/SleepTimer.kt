@@ -146,7 +146,7 @@ class SleepTimer(
             if (at < 0) return
             val speed = s.speed.takeIf { it > 0f } ?: 1f
             // Just past the target's end by playing on still counts as its end; a seek past it doesn't.
-            val playedOn = position - lastPosition <= ((now() - lastAt) * speed).toLong() + SEEK_SLACK_MS
+            val playedOn = position - lastPosition <= ((now() - lastAt) * speed).toLong() + (SEEK_SLACK_MS * maxOf(1f, speed)).toLong()
             val justPast = at == target + 1 && position - timeline.chapterStart(at) < LATE_MS && playedOn
             if (target < 0 || at != target && !justPast) {
                 disarm()
@@ -198,7 +198,7 @@ class SleepTimer(
         /** The longest the timer waits before looking at the player again. */
         const val SLICE_MS = 500L
 
-        /** A jump this far beyond what playing would cover is a seek. */
+        /** A jump this far beyond what playing would cover, at 1x, is a seek; faster speeds allow more. */
         const val SEEK_SLACK_MS = 1_000L
     }
 }

@@ -2,8 +2,8 @@ package ca.taibo.mediaplayer.model
 
 import kotlin.jvm.JvmInline
 
-/** The four kinds of media the app plays. Each has its own tab behaviour and [PlaybackProfile]. */
-enum class MediaKind { Music, Video, Podcast, Audiobook }
+/** The three kinds of media the app plays. Each has its own tab behaviour and [PlaybackProfile]. */
+enum class MediaKind { Music, Video, Audiobook }
 
 /**
  * A catalog entry's identity, stable across scans and syncs.
@@ -20,7 +20,7 @@ value class MediaId(val value: String) {
     override fun toString() = value
 }
 
-/** Anything the library lists: artists, shows and podcasts as well as what plays. */
+/** Anything the library lists: artists and shows as well as what plays. */
 sealed interface CatalogItem {
     val id: MediaId
     val title: String
@@ -177,32 +177,6 @@ data class Episode(
 }
 
 // Spoken word
-
-data class Podcast(
-    override val id: MediaId,
-    override val title: String,
-    val author: String?,
-    val feedUrl: String?,
-    override val artworkUrl: String? = null,
-    /** The feed's description, as plain text. */
-    val overview: String? = null,
-) : CatalogItem
-
-data class PodcastEpisode(
-    override val id: MediaId,
-    override val title: String,
-    val podcastId: MediaId,
-    val publishedAtMs: Long? = null,
-    val enclosureUrl: String? = null,
-    override val durationMs: Long? = null,
-    override val artworkUrl: String? = null,
-    /** The podcast's name, so a row or the lock screen can say which podcast it's from. */
-    val podcastTitle: String? = null,
-    /** The episode's notes, as plain text. */
-    val overview: String? = null,
-) : Playable {
-    override val kind get() = MediaKind.Podcast
-}
 
 /**
  * An audiobook. Its files are [BookPart]s, played in order as one timeline. [chapters] are

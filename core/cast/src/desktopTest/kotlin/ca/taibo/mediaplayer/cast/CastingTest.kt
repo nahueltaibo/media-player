@@ -1,9 +1,9 @@
 package ca.taibo.mediaplayer.cast
 
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
@@ -524,38 +524,38 @@ class CastingTest {
         assertEquals(VideoCastState.Casting(tv), casting.videoCast.value)
     }
 
-    private val episode = PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1"), durationMs = 3_600_000)
+    private val book = Book(MediaId("local:book:1"), "Dune", "Frank Herbert", durationMs = 3_600_000)
 
     @Test
-    fun aPodcastDoesntCastAndSaysWhy() = runTest {
+    fun aBookDoesntCastAndSaysWhy() = runTest {
         val casting = casting()
         val notices = mutableListOf<String>()
         backgroundScope.launch { casting.notices.collect { notices += it } }
-        casting.player.play(episode, 0, 1.5f)
+        casting.player.play(book, 0, 1.5f)
         runCurrent()
         casting.connect(tv)
         runCurrent()
         assertEquals(CastSession.Local, casting.session.value)
-        assertEquals(listOf(Casting.SPOKEN_NOTICE), notices)
+        assertEquals(listOf("Casting audiobooks isn't supported yet"), notices)
         assertEquals(0, local.stops)
         assertNull(publisher.openedFor)
         assertTrue(renderer.log.isEmpty())
     }
 
     @Test
-    fun anEpisodeEndsTheMusicCastAndPlaysHere() = runTest {
+    fun aSingleBookEndsTheMusicCastAndPlaysHere() = runTest {
         playingHere()
         val casting = casting()
         casting.connect(tv)
         runCurrent()
-        casting.player.play(episode, 60_000, 1.5f)
+        casting.player.play(book, 60_000, 1.5f)
         runCurrent()
         assertEquals(CastSession.Local, casting.session.value)
         assertEquals("stop", renderer.log.last())
-        assertEquals(listOf<Playable>(episode), local.played)
-        // The cast music doesn't come back over the episode.
+        assertEquals(listOf<Playable>(book), local.played)
+        // The cast music doesn't come back over the book.
         assertTrue(local.taken.isEmpty())
-        assertEquals(episode, casting.player.state.value.current?.item)
+        assertEquals(book, casting.player.state.value.current?.item)
         assertNull(casting.player.state.value.snapshot())
     }
 
@@ -576,7 +576,7 @@ class CastingTest {
     }
 
     @Test
-    fun anEpisodeCancelsAConnectionInProgress() = runTest {
+    fun aBookCancelsAConnectionInProgress() = runTest {
         playingHere()
         val slow = object : DeviceFinder {
             override val kind = DeviceKind.Dlna
@@ -592,19 +592,19 @@ class CastingTest {
         casting.connect(tv)
         runCurrent()
         assertEquals(CastSession.Connecting(tv), casting.session.value)
-        casting.player.play(episode, 0, 1f)
+        casting.player.play(book, 0, 1f)
         advanceTimeBy(10_000)
         runCurrent()
         assertEquals(CastSession.Local, casting.session.value)
         assertEquals(0, local.stops)
         assertTrue(renderer.log.isEmpty())
-        assertEquals(episode, local.state.value.current?.item)
+        assertEquals(book, local.state.value.current?.item)
     }
 
     @Test
-    fun anEpisodeThatEndedNoLongerHoldsMusicBack() = runTest {
+    fun aBookThatEndedNoLongerHoldsMusicBack() = runTest {
         val casting = casting()
-        casting.player.play(episode, 0, 1f)
+        casting.player.play(book, 0, 1f)
         runCurrent()
         local.mutable.value = local.mutable.value.copy(playing = false, ended = true)
         casting.connect(tv)

@@ -97,11 +97,11 @@ class BookPlaybackTest {
         clock += 10_000
         val saved = progress.onState(PlayerState(again, 0, playing = true, positionMs = 10_000, durationMs = 20_000))
         assertEquals(PlaybackProgress(10_000, 60_000, false, clock), saved)
-        // Play on an ended episode's own queue restarts it too.
-        val episode = ca.taibo.mediaplayer.model.PodcastEpisode(MediaId("pod:ep:9"), "E", MediaId("pod:9"), durationMs = 600_000)
-        library.upsert(episode, 1)
+        // Play on an ended single item's own queue restarts it too.
+        val single = Book(MediaId("local:book:9"), "E", null, durationMs = 600_000)
+        library.upsert(single, 1)
         fun ep(ms: Long, playing: Boolean = true, ended: Boolean = false) =
-            PlayerState(listOf(QueueEntry(7, episode)), 0, playing = playing, positionMs = ms, durationMs = 600_000, ended = ended)
+            PlayerState(listOf(QueueEntry(7, single)), 0, playing = playing, positionMs = ms, durationMs = 600_000, ended = ended)
         val progress2 = ListenProgress(library, { clock })
         progress2.onState(ep(599_000))
         clock += 1_000
@@ -112,7 +112,7 @@ class BookPlaybackTest {
         progress2.onState(ep(30_000))
         clock += 1_000
         assertEquals(31_000, progress2.onState(ep(31_000, playing = false))?.positionMs)
-        assertEquals(false, library.progress(episode.id)?.played)
+        assertEquals(false, library.progress(single.id)?.played)
     }
 
     @Test

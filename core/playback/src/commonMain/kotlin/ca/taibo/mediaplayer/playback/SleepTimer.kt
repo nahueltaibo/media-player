@@ -27,20 +27,11 @@ sealed interface SleepOption {
         override val label get() = "End of chapter"
     }
 
-    /** The end of the podcast episode playing, where it stops anyway. */
-    data object EndOfEpisode : SleepOption {
-        override val label get() = "End of episode"
-    }
-
     companion object {
         val timed: List<SleepOption> = listOf(5, 10, 15, 30, 45, 60).map(::Minutes)
 
-        /** What the timer offers for [state]: the timed options, and the end of a book's chapter or an episode. */
-        fun choicesFor(state: PlayerState): List<SleepOption> = when {
-            state.bookParts != null -> timed + EndOfChapter
-            state.spoken -> timed + EndOfEpisode
-            else -> timed
-        }
+        /** What the timer offers for [state]: the timed options, and the end of a book's chapter. */
+        fun choicesFor(state: PlayerState): List<SleepOption> = if (state.bookParts != null) timed + EndOfChapter else timed
     }
 }
 
@@ -48,8 +39,7 @@ sealed interface SleepOption {
 data class SleepState(val option: SleepOption, val endsAtMs: Long? = null)
 
 /**
- * Pauses playback later: after some minutes, at the end of the book chapter playing, or with the
- * episode. It pauses through the [player], and only while it plays, so a paused book never starts
+ * Pauses playback later: after some minutes, or at the end of the book chapter playing. It pauses through the [player], and only while it plays, so a paused book never starts
  * again. It isn't kept across restarts.
  *
  * At the end of a chapter that ends with its part, the player pauses at the end of that item
@@ -84,8 +74,6 @@ class SleepTimer(
                     pause(option)
                 }
                 SleepOption.EndOfChapter -> endOfChapter(chapters)
-                // The episode stops at its end by itself: the timer only clears then.
-                SleepOption.EndOfEpisode -> player.state.first { it.ended || !it.spoken }
             }
             disarm()
             _state.value = null

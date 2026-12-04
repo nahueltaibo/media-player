@@ -13,8 +13,6 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
-import ca.taibo.mediaplayer.model.Podcast
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
@@ -446,6 +444,28 @@ class BookLibraryTest {
     }
 
     @Test
+    fun continueListeningHoldsStartedBooksOnly() = runBlocking {
+        scan()
+        val finished = Book(MediaId("local:book:2"), "Emma", "Austen", durationMs = 1_000_000)
+        val movie = Movie(MediaId("tmdb:movie:1"), "Sintel")
+        val track = Track(MediaId("mb:t1"), "Song", null, "Artist", null, "Album", durationMs = 300_000)
+        listOf(finished, movie, track).forEach { library.upsert(it, 1) }
+        library.saveProgress(book.id, PlaybackProgress(5_000, 40_000, false, 20))
+        library.saveProgress(finished.id, PlaybackProgress(1_000_000, 1_000_000, true, 30))
+        library.saveProgress(movie.id, PlaybackProgress(5_000, 1_000_000, false, 40))
+        library.saveProgress(track.id, PlaybackProgress(5_000, 300_000, false, 50))
+        assertEquals(listOf(book.id), library.continueListening().first().map { it.id })
+    }
+
+    @Test
+    fun musicsRecentlyPlayedLeavesBooksOut() = runBlocking {
+        scan()
+        library.recordPlay(book.id, 5)
+        assertEquals(emptyList(), library.recentlyPlayedFlow().first())
+        assertEquals(listOf(book.id), library.recentlyPlayed().map { it.id })
+    }
+
+    @Test
     fun aRescanKeepsTheStoredCoverAndOverview() {
         library.upsert(book.copy(artworkUrl = "https://covers/dune.jpg", overview = "Spice."), 1)
         library.upsert(book.copy(chapters = listOf(Chapter("Only", 0))), 2)
@@ -544,90 +564,5 @@ class FolderKindMigrationTest {
         driver.execute(null, "INSERT INTO folder(uri, kind, added_at) VALUES ('/videos', 'watch', 1)", 0)
         assertEquals(1, count("SELECT count(*) FROM folder WHERE kind = 'watch'"))
         driver.close()
-    }
-}
-
-class PodcastLibraryTest {
-    private val library = openMediaLibrary(null)
-    private val radiolab = Podcast(MediaId("pod:1"), "Radiolab", "WNYC", "https://feeds.example.com/radiolab", "https://img/1.jpg", "Curious.")
-    private val day = 24 * 60 * 60 * 1000L
-    private val now = 100 * day
-
-    private fun episode(n: Int, ageDays: Long, podcast: Podcast = radiolab) = PodcastEpisode(
-        MediaId("${podcast.id.value}:ep:$n"), "Episode $n", podcast.id, publishedAtMs = now - ageDays * day,
-        enclosureUrl = "https://cdn.example.com/${podcast.id.value}/$n.mp3", durationMs = 3_600_000, podcastTitle = podcast.title,
-        overview = "Notes $n",
-    )
-
-    @Test
-    fun podcastsAndEpisodesRoundTripWithTheirSource() {
-        library.upsert(radiolab, 1)
-        val e = episode(1, 1)
-        library.upsert(e, 1)
-        assertEquals(radiolab, library.item(radiolab.id))
-        assertEquals(e, library.item(e.id))
-        assertEquals(listOf(MediaSource.Remote(e.enclosureUrl!!)), library.sources(e.id).map { it.source })
-        // A new enclosure replaces the old one.
-        library.upsert(e.copy(enclosureUrl = "https://cdn.example.com/moved.mp3"), 2)
-        assertEquals(listOf(MediaSource.Remote("https://cdn.example.com/moved.mp3")), library.sources(e.id).map { it.source })
-    }
-
-    @Test
-    fun newEpisodesAreRecentUnplayedAndSubscribed() = runBlocking {
-        val other = Podcast(MediaId("pod:2"), "Other", null, "https://feeds.example.com/other")
-        listOf(radiolab, other).forEach { library.upsert(it, 1) }
-        listOf(episode(1, 1), episode(2, 20), episode(3, 3), episode(4, 2), episode(9, 1, other)).forEach { library.upsert(it, 1) }
-        library.subscribe(radiolab.id, 1)
-        library.subscribe(radiolab.id, 2)
-        assertTrue(library.isSubscribed(radiolab.id).first())
-        assertEquals(listOf(radiolab), library.subscriptions().first())
-        library.setPlayed(episode(4, 2).id, true, 5)
-        val fresh = library.newEpisodes(now - 14 * day).first()
-        assertEquals(listOf("Episode 1", "Episode 3"), fresh.map { it.title })
-        assertEquals("Radiolab", fresh.first().podcastTitle)
-        val rows = library.podcastEpisodes(radiolab.id).first()
-        assertEquals(listOf(1, 4, 3, 2), rows.map { it.episode.title.removePrefix("Episode ").toInt() })
-        assertEquals(true, rows[1].progress?.played)
-        assertNull(rows[0].progress)
-    }
-
-    @Test
-    fun continueListeningHoldsStartedEpisodesAndBooksOnly() = runBlocking {
-        library.upsert(radiolab, 1)
-        val started = episode(1, 1)
-        val book = Book(MediaId("book:1"), "Dune", "Herbert", durationMs = 1_000_000)
-        val movie = Movie(MediaId("tmdb:movie:1"), "Sintel")
-        listOf(started, episode(2, 1), book, movie).forEach { library.upsert(it, 1) }
-        library.saveProgress(started.id, PlaybackProgress(60_000, 3_600_000, false, 10))
-        library.saveProgress(book.id, PlaybackProgress(5_000, 1_000_000, false, 20))
-        library.saveProgress(movie.id, PlaybackProgress(5_000, 1_000_000, false, 30))
-        assertEquals(listOf(book.id, started.id), library.continueListening().first().map { it.id })
-    }
-
-    @Test
-    fun unsubscribingKeepsEpisodesWithProgressOrADownload() = runBlocking {
-        library.upsert(radiolab, 1)
-        val (started, downloaded, untouched) = listOf(episode(1, 1), episode(2, 2), episode(3, 3))
-        listOf(started, downloaded, untouched).forEach { library.upsert(it, 1) }
-        library.subscribe(radiolab.id, 1)
-        library.saveProgress(started.id, PlaybackProgress(60_000, 3_600_000, false, 10))
-        library.addSource(downloaded.id, StoredSource(MediaSource.CachedFile("/cache/2.mp3"), 100, pinned = true, addedAtMs = 2))
-        assertEquals(mapOf(downloaded.id to "/cache/2.mp3"), library.downloadedEpisodes(radiolab.id).first())
-        assertEquals(setOf(downloaded.id), library.downloadedEpisodeIds().first())
-        library.unsubscribe(radiolab.id)
-        assertEquals(emptyList(), library.subscriptions().first())
-        assertEquals(setOf(started.id, downloaded.id), library.podcastEpisodes(radiolab.id).first().map { it.episode.id }.toSet())
-        assertNull(library.item(untouched.id))
-        assertEquals(emptyList(), library.sources(untouched.id))
-    }
-
-    @Test
-    fun musicsRecentlyPlayedLeavesEpisodesOut() = runBlocking {
-        library.upsert(radiolab, 1)
-        val e = episode(1, 1)
-        library.upsert(e, 1)
-        library.recordPlay(e.id, 5)
-        assertEquals(emptyList(), library.recentlyPlayedFlow().first())
-        assertEquals(listOf(e.id), library.recentlyPlayed().map { it.id })
     }
 }

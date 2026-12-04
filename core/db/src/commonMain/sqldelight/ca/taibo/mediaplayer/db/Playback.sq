@@ -52,7 +52,7 @@ SELECT * FROM progress WHERE item_id = ?;
 recordPlay:
 INSERT INTO play(item_id, played_at) VALUES (?, ?);
 
--- Of :kinds, row kinds such as 'track': videos have their own Continue watching row, and episodes their own Listen rows.
+-- Of :kinds, row kinds such as 'track': videos have their own Continue watching row, and books their own Listen rows.
 recentlyPlayed:
 SELECT item.* FROM item
 JOIN (SELECT item_id, max(played_at) AS last FROM play GROUP BY item_id) p ON p.item_id = item.id
@@ -76,6 +76,13 @@ LIMIT :limit;
 inProgress:
 SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
 WHERE progress.played = 0 AND progress.position_ms > 0
+ORDER BY progress.updated_at DESC
+LIMIT :limit;
+
+-- Books started and not finished, most recent first: Listen's "Continue listening" row.
+continueListening:
+SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
+WHERE progress.played = 0 AND progress.position_ms > 0 AND item.kind = 'book'
 ORDER BY progress.updated_at DESC
 LIMIT :limit;
 

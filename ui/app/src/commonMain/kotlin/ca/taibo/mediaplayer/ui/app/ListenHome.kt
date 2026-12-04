@@ -108,7 +108,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             }
             return@LazyColumn
         }
-        continueShelf(continuing.filterIsInstance<Book>(), services)
+        continueShelf(continuing, services)
         booksGrid(loaded, navigator)
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }

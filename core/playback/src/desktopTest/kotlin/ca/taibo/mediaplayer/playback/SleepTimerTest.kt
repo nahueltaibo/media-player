@@ -3,7 +3,7 @@ package ca.taibo.mediaplayer.playback
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.MediaId
-import ca.taibo.mediaplayer.model.PodcastEpisode
+import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -100,18 +100,12 @@ class SleepTimerTest {
     }
 
     @Test
-    fun theEndOfAnEpisodeClearsWhenItEnds() = runTest {
-        val timer = timer()
-        val episode = PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1"))
-        player.mutable.value = PlayerState(listOf(QueueEntry(1, episode)), 0, playing = true)
-        assertEquals(SleepOption.timed + SleepOption.EndOfEpisode, SleepOption.choicesFor(player.state.value))
-        timer.set(SleepOption.EndOfEpisode)
-        runCurrent()
-        assertEquals(SleepOption.EndOfEpisode, timer.state.value?.option)
-        player.mutable.value = player.mutable.value.copy(playing = false, ended = true)
-        runCurrent()
-        assertNull(timer.state.value)
-        assertTrue(player.calls.isEmpty())
+    fun aBookOffersTheEndOfItsChapterAndMusicTheTimedOptionsOnly() {
+        player.mutable.value = at(0, 0)
+        assertEquals(SleepOption.timed + SleepOption.EndOfChapter, SleepOption.choicesFor(player.state.value))
+        val track = Track(MediaId("local:track:1"), "Song", null, null, null, null)
+        player.mutable.value = PlayerState(listOf(QueueEntry(1, track)), 0, playing = true)
+        assertEquals(SleepOption.timed, SleepOption.choicesFor(player.state.value))
     }
 
     @Test

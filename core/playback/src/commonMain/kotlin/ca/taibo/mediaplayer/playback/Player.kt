@@ -54,7 +54,7 @@ data class PlayerState(
         parts.withIndex().sumOf { (i, p) -> (if (i == index) durationMs ?: p.durationMs else p.durationMs) ?: 0 }
     }
 
-    /** A podcast episode or a book is queued, rather than music. */
+    /** A book is queued, rather than music. */
     val spoken: Boolean get() = current?.let { it.track == null } ?: false
 
     /** What plays after the current track, in order. */
@@ -133,7 +133,7 @@ interface Player {
     fun stop()
 
     /**
-     * Replaces the queue with one spoken [item], such as a podcast episode, playing from
+     * Replaces the queue with one spoken [item], such as a book, playing from
      * [startMs] at [speed]. Shuffle turns off and repeat to [RepeatMode.Off]; playback stops
      * when it ends.
      */

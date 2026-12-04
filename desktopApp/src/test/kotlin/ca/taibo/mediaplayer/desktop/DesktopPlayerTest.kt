@@ -2,8 +2,8 @@ package ca.taibo.mediaplayer.desktop
 
 import ca.taibo.mediaplayer.engine.ffi.AudioException
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.RepeatMode
@@ -89,12 +89,12 @@ class DesktopPlayerTest {
     }
 
     @Test
-    fun anEpisodeStopsAtItsEndAndSkipsWithinIt() {
+    fun aBookStopsAtItsEndAndSkipsWithinIt() {
         val player = player() ?: return
         val file = track(7, 3_000)
-        val episode = PodcastEpisode(MediaId("pod:ep:7"), "Episode", MediaId("pod:1"))
-        files[episode.id] = files.getValue(file.id)
-        player.play(episode, 500, 1.5f)
+        val book = Book(MediaId("local:book:7"), "Book", null)
+        files[book.id] = files.getValue(file.id)
+        player.play(book, 500, 1.5f)
         waitFor { player.state.value.playing }
         assertEquals(1f, player.state.value.speed)
         player.skip(-15_000)
@@ -112,23 +112,23 @@ class DesktopPlayerTest {
     }
 
     @Test
-    fun anOpusEpisodeSaysItsFormatIsntSupported() {
+    fun anOpusBookSaysItsFormatIsntSupported() {
         val player = player() ?: return
         val opus = File("../engine/crates/mediaplayer-ffi/testdata/audio/tone.opus")
-        val episode = PodcastEpisode(MediaId("pod:ep:opus"), "Opus", MediaId("pod:1"))
-        files[episode.id] = opus.absolutePath
-        player.play(episode, 0, 1f)
+        val book = Book(MediaId("local:book:opus"), "Opus", null)
+        files[book.id] = opus.absolutePath
+        player.play(book, 0, 1f)
         waitFor { player.state.value.error != null }
-        assertEquals("This episode's format isn't supported here", player.state.value.error)
+        assertEquals("This book's format isn't supported here", player.state.value.error)
     }
 
     @Test
-    fun anM4aEpisodePlays() {
+    fun anM4aBookPlays() {
         val player = player() ?: return
         val m4a = File("../engine/crates/mediaplayer-ffi/testdata/audio/tone.m4a")
-        val episode = PodcastEpisode(MediaId("pod:ep:m4a"), "M4A", MediaId("pod:1"))
-        files[episode.id] = m4a.absolutePath
-        player.play(episode, 0, 1f)
+        val book = Book(MediaId("local:book:m4a"), "M4A", null)
+        files[book.id] = m4a.absolutePath
+        player.play(book, 0, 1f)
         waitFor { player.state.value.playing || player.state.value.error != null }
         assertEquals(null, player.state.value.error)
     }

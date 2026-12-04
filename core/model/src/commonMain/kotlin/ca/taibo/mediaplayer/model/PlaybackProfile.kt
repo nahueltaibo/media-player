@@ -20,7 +20,7 @@ enum class FocusLoss { Duck, Pause }
 
 /**
  * Player behaviour for one [MediaKind], so the same player feels like a music app, a video app or
- * a podcast app depending on what plays.
+ * an audiobook app depending on what plays.
  */
 data class PlaybackProfile(
     val kind: MediaKind,
@@ -50,7 +50,7 @@ data class PlaybackProfile(
         is Track -> NextItem.Gapless
         is Movie -> NextItem.Stop
         is Episode -> NextItem.Countdown
-        is PodcastEpisode, is Book, is BookPart -> NextItem.Immediate
+        is Book, is BookPart -> NextItem.Immediate
     }
 
     /** Whether a play reaching [positionMs] counts as played, for history and "mark played". */
@@ -99,8 +99,8 @@ data class PlaybackProfile(
             playedAfterMs = null,
         )
 
-        val Podcast = PlaybackProfile(
-            kind = MediaKind.Podcast,
+        val Audiobook = PlaybackProfile(
+            kind = MediaKind.Audiobook,
             resumesPosition = true,
             skipBackMs = 15_000,
             skipForwardMs = 30_000,
@@ -113,14 +113,12 @@ data class PlaybackProfile(
             prefetchItems = 1,
             playedFraction = 0.95,
             playedAfterMs = null,
+            playedBeforeEndMs = 30_000,
         )
-
-        val Audiobook = Podcast.copy(kind = MediaKind.Audiobook, playedBeforeEndMs = 30_000)
 
         fun of(kind: MediaKind) = when (kind) {
             MediaKind.Music -> Music
             MediaKind.Video -> Video
-            MediaKind.Podcast -> Podcast
             MediaKind.Audiobook -> Audiobook
         }
     }

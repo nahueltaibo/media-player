@@ -1,8 +1,8 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
-import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,22 +41,22 @@ class QueueSaverTest {
         assertEquals(emptyList(), cleared.items)
     }
 
-    private val episode = QueueEntry(9, PodcastEpisode(MediaId("pod:ep:1"), "Episode", MediaId("pod:1")))
+    private val book = QueueEntry(9, Book(MediaId("local:book:1"), "Book", "Author"))
 
     @Test
     fun aSpokenItemClearsTheSavedMusicOnce() {
         saver.decide(PlayerState(queue, 0, playing = true))
-        val cleared = assertIs<QueueSaver.Write.Queue>(saver.decide(PlayerState(listOf(episode), 0, playing = true)))
+        val cleared = assertIs<QueueSaver.Write.Queue>(saver.decide(PlayerState(listOf(book), 0, playing = true)))
         assertEquals(emptyList(), cleared.items)
         clock += 60_000
-        assertNull(saver.decide(PlayerState(listOf(episode), 0, playing = false, positionMs = 60_000)))
+        assertNull(saver.decide(PlayerState(listOf(book), 0, playing = false, positionMs = 60_000)))
         // Music afterwards is saved again.
         assertIs<QueueSaver.Write.Queue>(saver.decide(PlayerState(queue, 0, playing = true)))
     }
 
     @Test
     fun aSpokenItemAtStartUpClearsAQueueFromTheLastRun() {
-        val cleared = assertIs<QueueSaver.Write.Queue>(saver.decide(PlayerState(listOf(episode), 0)))
+        val cleared = assertIs<QueueSaver.Write.Queue>(saver.decide(PlayerState(listOf(book), 0)))
         assertEquals(emptyList(), cleared.items)
     }
 }

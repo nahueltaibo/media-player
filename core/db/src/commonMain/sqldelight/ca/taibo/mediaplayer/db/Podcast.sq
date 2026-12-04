@@ -45,13 +45,6 @@ FROM item LEFT JOIN progress ON progress.item_id = item.id
 WHERE item.parent_id = :podcast AND item.kind = 'podcast_episode'
 ORDER BY item.published_at DESC, item.sort_title;
 
--- Episodes started and not finished, most recent first: Listen's "Continue listening" row.
-continueListening:
-SELECT item.* FROM progress JOIN item ON item.id = progress.item_id
-WHERE progress.played = 0 AND progress.position_ms > 0 AND item.kind IN ('podcast_episode', 'book')
-ORDER BY progress.updated_at DESC
-LIMIT :limit;
-
 -- On unsubscribing, episodes nobody started or downloaded go; the rest stay for Continue listening.
 forgettableEpisodes:
 SELECT id FROM item

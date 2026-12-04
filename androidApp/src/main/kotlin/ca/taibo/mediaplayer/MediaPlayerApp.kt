@@ -128,6 +128,7 @@ class MediaPlayerApp : Application(), LibraryHost {
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))
+        // Clears episode downloads left by builds before #65; can go once no install predates it.
         scope.launch(Dispatchers.IO) { files.removeEpisodeFiles() }
         val secrets = KeystoreSecrets(File(noBackupFilesDir, "secrets"))
         val privacy = PrivacySettings(library, secrets)

@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.playback
 
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.MediaId
@@ -105,6 +106,15 @@ class SleepTimerTest {
         assertEquals(SleepOption.timed + SleepOption.EndOfChapter, SleepOption.choicesFor(player.state.value))
         val track = Track(MediaId("local:track:1"), "Song", null, null, null, null)
         player.mutable.value = PlayerState(listOf(QueueEntry(1, track)), 0, playing = true)
+        assertEquals(SleepOption.timed, SleepOption.choicesFor(player.state.value))
+    }
+
+    @Test
+    fun aBookPlayedWithoutItsPartsOffersTheTimedOptionsOnly() {
+        val book = Book(bookId, "Book", null, chapters)
+        player.mutable.value = PlayerState(listOf(QueueEntry(1, book)), 0, playing = true)
+        assertTrue(player.state.value.spoken)
+        assertNull(player.state.value.bookParts)
         assertEquals(SleepOption.timed, SleepOption.choicesFor(player.state.value))
     }
 

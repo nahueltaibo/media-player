@@ -89,6 +89,7 @@ fun main() {
     val catalogDir = File(dataDir, "catalog").absolutePath
     val tmdb = TmdbAccess(secrets, builtInTmdbKey()) { openVideoCatalog(it, catalogDir) }
     VideoMatcher(library, tmdb::catalog, System::currentTimeMillis, tmdb.changed, onKey = tmdb::reportKey).follow(scope)
+    // Clears episode downloads left by builds before #65; can go once no install predates it.
     scope.launch(Dispatchers.IO) { files.removeEpisodeFiles() }
     // The player comes after the cache, which must never evict what it plays.
     var playerRef: Player? = null

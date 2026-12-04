@@ -39,8 +39,9 @@ sealed interface SleepOption {
 data class SleepState(val option: SleepOption, val endsAtMs: Long? = null)
 
 /**
- * Pauses playback later: after some minutes, or at the end of the book chapter playing. It pauses through the [player], and only while it plays, so a paused book never starts
- * again. It isn't kept across restarts.
+ * Pauses playback later: after some minutes, or at the end of the book chapter playing. It
+ * pauses through the [player], and only while it plays, so a paused book never starts again.
+ * It isn't kept across restarts.
  *
  * At the end of a chapter that ends with its part, the player pauses at the end of that item
  * itself; elsewhere the timer waits out the chapter's time at the playing speed and pauses then,

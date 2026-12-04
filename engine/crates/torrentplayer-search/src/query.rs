@@ -18,6 +18,8 @@ pub struct Query {
     text: String,
     /// Torznab category ids, sorted and without duplicates; empty for all categories.
     categories: Vec<u32>,
+    /// Looking for an audiobook rather than an album (see [`Query::with_books`]).
+    books: bool,
 }
 
 impl Query {
@@ -47,6 +49,7 @@ impl Query {
         Ok(Self {
             text: text.to_owned(),
             categories: Vec::new(),
+            books: false,
         })
     }
 
@@ -77,6 +80,22 @@ impl Query {
         }
         self.categories = ids;
         Ok(self)
+    }
+
+    /// Limits the search to audio (Torznab 3000, which holds 3030 Audio/Audiobook) and ranks
+    /// results as audiobooks rather than albums (see [`crate::rank`]). It stays a music search
+    /// for everything else, such as which Internet Archive collections are asked.
+    #[must_use]
+    pub fn with_books(mut self) -> Self {
+        self.categories = vec![3000];
+        self.books = true;
+        self
+    }
+
+    /// Whether the search looks for an audiobook (see [`Query::with_books`]).
+    #[must_use]
+    pub fn is_books(&self) -> bool {
+        self.books
     }
 
     /// The query text.
@@ -115,9 +134,10 @@ impl fmt::Debug for Query {
         // Queries can be personal; keep them out of debug logs.
         write!(
             f,
-            "Query({} chars, categories {:?})",
+            "Query({} chars, categories {:?}{})",
             self.text.chars().count(),
-            self.categories
+            self.categories,
+            if self.books { ", books" } else { "" }
         )
     }
 }
@@ -179,6 +199,17 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_books_search_is_an_audio_search() {
+        let q = Query::parse("pride and prejudice").unwrap();
+        assert!(!q.is_books());
+        let books = q.with_books();
+        assert!(books.is_books());
+        assert!(books.is_music(), "it searches and filters as music does");
+        assert_eq!(books.categories(), [3000]);
+        assert!(!books.wants_video());
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::path::Path;
 pub enum FileKind {
     /// A video container TorrentPlayer can try to play.
     Video,
-    /// Music, podcasts, audiobooks: audio TorrentPlayer can try to play.
+    /// Music and audiobooks: audio TorrentPlayer can try to play.
     Audio,
     /// A subtitle file.
     Subtitle,

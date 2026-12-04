@@ -157,7 +157,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun logChapter(host: LibraryHost) {
         val player = exo ?: return
-        // Music and episodes cost one lookup a tick; only a book reads its queue and chapters.
+        // Music costs one lookup a tick; only a book reads its queue and chapters.
         val part = player.currentMediaItem?.let { host.queueItems.entry(it.mediaId)?.item as? BookPart } ?: run {
             loggedChapter = null
             return

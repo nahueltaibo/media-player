@@ -120,7 +120,7 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
 
     override fun playPause() = withController { c ->
         if (c.playbackState == Media3.STATE_IDLE) c.prepare()
-        // An item that played to its end starts again, as an ended episode stops there.
+        // An item that played to its end starts again, as an ended book stops there.
         if (c.playbackState == Media3.STATE_ENDED) c.seekTo(c.currentMediaItemIndex, 0)
         if (c.isPlaying) c.pause() else c.play()
     }
@@ -222,9 +222,9 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
             // The service applies the speed, speech attributes and skip buttons as the item starts.
             val items = withContext(Dispatchers.IO) { queueItems.items(listOf(item), speed = speed) }
             if (items.isEmpty()) {
-                unplayable = QueueEntry(-1, item) to "This episode can't play now"
+                unplayable = QueueEntry(-1, item) to "This book can't play now"
                 withController { c ->
-                    // What played before stops: the episode was asked for instead.
+                    // What played before stops: the book was asked for instead.
                     c.stop()
                     c.clearMediaItems()
                     refresh()

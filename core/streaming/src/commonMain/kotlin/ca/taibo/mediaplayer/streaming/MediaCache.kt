@@ -7,8 +7,8 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 
 /**
- * Streamed files that finished downloading and downloaded episodes, kept under [limitBytes]
- * together with the engine's piece store. Over the limit, torrents with nothing left to stream
+ * Streamed files that finished downloading, kept under [limitBytes] together with the engine's
+ * piece store. Over the limit, torrents with nothing left to stream
  * go first, then cached files, least recently played first. Pinned files and what is playing
  * are never evicted. Without the engine ([streaming] null) it keeps files only.
  */

@@ -47,6 +47,9 @@ class AppServices(
     val background get() = core.scope
     val video get() = core.video
 
+    /** Open Library; null where the engine didn't load. */
+    val openLibrary get() = core.books()
+
     val actions = LibraryActions(library, background, now)
 
     /** Starts books from where they stopped, at their own speed. */

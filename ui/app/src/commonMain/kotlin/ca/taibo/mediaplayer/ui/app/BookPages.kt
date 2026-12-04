@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -48,7 +49,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.BookRow
+import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.db.PlaybackProgress
+import ca.taibo.mediaplayer.engine.BookDetail
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.SleepOption
@@ -56,6 +59,9 @@ import ca.taibo.mediaplayer.playback.SleepState
 import ca.taibo.mediaplayer.playback.SleepTimer
 import ca.taibo.mediaplayer.playback.runtime
 import ca.taibo.mediaplayer.playback.timeLeft
+import ca.taibo.mediaplayer.streaming.BookAvailability
+import ca.taibo.mediaplayer.streaming.BookBrowse
+import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
@@ -225,7 +231,12 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
                         refresh++
                     }
                 }) { Text(if (played) "Mark unfinished" else "Mark finished") }
+                // A book found online can be kept offline; one from a folder is on the device already.
+                if (CatalogIds.workId(route.id) != null) KeepOfflineButton(OfflineKey.book(route.id), services)
             }
+        }
+        if (CatalogIds.workId(route.id) != null) {
+            item { BookOfflineStatus(route.id, services, Modifier.padding(horizontal = Space.screen)) }
         }
         if (shown != null) {
             item { SectionTitle("Chapters") }
@@ -235,6 +246,90 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
                 }
             }
         }
+        item { Spacer(Modifier.padding(bottom = Space.xl)) }
+    }
+}
+
+/**
+ * An Open Library book's page, drawn from the catalog until it plays: cover, title, author, year
+ * and description, with Play and Keep offline. Play finds a copy first, saying so, and says when
+ * there is none, with Try again. Once the book has parts it is the library's [BookPage].
+ */
+@Composable
+internal fun CatalogBookPage(route: Route.CatalogBook, services: AppServices, navigator: Navigator, padding: PaddingValues) {
+    val c = AppTheme.colors
+    val hit = route.hit
+    val id = CatalogIds.book(hit.workId)
+    val stored by remember(id) { services.library.itemFlow(id) }.collectAsState(null)
+    val hasParts by produceState(false, stored) { value = withContext(Dispatchers.IO) { services.library.children(id).isNotEmpty() } }
+    if (hasParts) return BookPage(Route.Book(id, hit.title), services, navigator, padding)
+
+    val browse = remember(services) { BookBrowse(services.library) { services.openLibrary } }
+    val detail by produceState<BookDetail?>(null, hit.workId) {
+        value = withContext(Dispatchers.IO) { runCatching { browse.detail(hit.workId) }.getOrNull() }
+    }
+    val book = BookBrowse.bookOf(hit, detail)
+    val resolver = services.streaming?.books
+    var availability by remember(id) { mutableStateOf<BookAvailability>(BookAvailability.Unknown) }
+    var finding by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id) { resolver?.let { availability = withContext(Dispatchers.IO) { it.availability(id) } } }
+    // In the app's scope: leaving the page doesn't stop a copy being found and played.
+    fun find(force: Boolean) {
+        val books = resolver ?: return
+        if (finding) return
+        finding = true
+        services.background.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching { books.resolve(book, force) }.getOrElse { BookAvailability.NotFound(searchFailed = true) }
+            }
+            availability = found
+            finding = false
+            if (found == BookAvailability.Found) services.books.play(id)
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        item { PageBar(hit.title, navigator) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(book.artworkUrl, Modifier.width(120.dp).aspectRatio(2f / 3f), RoundedCornerShape(8.dp), placeholder = Icons.Filled.AutoStories)
+                Column(Modifier.weight(1f).padding(start = Space.l)) {
+                    Text(hit.title, style = AppTheme.type.section, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    hit.author?.let { Text(it, style = AppTheme.type.body, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    hit.year?.let { Text(it.toString(), style = AppTheme.type.caption, color = c.muted, modifier = Modifier.padding(top = Space.xs)) }
+                }
+            }
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.m),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val missing = availability as? BookAvailability.NotFound
+                when {
+                    resolver == null -> Text("Streaming isn't available.", style = AppTheme.type.body, color = c.muted)
+                    finding -> {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = c.accent, strokeWidth = 2.dp)
+                        Text("Finding a copy…", style = AppTheme.type.body, color = c.text)
+                    }
+                    missing != null -> {
+                        Column(Modifier.weight(1f)) {
+                            Text("Not found", style = AppTheme.type.title, color = c.text)
+                            Text(
+                                if (missing.searchFailed) "The search or the torrents didn't answer." else "No copy of this book was found.",
+                                style = AppTheme.type.caption, color = c.muted,
+                            )
+                        }
+                        Button(onClick = { find(force = true) }) { Text("Try again") }
+                    }
+                    else -> Button(onClick = { find(force = false) }) { Text("Play") }
+                }
+                if (resolver != null) KeepOfflineButton(OfflineKey.book(id), services, beforeKeep = { resolver.save(book) })
+            }
+        }
+        item { BookOfflineStatus(id, services, Modifier.padding(horizontal = Space.screen)) }
+        book.overview?.let { item { Text(it, style = AppTheme.type.body, color = c.text, modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.s)) } }
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }
 }

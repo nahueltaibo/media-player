@@ -45,6 +45,7 @@ import ca.taibo.mediaplayer.model.PlaybackProfile
 import ca.taibo.mediaplayer.model.Podcast
 import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.playback.ListenSettings
+import ca.taibo.mediaplayer.playback.speedKey
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
@@ -156,16 +157,16 @@ private fun Description(text: String) {
 }
 
 /**
- * The speed [podcast]'s episodes play at, saved for the podcast. When one of its episodes is
- * playing, the change applies at once.
+ * The speed a podcast's episodes or a book's parts play at, saved under [key], the podcast or the
+ * book. When one of them is playing, the change applies at once.
  */
 @Composable
-internal fun SpeedChip(services: AppServices, podcast: MediaId) {
+internal fun SpeedChip(services: AppServices, key: MediaId) {
     val settings = remember(services) { ListenSettings(services.library) }
-    var speed by remember(podcast) { mutableStateOf(1f) }
+    var speed by remember(key) { mutableStateOf(1f) }
     var open by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(podcast) { speed = withContext(Dispatchers.IO) { settings.speed(podcast) } }
+    LaunchedEffect(key) { speed = withContext(Dispatchers.IO) { settings.speed(key) } }
     Box {
         AssistChip(
             onClick = { open = true },
@@ -177,9 +178,9 @@ internal fun SpeedChip(services: AppServices, podcast: MediaId) {
                 DropdownMenuItem(text = { Text(speedLabel(choice)) }, onClick = {
                     open = false
                     speed = choice
-                    scope.launch(Dispatchers.IO) { settings.setSpeed(podcast, choice) }
-                    val current = services.player.state.value.current?.item as? PodcastEpisode
-                    if (current?.podcastId == podcast) services.player.setSpeed(choice)
+                    scope.launch(Dispatchers.IO) { settings.setSpeed(key, choice) }
+                    val current = services.player.state.value.current?.item
+                    if (current != null && speedKey(current) == key) services.player.setSpeed(choice)
                 })
             }
         }

@@ -17,8 +17,40 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  build:
+  # Runs beside the app build, so the engine checks don't hold it up.
+  engine:
     # The homelab-p1 runner when CI_RUNNER is set; GitHub-hosted otherwise.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - name: Engine format
+        working-directory: engine
+        run: cargo fmt --all -- --check
+
+      - name: Engine lint
+        working-directory: engine
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Engine tests
+        working-directory: engine
+        run: cargo test --workspace --all-features --locked
+
+  build:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
@@ -43,8 +75,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@1.95.0
         with:
-          components: rustfmt, clippy
-          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+          targets: aarch64-linux-android, x86_64-linux-android
 
       - uses: taiki-e/install-action@v2
         with:
@@ -54,18 +85,6 @@ jobs:
         with:
           workspaces: engine
 
-      - name: Engine format
-        working-directory: engine
-        run: cargo fmt --all -- --check
-
-      - name: Engine lint
-        working-directory: engine
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
-      - name: Engine tests
-        working-directory: engine
-        run: cargo test --workspace --all-features --locked
-
       # The FFmpeg decoder takes minutes per ABI. :player:ffmpeg:buildFfmpeg keys builds by its inputs inside.
       - uses: actions/cache@v4
         with:
@@ -74,14 +93,6 @@ jobs:
           restore-keys: ffmpeg-
 
       - uses: gradle/actions/setup-gradle@v5
-
-      - name: App tests
-        run: >
-          ./gradlew
-          :core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
-          :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
-          :core:streaming:desktopTest
-          :player:android:testDebugUnitTest :desktopApp:test
 
       - name: Decode signing key
         if: github.event_name == 'push'
@@ -95,32 +106,48 @@ jobs:
             echo "::warning::SIGNING_KEYSTORE_BASE64 isn't set, so the release is signed with a throwaway debug key."
           fi
 
-      # Without the secrets the APK builds with the video catalog and online subtitles off.
-      - name: Build APK
+      # One Gradle run, so tests and the APK share its parallel workers. PR APKs are arm64 only, which the
+      # test phones need; releases add x86_64 for the emulator. Without the secrets, the catalog and online subtitles are off.
+      - name: App tests and APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
-        run: ./gradlew :androidApp:assembleRelease
+          ORG_GRADLE_PROJECT_rustAbis: ${{ github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a,x86_64' }}
+        run: >
+          ./gradlew
+          :core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
+          :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
+          :core:streaming:desktopTest
+          :player:android:testDebugUnitTest :desktopApp:test
+          :androidApp:assembleRelease
+
+      - name: Keep the APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: media-player-apk
+          path: androidApp/build/outputs/apk/release/androidApp-release.apk
+
+  # Publishes only once the engine checks and the app build both pass.
+  release:
+    if: github.event_name == 'push'
+    needs: [engine, build]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: media-player-apk
 
       - name: Name the APK
-        if: github.event_name == 'push'
-        run: cp androidApp/build/outputs/apk/release/androidApp-release.apk "media-player-v0.2.${{ github.run_number }}.apk"
+        run: mv androidApp-release.apk "media-player-v0.2.${{ github.run_number }}.apk"
 
       # The self-hosted image has no gh CLI.
       - name: Create release
-        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.2.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           files: media-player-v0.2.${{ github.run_number }}.apk
           generate_release_notes: true
-
-      - name: Keep the PR build's APK
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v5
-        with:
-          name: media-player-apk
-          path: androidApp/build/outputs/apk/release/androidApp-release.apk

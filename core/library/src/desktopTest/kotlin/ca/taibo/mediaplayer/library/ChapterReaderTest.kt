@@ -1,7 +1,13 @@
 package ca.taibo.mediaplayer.library
 
+import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.Chapter
+import ca.taibo.mediaplayer.model.FolderKind
+import ca.taibo.mediaplayer.model.MediaKind
+import kotlinx.coroutines.test.runTest
 import java.io.File
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -38,5 +44,31 @@ class ChapterReaderTest {
     @Test
     fun aFileWithoutAnId3TagHasNoChapters() {
         assertEquals(emptyList(), readId3Chapters(byteArrayOf(1, 2, 3).inputStream()))
+    }
+}
+
+/** The fixtures scanned as QA scans them, with the desktop's own readers. */
+class FixtureScanTest {
+    @Test
+    fun theFixturesBecomeTwoBooksWithTheirChapters() = runTest {
+        val folder = File(requireNotNull(javaClass.getResource("/audiobooks")).toURI()).path
+        val library = openMediaLibrary(null)
+        library.addFolder(folder, FolderKind.Listen, 1) { _, _ -> false }
+        val art = createTempDirectory("art").toFile().apply { deleteOnExit() }
+        val scanner = LibraryScanner(
+            library, FileFolderReader(), JaudiotaggerTagReader(), FileArtworkStore(art), chapters = JaudiotaggerChapterReader(),
+        ) { 1 }
+        val done = scanner.scan()
+        assertEquals(0, done.failed)
+        val books = library.search("fixture", setOf(MediaKind.Audiobook))
+            .map { library.item(it.id) as Book }
+            .associateBy { it.title }
+        assertEquals(setOf("Chapters Fixture", "MP3 Fixture Book"), books.keys)
+        val mp3 = books.getValue("MP3 Fixture Book")
+        assertEquals("Fixture Author", mp3.author)
+        assertEquals(listOf("Part 1", "Second File Opening", "Second File Closing", "Part 3"), mp3.chapters.map { it.title })
+        assertEquals(3, library.children(mp3.id).size)
+        // Desktop reads no M4B chapters, so the file is one chapter.
+        assertEquals(1, books.getValue("Chapters Fixture").chapters.size)
     }
 }

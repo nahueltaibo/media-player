@@ -24,7 +24,6 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.BookPart
-import ca.taibo.mediaplayer.model.Chapter
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.playback.ListenSettings
@@ -59,8 +58,10 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var skipSilence = false
 
-    // For the Listen log: each queued book's chapters, loaded once, and the chapter last logged.
-    private val bookChapters = java.util.concurrent.ConcurrentHashMap<MediaId, List<Chapter>>()
+    // For the Listen log: the queued book's parts and chapters, read again at each item change so a
+    // rescan shows, and the chapter last logged.
+    @Volatile
+    private var bookTimeline: Pair<MediaId, BookTimeline>? = null
     private var loggedChapter: Pair<MediaId, Int>? = null
 
     override fun onCreate() {
@@ -96,6 +97,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 insecure = false
+                bookTimeline = null
                 // The sleep timer's pause at the end was for the item before. One that played to
                 // its end is left alone: the pause fires and clears it there.
                 if (player.pauseAtEndOfMediaItems && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
@@ -164,18 +166,23 @@ class PlaybackService : MediaLibraryService() {
 
     private fun logChapter(host: LibraryHost) {
         val player = exo ?: return
-        val items = (0 until player.mediaItemCount).map { host.queueItems.entry(player.getMediaItemAt(it).mediaId)?.item }
-        val parts = items.filterIsInstance<BookPart>().takeIf { it.isNotEmpty() && it.size == items.size } ?: run {
+        // Music and episodes cost one lookup a tick; only a book reads its queue and chapters.
+        val part = player.currentMediaItem?.let { host.queueItems.entry(it.mediaId)?.item as? BookPart } ?: run {
             loggedChapter = null
             return
         }
-        val book = parts.first().bookId
-        val chapters = bookChapters[book] ?: run {
-            // Read off the main thread; the next tick logs.
-            scope.launch { bookChapters[book] = (host.library.item(book) as? Book)?.chapters.orEmpty() }
+        val book = part.bookId
+        val timeline = bookTimeline?.takeIf { it.first == book }?.second ?: run {
+            val items = (0 until player.mediaItemCount).map { host.queueItems.entry(player.getMediaItemAt(it).mediaId)?.item }
+            val parts = items.filterIsInstance<BookPart>().takeIf { it.size == items.size } ?: return
+            // Read off the main thread; a later tick logs.
+            scope.launch {
+                val chapters = (host.library.item(book) as? Book)?.chapters.orEmpty()
+                bookTimeline = book to BookTimeline(parts.map { it.durationMs ?: 0 }, chapters)
+            }
             return
         }
-        val timeline = BookTimeline(parts.map { it.durationMs ?: 0 }, chapters)
+        val chapters = timeline.chapters
         val position = timeline.bookPosition(player.currentMediaItemIndex, player.currentPosition)
         val chapter = timeline.chapterAt(position)
         if (chapter < 0 || loggedChapter == book to chapter) return

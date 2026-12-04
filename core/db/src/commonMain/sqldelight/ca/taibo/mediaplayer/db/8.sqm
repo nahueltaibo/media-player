@@ -1,0 +1,21 @@
+-- Schema 9: a folder can be a listen folder, holding audiobooks. SQLite can't change a CHECK, so the
+-- folders are copied out and back into a table that allows 'listen'.
+CREATE TABLE folder_copy (
+    uri TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    added_at INTEGER NOT NULL
+);
+
+INSERT INTO folder_copy(uri, kind, added_at) SELECT uri, kind, added_at FROM folder;
+
+DROP TABLE folder;
+
+CREATE TABLE folder (
+    uri TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('music', 'watch', 'listen')),
+    added_at INTEGER NOT NULL
+);
+
+INSERT INTO folder(uri, kind, added_at) SELECT uri, kind, added_at FROM folder_copy;
+
+DROP TABLE folder_copy;

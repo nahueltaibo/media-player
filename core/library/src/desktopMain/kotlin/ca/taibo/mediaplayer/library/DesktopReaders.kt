@@ -7,13 +7,19 @@ import java.util.logging.Level
 import java.util.logging.Logger
 
 class FileFolderReader : FolderReader {
-    override fun audioFiles(folder: String): List<AudioFile> {
+    override fun audioFiles(folder: String, extraExtensions: Set<String>): List<AudioFile> {
+        val root = File(folder)
         val out = mutableListOf<AudioFile>()
-        File(folder).walkTopDown().filter { it.isDirectory }.forEach { dir ->
+        root.walkTopDown().filter { it.isDirectory }.forEach { dir ->
             val files = dir.listFiles()?.filter { it.isFile } ?: return@forEach
-            val cover = pickCover(files.map { it.name })?.let { File(dir, it).path }
-            files.filter { isAudioName(it.name) }.forEach {
-                out += AudioFile(it.path, it.name, it.length(), it.lastModified(), cover)
+            val names = files.map { it.name }
+            val cover = pickCover(names)?.let { File(dir, it).path }
+            val path = dir.relativeTo(root).invariantSeparatorsPath.split('/').filter { it.isNotEmpty() }
+            val bookCover = pickBookCover(names)?.let { File(dir, it).path } ?: dir.parentFile
+                ?.takeIf { path.isNotEmpty() && isPartFolder(path.last()) }
+                ?.let { parent -> pickBookCover(parent.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty())?.let { File(parent, it).path } }
+            files.filter { isAudioName(it.name, extraExtensions) }.forEach {
+                out += AudioFile(it.path, it.name, it.length(), it.lastModified(), cover, folders = path, bookCoverUri = bookCover)
             }
         }
         return out
@@ -43,10 +49,25 @@ class JaudiotaggerTagReader : TagReader {
             discNumber = parseNumber(get(FieldKey.DISC_NO)),
             year = parseYear(get(FieldKey.YEAR)),
             genre = get(FieldKey.GENRE),
-            durationMs = audio.audioHeader?.trackLength?.toLong()?.times(1000),
+            durationMs = audio.audioHeader?.preciseTrackLength?.let { (it * 1000).toLong() }?.takeIf { it > 0 },
         )
     }
 
     override fun embeddedArtwork(file: AudioFile): ByteArray? =
         AudioFileIO.read(File(file.uri)).tag?.firstArtwork?.binaryData
+}
+
+/**
+ * Chapters from an MP3's ID3 `CHAP` frames, and the file's length from jaudiotagger. jaudiotagger
+ * reads `CHAP` frames but drops the `TIT2` inside them, so the tag's bytes are read for titles. An
+ * M4B gives no chapters here, so it plays as one.
+ */
+class JaudiotaggerChapterReader : ChapterReader {
+    override fun read(file: AudioFile): FileChapters {
+        val f = File(file.uri)
+        val duration = runCatching { AudioFileIO.read(f).audioHeader?.preciseTrackLength }.getOrNull()
+            ?.let { (it * 1000).toLong() }?.takeIf { it > 0 }
+        val chapters = if (f.extension.equals("mp3", ignoreCase = true)) f.inputStream().buffered().use(::readId3Chapters) else emptyList()
+        return FileChapters(duration, chapters)
+    }
 }

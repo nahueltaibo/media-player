@@ -54,6 +54,7 @@ import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.engine.FeedUnreadableException
 import ca.taibo.mediaplayer.engine.PodcastHit
 import ca.taibo.mediaplayer.library.Podcasts
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Podcast
@@ -76,16 +77,23 @@ private const val NEW_EPISODES_SHOWN = 10
 private const val GRID_COLUMNS = 3
 
 /**
- * Podcasts and, later, audiobooks: search, Continue listening, New episodes, Your podcasts and
- * Trending, with pull-to-refresh and an Add by URL menu action.
+ * Podcasts and audiobooks: search, Continue listening, Books, New episodes, Your podcasts and
+ * Trending, with pull-to-refresh and an Add by URL menu action. Books come from the device, so
+ * they show even when podcasts can't load.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValues, onSettings: () -> Unit) {
+    val library = services.library
+    val continuing by remember { library.continueListening() }.collectAsState(emptyList())
+    val books by remember { library.books() }.collectAsState(emptyList())
     val podcasts = services.podcasts
     if (podcasts == null) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             item { ScreenHeader("Listen", onSettings) }
+            // Episodes can't play without the catalog, so only books continue.
+            continueShelf(continuing.filterIsInstance<Book>(), services)
+            booksGrid(books, navigator)
             item {
                 EmptyState(
                     Icons.Filled.Headphones, "Podcasts can't load",
@@ -96,10 +104,8 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
         }
         return
     }
-    val library = services.library
     val scope = rememberCoroutineScope()
     val subscriptions by remember { library.subscriptions() }.collectAsState(null)
-    val continuing by remember { library.continueListening() }.collectAsState(emptyList())
     val since = remember { services.now() - Podcasts.NEW_EPISODE_DAYS * DAY_MS }
     val fresh by remember { library.newEpisodes(since) }.collectAsState(emptyList())
     val downloaded by remember { library.downloadedEpisodeIds() }.collectAsState(emptySet())
@@ -152,22 +158,18 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
                 return@LazyColumn
             }
             val subs = subscriptions ?: return@LazyColumn
-            if (subs.isEmpty() && continuing.isEmpty()) {
+            if (subs.isEmpty() && continuing.isEmpty() && books.isEmpty()) {
                 item {
                     EmptyState(
                         Icons.Filled.Podcasts, "Find a podcast",
-                        "Search for a show above, or add one by its feed's address from the menu.",
+                        "Search for a show above, or add one by its feed's address from the menu. " +
+                            "Add an audiobook folder in Settings for your books.",
                         Modifier.padding(top = Space.xl),
                     )
                 }
             }
-            if (continuing.isNotEmpty()) {
-                item {
-                    Shelf("Continue listening") {
-                        items(continuing.distinctBy { it.id }, key = { "continue-" + it.id.value }) { item -> ContinueCard(item, services) }
-                    }
-                }
-            }
+            continueShelf(continuing, services)
+            booksGrid(books, navigator)
             if (fresh.isNotEmpty()) {
                 item { SectionTitle("New episodes") }
                 items(fresh.distinctBy { it.id }.take(NEW_EPISODES_SHOWN), key = { "new-" + it.id.value }) { episode ->
@@ -318,13 +320,34 @@ private fun PodcastTile(podcast: Podcast, onClick: () -> Unit) {
     }
 }
 
+/** Episodes and books started and not finished, most recent first. */
+private fun LazyListScope.continueShelf(continuing: List<Playable>, services: AppServices) {
+    if (continuing.isEmpty()) return
+    item {
+        Shelf("Continue listening") {
+            items(continuing.distinctBy { it.id }, key = { "continue-" + it.id.value }) { item -> ContinueCard(item, services) }
+        }
+    }
+}
+
+// A tap plays it on from where it stopped: an episode at its podcast's speed, a book at its own.
 @Composable
 private fun ContinueCard(item: Playable, services: AppServices) {
     val scope = rememberCoroutineScope()
-    val episode = item as? PodcastEpisode
+    val subtitle = when (item) {
+        is PodcastEpisode -> item.podcastTitle
+        is Book -> item.author
+        else -> null
+    }
     MediaCard(
-        item.title, episode?.podcastTitle, CardStyle.Square,
-        onClick = { if (episode != null) scope.launch { playEpisode(services, episode) } },
+        item.title, subtitle, CardStyle.Square,
+        onClick = {
+            when (item) {
+                is PodcastEpisode -> scope.launch { playEpisode(services, item) }
+                is Book -> scope.launch { playBook(services, item.id) }
+                else -> Unit
+            }
+        },
         artwork = artworkOrNull(item.artworkUrl),
     )
 }

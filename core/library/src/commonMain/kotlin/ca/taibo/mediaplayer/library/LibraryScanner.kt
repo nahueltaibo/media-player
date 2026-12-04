@@ -5,6 +5,8 @@ import ca.taibo.mediaplayer.db.ScannedFile
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Artist
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
@@ -34,7 +36,8 @@ sealed interface ScanState {
  * Keeps the library in step with the picked folders. Only files that are new or whose size or
  * date changed have their tags read, so a rescan of a big unchanged library is quick. Music
  * folders give tracks; watch folders give movies and episodes when there is a [video] reader,
- * and nothing without one.
+ * and nothing without one. Listen folders give books, their files grouped by [groupBooks]; a
+ * book with any file new, changed or gone is read again whole, its chapters through [chapters].
  */
 class LibraryScanner(
     private val library: MediaLibrary,
@@ -42,13 +45,22 @@ class LibraryScanner(
     private val tags: TagReader,
     private val artwork: ArtworkStore,
     private val video: VideoReader? = null,
+    private val chapters: ChapterReader? = null,
+    private val log: (String) -> Unit = {},
     private val now: () -> Long,
 ) {
     private val _state = MutableStateFlow<ScanState>(ScanState.Idle)
     val state: StateFlow<ScanState> = _state.asStateFlow()
     private val mutex = Mutex()
 
-    private class FolderWork(val folder: String, val found: List<AudioFile>, val changed: List<AudioFile>, val gone: Set<String>)
+    private class FolderWork(
+        val folder: String,
+        val found: List<AudioFile>,
+        val changed: List<AudioFile>,
+        val gone: Set<String>,
+        /** For a listen folder, the books to read again. [changed] is then empty. */
+        val books: List<BookGroup> = emptyList(),
+    )
 
     private sealed interface Entry {
         class Audio(val file: AudioFile, val tags: AudioTags) : Entry
@@ -66,15 +78,26 @@ class LibraryScanner(
         val work = library.folderList().map { (folder, kind) ->
             val known = library.scannedFiles(folder).associateBy { it.uri }
             // A folder gives only its kind's files: those that stop matching are forgotten as gone.
-            val found = runCatching { folders.audioFiles(folder) }.getOrElse { unreachable++; emptyList() }
-                .filter { if (kind == FolderKind.Music) !it.isVideo else it.isVideo && video != null }
+            val extra = if (kind == FolderKind.Listen) BOOK_EXTENSIONS else emptySet()
+            val found = runCatching { folders.audioFiles(folder, extra) }.getOrElse { unreachable++; emptyList() }
+                .filter {
+                    when (kind) {
+                        FolderKind.Music, FolderKind.Listen -> !it.isVideo
+                        FolderKind.Watch -> it.isVideo && video != null
+                    }
+                }
             val changed = found.filter { file ->
                 val seen = known[file.uri]
                 seen == null || seen.sizeBytes != file.sizeBytes || seen.modifiedAtMs != file.modifiedAtMs
             }
-            FolderWork(folder, found, changed, known.keys - found.map { it.uri }.toSet())
+            val gone = known.keys - found.map { it.uri }.toSet()
+            if (kind == FolderKind.Listen) {
+                FolderWork(folder, found, emptyList(), gone, booksToRead(folder, found, changed.map { it.uri }.toSet(), known))
+            } else {
+                FolderWork(folder, found, changed, gone)
+            }
         }
-        val toRead = work.sumOf { it.changed.size }
+        val toRead = work.sumOf { w -> w.changed.size + w.books.sumOf { it.files.size } }
         var read = 0
         _state.value = ScanState.Scanning(0, toRead)
         val albumArt = mutableMapOf<MediaId, String?>()
@@ -103,6 +126,13 @@ class LibraryScanner(
                 read += chunk.size
                 _state.value = ScanState.Scanning(read, toRead)
             }
+            for (book in w.books) {
+                val (written, failures) = readBook(w.folder, book)
+                added += written
+                failed += failures
+                read += book.files.size
+                _state.value = ScanState.Scanning(read, toRead)
+            }
             // Adding or deleting a sidecar leaves the video unchanged, so every video is checked, and
             // only those whose sidecars differ are rewritten.
             val videos = w.found.filter { it.isVideo }
@@ -117,6 +147,96 @@ class LibraryScanner(
         }
         library.pruneOrphans()
         return ScanState.Done(added, removed, failed, now() - started, unreachable).also { _state.value = it }
+    }
+
+    /**
+     * The books of a listen folder to read again: those with a file in [changed], or whose parts
+     * differ from what the library holds, as when a file went or moved to another book. A file
+     * skipped before and unchanged since isn't expected among the parts.
+     */
+    private fun booksToRead(folder: String, found: List<AudioFile>, changed: Set<String>, known: Map<String, ScannedFile>): List<BookGroup> {
+        val skipped = known.values.filter { it.trackId.value.startsWith(SKIPPED_PREFIX) }.map { it.uri }.toSet()
+        return groupBooks(found).filter { book ->
+            book.files.any { it.uri in changed } ||
+                library.children(bookId(folder, book)).map { it.id } != book.files.filterNot { it.uri in skipped }.map { partId(it) }
+        }
+    }
+
+    private class PartRead(val file: AudioFile, val tags: AudioTags, val durationMs: Long, val chapters: FileChapters)
+
+    /** Reads every file of [book] and writes it whole. Returns the parts written and the files that failed. */
+    private fun readBook(folder: String, book: BookGroup): Pair<Int, Int> {
+        var failed = 0
+        // Files with no length: remembered, so the book isn't read again until one changes. A read
+        // error may pass, as a provider's IO can, so that file is tried again next scan.
+        val noLength = mutableListOf<AudioFile>()
+        val parts = book.files.mapNotNull { file ->
+            val read = runCatching {
+                val tagged = tags.read(file)
+                val own = chapters?.let { r -> runCatching { r.read(file) }.getOrNull() } ?: FileChapters()
+                val duration = tagged.durationMs?.takeIf { it > 0 } ?: own.durationMs?.takeIf { it > 0 }
+                if (duration == null) {
+                    log("Skipped ${file.name}: its length is unknown")
+                    noLength += file
+                    null
+                } else {
+                    PartRead(file, tagged, duration, own)
+                }
+            }.getOrElse {
+                log("Skipped ${file.name}: ${it.message}")
+                null
+            }
+            if (read == null) failed++
+            read
+        }
+        if (noLength.isNotEmpty()) {
+            library.batch {
+                noLength.forEach {
+                    library.saveScannedFile(folder, ScannedFile(it.uri, it.sizeBytes, it.modifiedAtMs, MediaId(SKIPPED_PREFIX + partId(it).value)))
+                }
+            }
+        }
+        if (parts.isEmpty()) return 0 to failed
+
+        val id = bookId(folder, book)
+        val name = book.file?.let { book.files.single().name.substringBeforeLast('.') }
+            ?: book.path.lastOrNull()
+            ?: folders.label(folder).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
+        val title = mostCommon(parts.map { it.tags.album.clean() }) ?: bookTitleOf(name)
+        // An `Author/Title/` layout names the author when the tags don't.
+        val author = mostCommon(parts.map { it.tags.albumArtist.clean() })
+            ?: mostCommon(parts.map { it.tags.artist.clean() })
+            ?: book.path.takeIf { book.file == null && it.size >= 2 }?.let { it[it.size - 2] }
+        val cover = bookCover(id, parts.first().file)
+        val stamp = now()
+        val bookParts = parts.mapIndexed { i, p ->
+            BookPart(
+                partId(p.file), p.tags.title.clean() ?: p.file.name.substringBeforeLast('.'), id, title, author, i,
+                p.durationMs, cover,
+            )
+        }
+        val chapterList = bookChapters(
+            parts.map { PartChapters(it.durationMs, it.chapters.chapters, it.tags.title.clean() ?: partTitleOf(it.file.name)) },
+        )
+        library.batch {
+            library.upsert(Book(id, title, author, chapterList, parts.sumOf { it.durationMs }, cover), stamp)
+            bookParts.zip(parts).forEach { (part, read) ->
+                library.upsert(part, stamp)
+                library.addSource(part.id, StoredSource(MediaSource.UserFile(read.file.uri), read.file.sizeBytes, pinned = false, stamp))
+                library.saveScannedFile(folder, ScannedFile(read.file.uri, read.file.sizeBytes, read.file.modifiedAtMs, part.id))
+            }
+        }
+        return parts.size to failed
+    }
+
+    // A book's cover: one already stored, else the first part's embedded picture, else an image beside it.
+    private fun bookCover(book: MediaId, first: AudioFile): String? {
+        val key = book.value.substringAfterLast(':')
+        artwork.find(key)?.let { return it }
+        val bytes = runCatching { tags.embeddedArtwork(first) }.getOrNull()
+            ?: first.bookCoverUri?.let { runCatching { folders.readBytes(it) }.getOrNull() }
+            ?: return null
+        return artwork.save(key, bytes)
     }
 
     private fun readVideo(file: AudioFile, reader: VideoReader): Entry.Video {
@@ -216,6 +336,21 @@ class LibraryScanner(
         const val UNKNOWN_ARTIST = "Unknown artist"
         const val UNKNOWN_ALBUM = "Unknown album"
         private const val CHUNK = 100
+
+        /** Read from listen folders only, so a music folder never lists an audiobook. */
+        private val BOOK_EXTENSIONS = listenOnlyExtensions
+
+        /** A scanned file's track id when the file was skipped: no item has it, so nothing treats it as one. */
+        private const val SKIPPED_PREFIX = "skipped:"
+
+        /** A book's id: its directory, or its file when it is one loose file. Renaming the folder makes a new book. */
+        internal fun bookId(folder: String, book: BookGroup) = MediaId("local:book:${key(book.key(folder))}")
+
+        internal fun partId(file: AudioFile) = MediaId("local:part:${key(file.uri)}")
+
+        /** The value most parts share, the first one's on a tie; null when none has one. */
+        private fun mostCommon(values: List<String?>): String? =
+            values.filterNotNull().groupingBy { it }.eachCount().entries.maxByOrNull { it.value }?.key
 
         fun artistId(name: String) = MediaId("local:artist:${key(name.lowercase())}")
 

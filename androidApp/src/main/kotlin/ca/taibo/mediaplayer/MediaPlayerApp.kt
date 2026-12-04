@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.util.Log
 import ca.taibo.mediaplayer.cast.Casting
@@ -16,17 +17,21 @@ import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
 import ca.taibo.mediaplayer.library.FileArtworkStore
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.Media3ChapterReader
 import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.RetrieverVideoReader
 import ca.taibo.mediaplayer.library.SafFolderReader
 import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.SleepTimer
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.VideoProgress
 import ca.taibo.mediaplayer.player.LibraryHost
+import ca.taibo.mediaplayer.player.ListenLog
 import ca.taibo.mediaplayer.player.Media3Player
 import ca.taibo.mediaplayer.player.QueueItems
 import ca.taibo.mediaplayer.player.VideoSession
@@ -90,6 +95,9 @@ class MediaPlayerApp : Application(), LibraryHost {
         private set
     lateinit var casting: Casting
         private set
+    /** Pauses books, episodes and music later; it isn't kept across restarts. */
+    lateinit var sleepTimer: SleepTimer
+        private set
     /** Null when the engine didn't load; the app then plays local music only. */
     var streaming: StreamingServices? = null
         private set
@@ -127,6 +135,8 @@ class MediaPlayerApp : Application(), LibraryHost {
         scanner = LibraryScanner(
             library, folders, RetrieverTagReader(this), FileArtworkStore(ArtworkProvider.artworkDir(this)),
             RetrieverVideoReader(this),
+            chapters = Media3ChapterReader(this),
+            log = { Log.i("Library", it) },
             now = System::currentTimeMillis,
         )
         val files = FileCache(File(noBackupFilesDir, "media-cache"))
@@ -241,6 +251,11 @@ class MediaPlayerApp : Application(), LibraryHost {
         QueueSaver(library, System::currentTimeMillis).follow(player, scope)
         VideoProgress(library, System::currentTimeMillis).follow(video, scope)
         ListenProgress(library, System::currentTimeMillis).follow(player, scope)
+        ListenLog.enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        sleepTimer = SleepTimer(
+            player, scope, System::currentTimeMillis, log = ListenLog::log,
+            chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
+        )
         // Feeds read in the last hour come from the catalog's copy.
         podcasts?.let { p -> scope.launch(Dispatchers.IO) { p.refreshAll() } }
         // Catches files added or changed while the app was closed; only those get read.

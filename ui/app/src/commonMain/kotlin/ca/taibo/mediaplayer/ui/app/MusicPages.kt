@@ -113,6 +113,7 @@ fun MusicPage(route: Route, services: AppServices, navigator: Navigator, padding
         Route.Diagnostics -> DiagnosticsPage(services, navigator, padding)
         is Route.Movie, is Route.Show, is Route.CatalogMovie, is Route.CatalogShow -> WatchPage(route, services, navigator, padding)
         is Route.Podcast -> PodcastPage(route, services, navigator, padding)
+        is Route.Book -> BookPage(route, services, navigator, padding)
     }
 }
 

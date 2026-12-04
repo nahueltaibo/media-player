@@ -22,6 +22,9 @@ kotlin {
         // The artwork store is plain java.io, shared by both targets.
         androidMain {
             kotlin.srcDir("src/jvmShared/kotlin")
+            dependencies {
+                implementation(libs.media3.inspector)
+            }
         }
         getByName("desktopMain") {
             kotlin.srcDir("src/jvmShared/kotlin")

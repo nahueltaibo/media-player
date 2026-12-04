@@ -22,6 +22,10 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import ca.taibo.mediaplayer.model.Book
+import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.playback.ListenSettings
 import ca.taibo.mediaplayer.streaming.needsInsecureConnection
 import com.google.common.collect.ImmutableList
@@ -31,6 +35,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +57,14 @@ class PlaybackService : MediaLibraryService() {
     // The Listen settings' skip silence switch, read once and then kept by the app's commands.
     @Volatile
     private var skipSilence = false
+
+    // For the Listen log: the queued book's parts and chapters, read again at each item change so a
+    // rescan shows, and the chapter last logged.
+    @Volatile
+    private var bookTimeline: Pair<MediaId, BookTimeline>? = null
+    private var loggedChapter: Pair<MediaId, Int>? = null
+    // One library read at a time while the timeline loads; ticks come from the main thread only.
+    private var timelineLoading = false
 
     override fun onCreate() {
         super.onCreate()
@@ -76,6 +90,7 @@ class PlaybackService : MediaLibraryService() {
         exo = player
         session = MediaLibrarySession.Builder(this, player, Browsing(LibraryTree(host.library, host.queueItems), host))
             .build()
+        watchChapters(host)
         scope.launch {
             skipSilence = ListenSettings(host.library).skipSilence
             withContext(Dispatchers.Main) { player.currentMediaItem?.let { apply(it, host) } }
@@ -84,9 +99,23 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 insecure = false
+                bookTimeline = null
+                // The sleep timer's pause at the end was for the item before. One that played to
+                // its end is left alone: the pause fires and clears it there.
+                if (player.pauseAtEndOfMediaItems && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    player.pauseAtEndOfMediaItems = false
+                    ListenLog.log("pause at end off")
+                }
                 mediaItem?.let { apply(it, host) }
                 if (applied?.speech == true) {
                     ListenLog.log("play ${mediaItem?.mediaMetadata?.title} url=${mediaItem?.localConfiguration?.uri} at ${player.currentPosition} speed=${player.playbackParameters.speed}")
+                }
+                val part = mediaItem?.let { host.queueItems.entry(it.mediaId)?.item as? BookPart }
+                if (part != null) {
+                    ListenLog.log(
+                        "part ${part.number + 1}/${player.mediaItemCount} \"${part.title}\" of ${part.bookId} at ${player.currentPosition} " +
+                            "speed=${player.playbackParameters.speed}",
+                    )
                 }
             }
 
@@ -98,6 +127,14 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onPlaybackParametersChanged(parameters: PlaybackParameters) {
                 if (applied?.speech == true) ListenLog.log("speed ${parameters.speed} at ${player.currentPosition}")
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    // Fired once: playing on goes through the next item as usual.
+                    player.pauseAtEndOfMediaItems = false
+                    ListenLog.log("sleep timer paused at end of item at ${player.currentPosition}")
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -116,6 +153,52 @@ class PlaybackService : MediaLibraryService() {
                 if (applied?.speech == true && state == Player.STATE_ENDED) ListenLog.log("ended at ${player.currentPosition}")
             }
         })
+    }
+
+    // Chapters change inside a part, where no player event says so: checked on each tick.
+    private fun watchChapters(host: LibraryHost) {
+        if (!ListenLog.enabled) return
+        scope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(CHAPTER_TICK_MS)
+                logChapter(host)
+            }
+        }
+    }
+
+    private fun logChapter(host: LibraryHost) {
+        val player = exo ?: return
+        // Music and episodes cost one lookup a tick; only a book reads its queue and chapters.
+        val part = player.currentMediaItem?.let { host.queueItems.entry(it.mediaId)?.item as? BookPart } ?: run {
+            loggedChapter = null
+            return
+        }
+        val book = part.bookId
+        val timeline = bookTimeline?.takeIf { it.first == book }?.second ?: run {
+            val items = (0 until player.mediaItemCount).map { host.queueItems.entry(player.getMediaItemAt(it).mediaId)?.item }
+            if (timelineLoading) return
+            val parts = items.filterIsInstance<BookPart>().takeIf { it.size == items.size } ?: return
+            timelineLoading = true
+            // Read off the main thread; a later tick logs.
+            scope.launch {
+                try {
+                    val chapters = (host.library.item(book) as? Book)?.chapters.orEmpty()
+                    bookTimeline = book to BookTimeline(parts.map { it.durationMs ?: 0 }, chapters)
+                } finally {
+                    withContext(Dispatchers.Main) { timelineLoading = false }
+                }
+            }
+            return
+        }
+        val chapters = timeline.chapters
+        val position = timeline.bookPosition(player.currentMediaItemIndex, player.currentPosition)
+        val chapter = timeline.chapterAt(position)
+        if (chapter < 0 || loggedChapter == book to chapter) return
+        loggedChapter = book to chapter
+        ListenLog.log(
+            "chapter ${chapter + 1}/${chapters.size} \"${chapters[chapter].title}\" at book $position " +
+                "(part ${player.currentMediaItemIndex + 1} at ${player.currentPosition}) playing=${player.isPlaying}",
+        )
     }
 
     private fun attributes(speech: Boolean): AudioAttributes = AudioAttributes.Builder()
@@ -188,6 +271,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(SessionCommand(COMMAND_SKIP_SILENCE, Bundle.EMPTY))
+                .add(SessionCommand(COMMAND_PAUSE_AT_END, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -200,6 +284,12 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == COMMAND_PAUSE_AT_END) {
+                val on = args.getBoolean(EXTRA_PAUSE_AT_END)
+                exo?.pauseAtEndOfMediaItems = on
+                ListenLog.log("pause at end ${if (on) "on" else "off"} at ${exo?.currentPosition}")
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand.customAction != COMMAND_SKIP_SILENCE) return super.onCustomCommand(session, controller, customCommand, args)
             skipSilence = args.getBoolean(EXTRA_SKIP_SILENCE)
             // Music never skips silence; the switch waits for the next spoken item.
@@ -304,10 +394,15 @@ private fun <T> List<T>.page(page: Int, size: Int): ImmutableList<T> =
 private const val STREAM_READ_TIMEOUT_MS = 60_000
 private const val SKIP_BACK_MS = 15_000L
 private const val SKIP_FORWARD_MS = 30_000L
+private const val CHAPTER_TICK_MS = 250L
 
 /** Turns skip silence on or off; its argument is [EXTRA_SKIP_SILENCE]. */
 internal const val COMMAND_SKIP_SILENCE = "ca.taibo.mediaplayer.SKIP_SILENCE"
 internal const val EXTRA_SKIP_SILENCE = "skip_silence"
+
+/** Pauses at the end of the current item, for the sleep timer; its argument is [EXTRA_PAUSE_AT_END]. */
+internal const val COMMAND_PAUSE_AT_END = "ca.taibo.mediaplayer.PAUSE_AT_END"
+internal const val EXTRA_PAUSE_AT_END = "pause_at_end"
 
 /** Session extra: the current item needs an insecure connection, which the app doesn't allow. */
 internal const val EXTRA_INSECURE = "insecure"

@@ -11,13 +11,16 @@ import androidx.media3.common.Player as Media3
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueSnapshot
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.RepeatMode
+import ca.taibo.mediaplayer.playback.skipInBook
 import ca.taibo.mediaplayer.streaming.PlaySource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -240,8 +243,52 @@ class Media3Player(context: Context, private val queueItems: QueueItems) : Playe
         }
     }
 
+    override fun playParts(parts: List<BookPart>, startMs: Long, speed: Float) {
+        if (parts.isEmpty()) return
+        scope.launch {
+            // Lazy, so a part streamed from a torrent resolves only as it opens.
+            val items = withContext(Dispatchers.IO) { queueItems.items(parts, lazy = true, speed = speed) }
+            // A missing part would shift every later chapter, so the book doesn't start at all.
+            if (items.size != parts.size) {
+                items.forEach { queueItems.forget(it.mediaId) }
+                unplayable = QueueEntry(-1, parts.first()) to "This book can't play now"
+                withController { c ->
+                    c.stop()
+                    c.clearMediaItems()
+                    refresh()
+                }
+                showUnplayable()
+                return@launch
+            }
+            val at = BookTimeline(parts.map { it.durationMs ?: 0 }, emptyList()).locate(startMs)
+            withController { c ->
+                c.shuffleModeEnabled = false
+                c.repeatMode = Media3.REPEAT_MODE_OFF
+                c.setMediaItems(items, at.part, at.offsetMs)
+                c.prepare()
+                c.play()
+            }
+        }
+    }
+
+    // One seek to a window and position keeps play or pause, where skipTo then seekTo would race.
+    override fun seekToEntry(entry: QueueEntry, positionMs: Long) = withController { c ->
+        windowOf(c, entry)?.let { c.seekTo(it, positionMs.coerceAtLeast(0)) }
+    }
+
+    // ExoPlayer has it, but a MediaController doesn't, so the service sets it on a command.
+    override fun pauseAtEndOfItem(on: Boolean) = withController { c ->
+        c.sendCustomCommand(SessionCommand(COMMAND_PAUSE_AT_END, Bundle.EMPTY), Bundle().apply { putBoolean(EXTRA_PAUSE_AT_END, on) })
+    }
+
     // From the controller's own position: the state's ticks may be half a second behind.
     override fun skip(deltaMs: Long) = withController { c ->
+        val parts = (0 until c.mediaItemCount).map { queueItems.entry(c.getMediaItemAt(it).mediaId)?.item as? BookPart }
+        if (parts.isNotEmpty() && parts.all { it != null }) {
+            val to = skipInBook(parts.filterNotNull(), c.currentMediaItemIndex, c.currentPosition, deltaMs)
+            c.seekTo(to.part, to.offsetMs)
+            return@withController
+        }
         val target = (c.currentPosition + deltaMs).coerceAtLeast(0)
         val duration = c.duration.takeIf { it != C.TIME_UNSET }
         c.seekTo(duration?.let { target.coerceAtMost(it) } ?: target)

@@ -28,6 +28,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.graphics.vector.ImageVector
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaKind
 import ca.taibo.mediaplayer.model.PodcastEpisode
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -49,6 +50,7 @@ fun App(services: AppServices, about: List<String>) {
     var settingsOpen by remember { mutableStateOf(false) }
     val navigator = remember { Navigator() }
     val playing by services.player.state.collectAsState()
+    val book = playingBook(services, playing)
 
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
@@ -67,12 +69,22 @@ fun App(services: AppServices, about: List<String>) {
                         val current = playing.current
                         val waiting = waitingForWifi(services)
                         if (current != null) {
+                            // A book shows as the book, with the chapter under it, and its progress across the book.
+                            val part = current.item as? BookPart
+                            val chapter = book?.let { chapterAt(it, playing.bookPositionMs ?: 0) }?.takeIf { it >= 0 }
+                            val subtitle = current.track?.artistName ?: (current.item as? PodcastEpisode)?.podcastTitle
+                                ?: chapter?.let { book.chapters[it].title } ?: part?.author
+                            val progress = if (part != null) {
+                                playing.bookDurationMs?.takeIf { it > 0 }?.let { (playing.bookPositionMs ?: 0).toFloat() / it }
+                            } else {
+                                playing.durationMs?.takeIf { it > 0 }?.let { playing.positionMs.toFloat() / it }
+                            }
                             MiniPlayer(
                                 MiniPlayerState(
-                                    current.item.title,
-                                    if (waiting) WAITING_FOR_WIFI else current.track?.artistName ?: (current.item as? PodcastEpisode)?.podcastTitle,
+                                    part?.bookTitle ?: current.item.title,
+                                    if (waiting) WAITING_FOR_WIFI else subtitle,
                                     playing.playing,
-                                    playing.durationMs?.takeIf { it > 0 }?.let { playing.positionMs.toFloat() / it },
+                                    progress,
                                 ),
                                 onOpen = { navigator.nowPlayingOpen = true },
                                 onPlayPause = services.player::playPause,

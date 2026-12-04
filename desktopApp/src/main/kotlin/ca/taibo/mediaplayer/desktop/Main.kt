@@ -25,12 +25,14 @@ import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
+import ca.taibo.mediaplayer.library.JaudiotaggerChapterReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.playback.ListenProgress
 import ca.taibo.mediaplayer.playback.PlayHistory
+import ca.taibo.mediaplayer.playback.SleepTimer
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
@@ -64,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ca.taibo.mediaplayer.engine.StreamException
+import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.streaming.PlaySource
 import java.io.File
@@ -75,6 +78,8 @@ fun main() {
     val folders = FileFolderReader()
     val scanner = LibraryScanner(
         library, folders, JaudiotaggerTagReader(), FileArtworkStore(File(dataDir, "artwork")),
+        chapters = JaudiotaggerChapterReader(),
+        log = { System.err.println("Library: $it") },
         now = System::currentTimeMillis,
     )
     val files = FileCache(File(dataDir, "media-cache"))
@@ -167,6 +172,10 @@ fun main() {
         downloads = downloads,
         // The audio output plays files and torrents, not web addresses.
         downloadBeforePlay = true,
+        sleepTimer = SleepTimer(
+            player, scope, System::currentTimeMillis,
+            chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
+        ),
     )
     application {
         Window(

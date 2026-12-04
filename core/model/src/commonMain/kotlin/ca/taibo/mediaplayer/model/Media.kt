@@ -204,7 +204,10 @@ data class PodcastEpisode(
     override val kind get() = MediaKind.Podcast
 }
 
-/** An audiobook plays as one item; [chapters] are positions inside it, not separate files. */
+/**
+ * An audiobook. Its files are [BookPart]s, played in order as one timeline. [chapters] are
+ * positions across that whole timeline, not inside one part.
+ */
 data class Book(
     override val id: MediaId,
     override val title: String,
@@ -212,8 +215,29 @@ data class Book(
     val chapters: List<Chapter> = emptyList(),
     override val durationMs: Long? = null,
     override val artworkUrl: String? = null,
+    /** A description, as plain text. */
+    val overview: String? = null,
 ) : Playable {
     override val kind get() = MediaKind.Audiobook
 }
 
+/**
+ * One file of a [Book], [number] from 0 in playing order. Parts stay out of lists: the player
+ * queues them, and progress and plays are kept on the book.
+ */
+data class BookPart(
+    override val id: MediaId,
+    /** The file's title tag, or its name. */
+    override val title: String,
+    val bookId: MediaId,
+    val bookTitle: String?,
+    val author: String?,
+    val number: Int,
+    override val durationMs: Long? = null,
+    override val artworkUrl: String? = null,
+) : Playable {
+    override val kind get() = MediaKind.Audiobook
+}
+
+/** A chapter of a [Book], starting at [startMs] across the whole book. */
 data class Chapter(val title: String, val startMs: Long)

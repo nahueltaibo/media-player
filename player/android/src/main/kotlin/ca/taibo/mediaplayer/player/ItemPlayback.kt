@@ -20,9 +20,10 @@ data class ItemPlayback(val speed: Float, val speech: Boolean, val skipSilence: 
 
 /**
  * The `Listen` log tag, on debug builds only: QA checks what it says against
- * `adb shell dumpsys media_session`, which reports state, speed and position on its own.
+ * `adb shell dumpsys media_session`, which reports state, speed and position on its own. The app
+ * logs the sleep timer through it too.
  */
-internal object ListenLog {
+object ListenLog {
     @Volatile
     var enabled = false
 

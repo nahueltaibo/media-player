@@ -23,8 +23,12 @@ class LibraryScannerTest {
     private val unmounted = mutableSetOf<String>()
 
     private val folders = object : FolderReader {
-        override fun audioFiles(folder: String) =
-            if (folder in unmounted) error("not mounted") else files.filter { it.uri.startsWith(folder) }
+        override fun audioFiles(folder: String, extraExtensions: Set<String>) =
+            if (folder in unmounted) {
+                error("not mounted")
+            } else {
+                files.filter { it.uri.startsWith(folder) && (!it.uri.endsWith(".m4b") || "m4b" in extraExtensions) }
+            }
         override fun readBytes(uri: String) = if (uri.endsWith("cover.jpg")) byteArrayOf(1, 2, 3) else null
         override fun label(folder: String) = folder
     }

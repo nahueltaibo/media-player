@@ -16,6 +16,17 @@ class MediaFilesTest {
     }
 
     @Test
+    fun extraExtensionsAreAudioWhateverTheMimeType() {
+        listOf("audio/mp4", "video/mp4", "application/octet-stream").forEach {
+            assertEquals(MediaFileType.Audio, mediaTypeOf("book.M4B", it, setOf("m4b")))
+        }
+        // Elsewhere an .m4b is nothing, whatever the provider calls it.
+        listOf("audio/mp4", "video/mp4", "application/octet-stream").forEach {
+            assertNull(mediaTypeOf("book.m4b", it), it)
+        }
+    }
+
+    @Test
     fun sidecarsShareTheVideosName() {
         val names = listOf("clip.mkv", "clip.srt", "clip.en.srt", "clip.es.forced.vtt", "clip2.srt", "other.en.srt", "clip.nfo")
         assertEquals(listOf("clip.en.srt", "clip.es.forced.vtt", "clip.srt"), sidecarsOf("clip.mkv", names))

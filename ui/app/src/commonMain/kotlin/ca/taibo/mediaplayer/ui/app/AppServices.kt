@@ -9,8 +9,10 @@ import ca.taibo.mediaplayer.engine.Streaming
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.Podcasts
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.SleepTimer
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.AlbumResolver
+import ca.taibo.mediaplayer.streaming.BookPlayer
 import ca.taibo.mediaplayer.streaming.EpisodeDownloads
 import ca.taibo.mediaplayer.streaming.EpisodePlayer
 import ca.taibo.mediaplayer.streaming.MediaCache
@@ -74,9 +76,14 @@ class AppServices(
     val downloads: EpisodeDownloads? = null,
     /** The player plays local files only, so an episode downloads before it plays, as on desktop. */
     val downloadBeforePlay: Boolean = false,
+    /** Pauses playback later; null hides the sleep timer button. */
+    val sleepTimer: SleepTimer? = null,
 ) {
     /** Plays podcast episodes, one request at a time. */
     val episodes = EpisodePlayer(library, player, downloads, downloadBeforePlay)
+
+    /** Starts books from where they stopped, at their own speed. */
+    val books = BookPlayer(library, player)
 }
 
 /** The online side: the catalog, the engine and what ties them to the library. */

@@ -9,20 +9,33 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.inspector.MetadataRetriever
+import ca.taibo.mediaplayer.model.Chapter
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 
 /** Walks a folder picked with the system folder picker (a document tree URI). */
 class SafFolderReader(private val context: Context) : FolderReader {
-    override fun audioFiles(folder: String): List<AudioFile> {
+    override fun audioFiles(folder: String, extraExtensions: Set<String>): List<AudioFile> {
         val tree = Uri.parse(folder)
         val out = mutableListOf<AudioFile>()
-        walk(tree, DocumentsContract.getTreeDocumentId(tree), emptyList(), out)
+        walk(tree, DocumentsContract.getTreeDocumentId(tree), emptyList(), null, extraExtensions, out)
         return out
     }
 
     private data class Child(val id: String, val name: String, val mime: String, val size: Long, val modified: Long)
 
-    private fun walk(tree: Uri, documentId: String, path: List<String>, out: MutableList<AudioFile>) {
+    /** [parentImage] is the book cover of the folder above, inside the picked one. */
+    private fun walk(
+        tree: Uri,
+        documentId: String,
+        path: List<String>,
+        parentImage: String?,
+        extraExtensions: Set<String>,
+        out: MutableList<AudioFile>,
+    ) {
         val children = mutableListOf<Child>()
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
         val columns = arrayOf(
@@ -39,12 +52,14 @@ class SafFolderReader(private val context: Context) : FolderReader {
             ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.id).toString() }
         val names = children.map { it.name }
         fun uriOf(child: Child) = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString()
+        val ownImage = pickBookCover(names.filter { name -> children.any { it.name == name && it.mime != Document.MIME_TYPE_DIR } })
+            ?.let { name -> uriOf(children.first { it.name == name }) }
         for (child in children) {
             if (child.mime == Document.MIME_TYPE_DIR) {
-                walk(tree, child.id, path + child.name, out)
+                walk(tree, child.id, path + child.name, ownImage, extraExtensions, out)
                 continue
             }
-            val type = mediaTypeOf(child.name, child.mime) ?: continue
+            val type = mediaTypeOf(child.name, child.mime, extraExtensions) ?: continue
             val subtitles = if (type == MediaFileType.Video) {
                 sidecarsOf(child.name, names).map { name -> uriOf(children.first { it.name == name }) }
             } else {
@@ -59,6 +74,7 @@ class SafFolderReader(private val context: Context) : FolderReader {
                 isVideo = type == MediaFileType.Video,
                 subtitles = subtitles,
                 folders = path,
+                bookCoverUri = ownImage ?: parentImage?.takeIf { path.isNotEmpty() && isPartFolder(path.last()) },
             )
         }
     }
@@ -168,5 +184,33 @@ class RetrieverVideoReader(private val context: Context) : VideoReader {
 
     private companion object {
         const val STILL_WIDTH = 480
+    }
+}
+
+/**
+ * Reads chapters through Media3's extractors, which turn MP4 `chpl` and ID3 `CHAP` into
+ * [androidx.media3.extractor.metadata.Chapter] entries, and the length the container gives.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class Media3ChapterReader(private val context: Context) : ChapterReader {
+    override fun read(file: AudioFile): FileChapters =
+        MetadataRetriever.Builder(context, MediaItem.fromUri(file.uri)).build().use { r ->
+            val groups = r.retrieveTrackGroups().get(TIMEOUT_S, TimeUnit.SECONDS)
+            val durationUs = runCatching { r.retrieveDurationUs().get(TIMEOUT_S, TimeUnit.SECONDS) }.getOrNull()
+            val chapters = (0 until groups.length).asSequence()
+                .flatMap { g -> (0 until groups[g].length).asSequence().map { groups[g].getFormat(it) } }
+                .mapNotNull { it.metadata }
+                .flatMap { m -> (0 until m.length()).asSequence().map { m[it] } }
+                .filterIsInstance<androidx.media3.extractor.metadata.Chapter>()
+                .filterNot { it.isHidden }
+                .map { Chapter(it.title?.value.orEmpty(), it.startTimeMs) }
+                .distinctBy { it.startMs }
+                .sortedBy { it.startMs }
+                .toList()
+            FileChapters(durationUs?.takeIf { it > 0 }?.let { it / 1000 }, chapters)
+        }
+
+    private companion object {
+        const val TIMEOUT_S = 20L
     }
 }

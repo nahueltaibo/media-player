@@ -73,6 +73,18 @@ class CatalogBookProgressTest {
     }
 
     @Test
+    fun theQueueTakesALengthTheLibraryAlreadyHolds() {
+        // Read from the cached file before the part played.
+        assertTrue(library.setPartDuration(parts[0].id, 75_000))
+        report(0, 0, null)
+        report(0, 1_000, 75_000)
+        assertEquals(75_000L, player.state.value.bookParts!![0].durationMs)
+        assertEquals(1, player.calls.count { it.startsWith("updatePartDuration") })
+        report(0, 2_000, 75_000)
+        assertEquals(1, player.calls.count { it.startsWith("updatePartDuration") }, "nothing more once the queue agrees")
+    }
+
+    @Test
     fun aLengthWithinASecondOfTheEstimateIsLeftAlone() {
         report(0, 0, null)
         report(0, 1_000, 60_400)

@@ -57,15 +57,17 @@ class ListenProgress(private val library: ProgressStore, private val now: () -> 
     private fun PlayerState.spokenTarget(): ListenTarget? = if (spoken) listenTarget() else null
 
     /**
-     * Saves the length the player measured for the playing part of a catalog book when it differs
-     * from the one queued. Returns the part and its length for the player's queue, else null.
+     * When the queued length of the playing part of a catalog book differs from the one the player
+     * measured, saves the measured one, if the library doesn't hold it already, and returns the
+     * part and its length for the player's queue. Null once the queue agrees, without asking the library.
      */
     fun measure(state: PlayerState): Pair<MediaId, Long>? {
         val part = state.current?.item as? BookPart ?: return null
         val measured = state.durationMs?.takeIf { it > 0 } ?: return null
         if (!isCatalog(part)) return null
         if (part.durationMs?.let { abs(it - measured) < SAME_LENGTH_MS } == true) return null
-        if (!library.setPartDuration(part.id, measured)) return null
+        // The library may have it already, as from a cached file's own length: the queue still needs it.
+        library.setPartDuration(part.id, measured)
         return part.id to measured
     }
 

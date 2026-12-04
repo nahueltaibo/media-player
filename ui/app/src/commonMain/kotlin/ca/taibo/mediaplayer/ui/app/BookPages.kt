@@ -159,7 +159,8 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
     val book by produceState<Book?>(null, route.id) {
         value = withContext(Dispatchers.Default) { library.item(route.id) as? Book }
     }
-    val queued = state.bookParts?.firstOrNull()?.bookId == route.id
+    // A book that played to its end isn't current any more: Play starts it over through BookPlayer.
+    val queued = state.bookParts?.firstOrNull()?.bookId == route.id && !state.ended
     // Stored progress while the book isn't playing; the player's own while it is.
     val stored by produceState<PlaybackProgress?>(null, route.id, queued, state.playing, refresh) {
         value = withContext(Dispatchers.Default) { library.progress(route.id) }
@@ -215,6 +216,8 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
                     )
                 }
                 OutlinedButton(onClick = {
+                    // A finished book stops playing; marked unfinished, it starts over next time.
+                    if (queued && !played) services.player.stop()
                     scope.launch(Dispatchers.Default) {
                         library.setPlayed(route.id, !played, services.now())
                         refresh++

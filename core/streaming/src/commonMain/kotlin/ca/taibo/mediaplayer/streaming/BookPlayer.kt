@@ -43,8 +43,8 @@ class BookPlayer(private val library: MediaLibrary, private val player: Player) 
         return true
     }
 
-    /** Whether [book]'s parts are the queue now. */
-    fun isQueued(book: MediaId): Boolean = player.state.value.bookParts?.firstOrNull()?.bookId == book
+    /** Whether [book]'s parts are the queue now, and it hasn't played to its end. */
+    fun isQueued(book: MediaId): Boolean = player.state.value.let { s -> !s.ended && s.bookParts?.firstOrNull()?.bookId == book }
 
     private fun parts(book: MediaId): List<BookPart> = library.children(book).filterIsInstance<BookPart>()
 }

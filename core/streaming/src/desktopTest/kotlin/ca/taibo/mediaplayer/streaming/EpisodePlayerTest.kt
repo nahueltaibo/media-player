@@ -181,3 +181,24 @@ class BookPlayerTest {
         assertEquals(false, books.play(MediaId("local:book:none")))
     }
 }
+
+class FinishedBookTest {
+    private val library = openMediaLibrary(null)
+    private val player = RecordingPlayer()
+    private val books = BookPlayer(library, player)
+    private val bookId = MediaId("local:book:2")
+    private val book = Book(bookId, "Book", null, listOf(Chapter("One", 0), Chapter("Two", 20_000)), 40_000)
+    private val parts = (0..1).map { BookPart(MediaId("local:part:b$it"), "Part $it", bookId, "Book", null, it, 20_000) }
+
+    init {
+        library.upsert(book, 1)
+        parts.forEach { library.upsert(it, 1) }
+    }
+
+    @Test
+    fun aChapterOfABookThatEndedStartsItAgainRatherThanSeekingTheEndedQueue() = runBlocking {
+        player.mutable.value = PlayerState(parts.mapIndexed { i, p -> QueueEntry(i.toLong(), p) }, 1, positionMs = 20_000, ended = true)
+        books.playChapter(book, 0)
+        assertEquals(listOf(Triple(parts, 0L, 1f)), player.partPlays)
+    }
+}

@@ -88,6 +88,9 @@ interface ArtworkStore {
 
 internal val audioExtensions = setOf("mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "wma", "alac", "aiff", "aif")
 
+/** Audio that only listen folders read: audiobooks. */
+internal val listenOnlyExtensions = setOf("m4b")
+
 internal val coverNames = listOf("cover", "folder", "front", "album")
 
 internal fun isAudioName(name: String, extraExtensions: Set<String> = emptySet()) =
@@ -108,6 +111,8 @@ internal fun mediaTypeOf(name: String, mime: String, extraExtensions: Set<String
     return when {
         ext in audioExtensions -> MediaFileType.Audio
         ext in extraExtensions -> MediaFileType.Audio
+        // Not asked for, as in a music folder: an `.m4b` mustn't slip in as `audio/mp4`.
+        ext in listenOnlyExtensions -> null
         ext in videoExtensions -> MediaFileType.Video
         ext in subtitleExtensions -> null
         mime.startsWith("audio/") -> MediaFileType.Audio

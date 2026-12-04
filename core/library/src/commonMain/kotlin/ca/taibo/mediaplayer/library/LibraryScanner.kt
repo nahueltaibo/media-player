@@ -324,7 +324,7 @@ class LibraryScanner(
         private const val CHUNK = 100
 
         /** Read from listen folders only, so a music folder never lists an audiobook. */
-        private val BOOK_EXTENSIONS = setOf("m4b")
+        private val BOOK_EXTENSIONS = listenOnlyExtensions
 
         /** A book's id: its directory, or its file when it is one loose file. Renaming the folder makes a new book. */
         internal fun bookId(folder: String, book: BookGroup) = MediaId("local:book:${key(book.key(folder))}")

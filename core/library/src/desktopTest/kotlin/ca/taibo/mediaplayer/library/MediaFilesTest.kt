@@ -20,8 +20,10 @@ class MediaFilesTest {
         listOf("audio/mp4", "video/mp4", "application/octet-stream").forEach {
             assertEquals(MediaFileType.Audio, mediaTypeOf("book.M4B", it, setOf("m4b")))
         }
-        assertEquals(MediaFileType.Video, mediaTypeOf("book.m4b", "video/mp4"))
-        assertNull(mediaTypeOf("book.m4b", "application/octet-stream"))
+        // Elsewhere an .m4b is nothing, whatever the provider calls it.
+        listOf("audio/mp4", "video/mp4", "application/octet-stream").forEach {
+            assertNull(mediaTypeOf("book.m4b", it), it)
+        }
     }
 
     @Test

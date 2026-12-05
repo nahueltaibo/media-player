@@ -208,7 +208,7 @@ object VideoReleases {
     private val RANGE = Regex("(?i)(?<![a-z0-9])(?:s(\\d{1,2}) ?(?:-|to) ?s?(\\d{1,2})|seasons? ?(\\d{1,2}) ?(?:-|to) ?(\\d{1,2}))(?![0-9])")
     private val SEASON = Regex("(?i)(?<![a-z0-9])(?:s(\\d{1,2})|season ?(\\d{1,2}))(?![0-9]|e\\d)")
     private val COMPLETE = Regex("(?i)(?<![a-z0-9])complete(?: series)?(?![a-z0-9])")
-    private val BAD = Regex("(?i)(?<![a-z0-9])(cam|camrip|hdcam|ts|hdts|telesync|tc|telecine|scr|screener|dvdscr|trailer)(?![a-z0-9])")
+    private val BAD = Regex("(?i)(?<![a-z0-9])(cam|camrip|hdcam|ts|hdts|telesync|tc|telecine|scr|screener|dvdscr|trailers?|teasers?|promo|featurettes?)(?![a-z0-9])")
     private val DOUBLE = Regex("(?i)s\\d{1,2}[ ._-]?e\\d{1,3}[ ._-]?-?[ ._-]?e(\\d{1,3})(?![0-9])")
     private val SAMPLE = Regex("(?i)(?<![a-z0-9])sample(?![a-z0-9])")
     private val BRACKETED = Regex("[\\[(][^\\])]*[\\])]")

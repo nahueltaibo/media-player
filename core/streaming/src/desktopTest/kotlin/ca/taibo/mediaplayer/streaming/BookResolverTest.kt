@@ -149,16 +149,54 @@ class BookResolverTest {
         assertTrue(library.setPartDuration(first, 75_000))
         assertFalse(library.setPartDuration(first, 75_000), "nothing changed")
         val measured = library.item(pride.id) as Book
-        assertEquals(listOf(Chapter("One", 0), Chapter("Two", 75_000), Chapter("Three", 135_000)), measured.chapters)
-        assertEquals(195_000L, measured.durationMs)
+        // The other parts take the 51 kbps the first turned out to have: 480 000 bytes play 75 294 ms.
+        assertEquals(listOf(Chapter("One", 0), Chapter("Two", 75_000), Chapter("Three", 150_294)), measured.chapters)
+        assertEquals(225_588L, measured.durationMs)
 
         // A rescan-style write of the part keeps the measured length, and the same torrent found again keeps it all.
         library.upsert(parts()[0].copy(durationMs = 60_000), clock)
         resolver.resolve(pride, force = true)
-        assertEquals(listOf(75_000L, 60_000L, 60_000L), parts().map { it.durationMs })
+        assertEquals(listOf(75_000L, 75_294L, 75_294L), parts().map { it.durationMs })
         val again = library.item(pride.id) as Book
         assertEquals(measured.chapters, again.chapters)
         assertEquals(again.chapters.size, again.chapters.map { it.startMs }.toSet().size, "chapter starts stay unique")
+    }
+
+    @Test
+    fun aMeasuredPartCorrectsTheGuessOfThePartsNotYetMeasured() = runBlocking {
+        // Named without a bitrate, so guessed at 64 kbps; the copy is 192 kbps, a third as long.
+        engine.hits = listOf(
+            torrent(
+                "p192", "Pride and Prejudice",
+                audio(0, "P/01 One.mp3", 1_440_000), audio(1, "P/02 Two.mp3", 2_880_000), audio(2, "P/03 Three.mp3", 1_440_000),
+            ),
+        )
+        resolver.resolve(pride)
+        assertEquals(listOf(180_000L, 360_000L, 180_000L), parts().map { it.durationMs })
+
+        val (one, two, three) = parts().map { it.id }
+        assertTrue(library.setPartDuration(three, 61_000))
+        assertEquals(listOf(60_952L, 121_904L, 61_000L), parts().map { it.durationMs }, "189 kbps, rounded, is guessed for the rest")
+        assertTrue(library.setPartDuration(one, 59_500))
+        assertEquals(listOf(59_500L, 118_762L, 61_000L), parts().map { it.durationMs }, "a measured part keeps its own length")
+        assertEquals(239_262L, (library.item(pride.id) as Book).durationMs)
+        assertFalse(library.setPartDuration(two, 118_762), "nothing changed")
+        assertEquals(listOf(0L, 59_500L, 178_262L), (library.item(pride.id) as Book).chapters.map { it.startMs })
+    }
+
+    @Test
+    fun aCachedPartOfABookInManyFilesIsMeasured() = runBlocking {
+        val reader = object : ChapterReader {
+            override fun read(file: AudioFile) = FileChapters(20_000, listOf(Chapter("Inside", 5_000), Chapter("Later", 10_000)))
+        }
+        val measuring = BookResolver(library, engine, sources, { clock }, reader, opening = EmptyCoroutineContext)
+        engine.hits = listOf(torrent("two", "Pride and Prejudice", audio(0, "P/01 One.mp3"), audio(1, "P/02 Two.mp3")))
+        measuring.resolve(pride)
+        val first = parts()[0].id
+
+        measuring.cached(first, "/cache/one.mp3")
+        assertEquals(listOf(20_000L, 20_000L), parts().map { it.durationMs })
+        assertEquals(listOf(Chapter("One", 0), Chapter("Two", 20_000)), (library.item(pride.id) as Book).chapters, "one chapter per part stays")
     }
 
     @Test

@@ -75,6 +75,20 @@ class VideoReleasesTest {
     }
 
     @Test
+    fun trailersTeasersAndPromosArentTheMovie() {
+        val ranked = VideoReleases.movies(
+            listOf(
+                hit("Dune Part Three 2026 Official Teaser 2160p", 90, 1.2),
+                hit("Dune Part Three 2026 Trailers 1080p", 90, 0.9),
+                hit("Dune.Part.Three.2026.Promo.1080p", 90, 0.8),
+                hit("Dune Part Three 2026 1080p WEB", 5, 3.0),
+            ),
+            "Dune: Part Three", null, 2026,
+        )
+        assertEquals(listOf("Dune Part Three 2026 1080p WEB"), ranked.map { it.hit.title })
+    }
+
+    @Test
     fun aReasonablySized1080pBeatsAHugeOne() {
         val ranked = VideoReleases.movies(
             listOf(hit("Arrival 2016 1080p BluRay x264", 60, 9.5), hit("Arrival 2016 1080p WEBRip x264", 50, 2.1)), "Arrival", null, 2016,

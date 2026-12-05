@@ -1,11 +1,13 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.StoredFile
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Book
@@ -124,7 +127,8 @@ internal fun StoragePage(services: AppServices, navigator: Navigator, padding: P
                     }
                     Text(bytesLabel(entry.bytes), style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(horizontal = Space.s))
                     if (selected != null) {
-                        SelectMark(selected, Modifier.padding(Space.s))
+                        // Same 48dp slot as the ⋮ button, so rows keep their height.
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { SelectMark(selected) }
                     } else {
                         ItemMenuButton(entry.item, services, navigator)
                     }

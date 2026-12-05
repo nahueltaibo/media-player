@@ -55,7 +55,19 @@ class DeletionsTest {
     @Test
     fun sizes_read_in_megabytes_or_gigabytes() {
         assertEquals("820 MB", bytesLabel(820L * 1024 * 1024))
-        assertEquals("8.4 GB", bytesLabel((8.45 * gb).toLong()))
+        assertEquals("8.4 GB", bytesLabel((8.44 * gb).toLong()))
         assertEquals("12 KB", bytesLabel(12 * 1024))
+    }
+
+    @Test
+    fun sizes_round_instead_of_cutting_off() {
+        val mb = 1024L * 1024
+        assertEquals("3.1 MB", bytesLabel((3.12 * mb).toLong()))
+        assertEquals("2.5 MB", bytesLabel((2.46 * mb).toLong()))
+        assertEquals("609 KB", bytesLabel(609L * 1024))
+        assertEquals("1 KB", bytesLabel(10))
+        assertEquals("1.0 MB", bytesLabel(1000L * 1024))
+        assertEquals("1.0 GB", bytesLabel(1000L * mb))
+        assertEquals("15 MB", bytesLabel((14.6 * mb).toLong()))
     }
 }

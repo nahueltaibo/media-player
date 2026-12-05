@@ -140,12 +140,24 @@ internal fun resultLine(result: DeleteResult): String {
     return if (parts.isEmpty()) failed else "$done. $failed"
 }
 
-/** "820 MB", "8.4 GB". */
+/**
+ * "609 KB", "3.1 MB", "820 MB", "8.4 GB". Rounds to the nearest unit and
+ * never shows "0" for a file that has bytes in it.
+ */
 internal fun bytesLabel(bytes: Long): String {
-    val mb = bytes / (1024.0 * 1024)
+    val kb = bytes / 1024.0
+    val mb = kb / 1024
+    val gb = mb / 1024
     return when {
-        mb >= 1024 -> "${(mb / 1024 * 10).toLong() / 10.0} GB"
-        mb >= 1 -> "${mb.toLong()} MB"
-        else -> "${bytes / 1024} KB"
+        gb >= 0.95 -> "${oneDecimal(gb)} GB"
+        mb >= 9.95 -> "${kotlin.math.round(mb).toLong()} MB"
+        mb >= 0.95 -> "${oneDecimal(mb)} MB"
+        bytes > 0 -> "${kotlin.math.round(kb).toLong().coerceAtLeast(1)} KB"
+        else -> "0 KB"
     }
+}
+
+private fun oneDecimal(x: Double): String {
+    val tenths = kotlin.math.round(x * 10).toLong()
+    return "${tenths / 10}.${tenths % 10}"
 }

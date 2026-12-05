@@ -151,10 +151,19 @@ jobs:
     if: github.event_name == 'push' || vars.CI_WINDOWS_RUNNER != ''
     runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 60
+    env:
+      # The homelab image's sccache wrapper is Linux only.
+      RUSTC_WRAPPER: ''
     defaults:
       run:
         shell: bash
     steps:
+      # A runner service's PATH finds WSL's bash.exe in System32 before Git's, and WSL may have no
+      # distribution. Put Git's bash first, for these steps and the actions that use bash.
+      - name: Use Git's bash
+        shell: powershell
+        run: Add-Content $env:GITHUB_PATH (Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin')
+
       - uses: actions/checkout@v5
 
       # jpackage ships with the JDK. Compose downloads WiX itself.

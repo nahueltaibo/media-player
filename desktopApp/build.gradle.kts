@@ -90,12 +90,18 @@ compose.desktop {
             modules("java.sql", "java.naming", "java.management", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "jdk.accessibility")
             appResourcesRootDir.set(layout.dir(libmpv.map { it.outputs.files.singleFile }))
             packageName = "MediaPlayer"
+            // The installer's license page, in plain text (jpackage shows Markdown raw). It also keeps the wizard
+            // (license, progress, Finish): with no folder page and no license, the MSI installs behind a bare progress box.
+            licenseFile.set(project.file("installer/NOTICES.txt"))
             // CI passes the run number, as the APK's versionName does, so every MSI upgrades the last one.
             packageVersion = "0.2.${System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0}"
             windows {
                 iconFile.set(project.file("icons/MediaPlayer.ico"))
                 // Fixed, so Windows treats each new MSI as an upgrade of the installed one, not a second app.
                 upgradeUuid = "2db2b4ed-581d-472c-aefa-7429276d687d"
+                // No install folder page: with it, every upgrade stops to ask whether to install into the existing
+                // C:\Program Files\MediaPlayer folder. Upgrades replace the old version in place (upgradeUuid above).
+                dirChooser = false
                 // Start menu and desktop shortcuts. An empty group puts the Start menu entry at the top level of
                 // "All apps", as most apps do; left unset, jpackage files it under a folder named "Unknown".
                 menu = true

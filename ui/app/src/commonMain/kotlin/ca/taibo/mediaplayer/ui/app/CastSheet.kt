@@ -54,18 +54,24 @@ import kotlinx.coroutines.delay
  */
 @Composable
 internal fun CastButton(casting: Casting, onPick: ((CastDevice) -> Unit)? = null, tint: Color? = null) {
+    var open by remember { mutableStateOf(false) }
+    CastIcon(casting, forVideo = onPick != null, tint = tint) { open = true }
+    if (open) CastSheet(casting, onPick, onDismiss = { open = false })
+}
+
+/** The cast button alone, for a screen that keeps the picker's open state itself. */
+@Composable
+internal fun CastIcon(casting: Casting, forVideo: Boolean, tint: Color? = null, onClick: () -> Unit) {
     val session by casting.session.collectAsState()
     val video by casting.videoCast.collectAsState()
-    var open by remember { mutableStateOf(false) }
-    val connected = if (onPick != null) video is VideoCastState.Casting else session is CastSession.Connected
-    IconButton(onClick = { open = true }) {
+    val connected = if (forVideo) video is VideoCastState.Casting else session is CastSession.Connected
+    IconButton(onClick = onClick) {
         Icon(
             if (connected) Icons.Filled.CastConnected else Icons.Filled.Cast,
             contentDescription = "Play on another device",
             tint = if (connected) AppTheme.colors.accentInk else tint ?: AppTheme.colors.text,
         )
     }
-    if (open) CastSheet(casting, onPick, onDismiss = { open = false })
 }
 
 /** The device playing now, for a caption under the track; null while playing here. */
@@ -82,7 +88,7 @@ internal fun castTarget(casting: Casting?): String? {
 /** The picker for music, or for the open video when [onPick] is given. One cast runs at a time. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismiss: () -> Unit) {
+internal fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismiss: () -> Unit) {
     val c = AppTheme.colors
     val devices by casting.devices.collectAsState()
     val missing by casting.missing.collectAsState()

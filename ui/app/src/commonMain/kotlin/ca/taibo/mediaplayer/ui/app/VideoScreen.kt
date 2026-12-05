@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -158,9 +159,11 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             services.background.launch(Dispatchers.IO) { episodes.release() }
         }
     }
+    // The device picker lives here, not in the controls, so it stays open when they fade.
+    var picker by remember { mutableStateOf(false) }
     // Controls fade a few seconds after the last touch, once the video plays.
-    LaunchedEffect(controls, menu, lastTouch) {
-        if (controls && !menu) {
+    LaunchedEffect(controls, menu, picker, lastTouch) {
+        if (controls && !menu && !picker) {
             delay(HIDE_AFTER_MS)
             video.state.first { it.playing }
             controls = false
@@ -187,11 +190,17 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                 },
             )
         }.pointerInput(Unit) {
-            // A mouse moving over the video shows the controls; a finger only by tapping.
+            // A mouse moving over the video shows the controls; a finger only by tapping. Compose
+            // also sends a move when what's under a still pointer changes, as when the controls fade,
+            // so only a move to another spot counts.
             awaitPointerEventScope {
+                var last: Offset? = null
                 while (true) {
                     val event = awaitPointerEvent()
-                    if (event.type == PointerEventType.Move && event.changes.any { it.type == PointerType.Mouse }) {
+                    val mouse = event.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
+                    val moved = last?.let { (mouse.position - it).getDistance() > MOUSE_SLOP_PX } ?: false
+                    last = mouse.position
+                    if (event.type == PointerEventType.Move && moved) {
                         controls = true
                         lastTouch++
                     }
@@ -224,8 +233,13 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         }
         val castVideo = services.videoUi?.castTo
-        val castButton: (@Composable () -> Unit)? = castVideo?.let { pick ->
-            { CastButton(services.casting, onPick = pick, tint = Color.White) }
+        val castButton: (@Composable () -> Unit)? = castVideo?.let {
+            {
+                CastIcon(services.casting, forVideo = true, tint = Color.White) {
+                    picker = true
+                    lastTouch++
+                }
+            }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
             Controls(item, video, navigator, castButton, fullscreen, onTouch = { lastTouch++ }, onMenu = {
@@ -264,6 +278,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                     .background(Color.Black.copy(alpha = 0.7f)).padding(Space.m),
             )
         }
+        if (picker && castVideo != null) CastSheet(services.casting, castVideo, onDismiss = { picker = false })
         if (menu) TrackMenu(item, video, services.video?.subtitles, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
         state.error?.let {
             Text(
@@ -559,6 +574,8 @@ private fun videoTitle(item: Playable) = when (item) {
 }
 
 private const val HIDE_AFTER_MS = 3_500L
+
+private const val MOUSE_SLOP_PX = 2f
 
 private const val COUNTDOWN_TICK_MS = 250L
 

@@ -121,6 +121,16 @@ class MpvVideoSession(
         subtitleJob?.cancel()
         requested = item
         playJob = scope.launch {
+            // Finding a torrent's stream can take a while: the screen shows the new video loading
+            // at once. The last spot of the one playing goes out first, so it is the one saved.
+            if (this@MpvVideoSession.item != item) {
+                refresh()
+                ticker?.cancel()
+                if (!onDevice) core?.command("stop")
+                this@MpvVideoSession.item = null
+                loaded = false
+                _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, buffering = true, castingTo = _state.value.castingTo)
+            }
             stopMusic()
             streamed = emptyList()
             preference = TrackPreference()
@@ -571,6 +581,8 @@ class MpvVideoSession(
 
     /** The state while the device plays: its position and play state, the tracks as the map has them. */
     private fun publishCast() {
+        // Between videos, while the next one finds its stream, the screen keeps its loading state.
+        if (item == null) return
         val remote = lastRemote ?: return
         val name = castDevice?.name ?: return
         val map = trackMap

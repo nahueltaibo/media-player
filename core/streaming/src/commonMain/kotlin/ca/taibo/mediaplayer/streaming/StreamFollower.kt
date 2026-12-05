@@ -57,6 +57,9 @@ class StreamFollower(
     private val pending = linkedMapOf<MediaId, Pending>()
     private val failedAt = mutableMapOf<MediaId, Long>()
     private var waitingSince: Long? = null
+
+    // The length the player reported as the stream changed: still the last file's until the new one loads.
+    private var lengthAtSwitch: Long? = null
     private val stallsHandled = mutableSetOf<Pair<MediaId, String>>()
     private val unsaved = mutableMapOf<MediaId, Pair<String, Long>>()
     private val deciles = mutableMapOf<MediaId, Int>()
@@ -143,6 +146,7 @@ class StreamFollower(
                 pending[now.id] = now
             }
             playing = now
+            lengthAtSwitch = durationMs
             _isStreaming.value = now != null
         }
         if (now != null) streaming.reportPosition(positionMs, durationMs)
@@ -154,8 +158,20 @@ class StreamFollower(
      */
     suspend fun stalled(state: PlayerState): Pair<MediaId, String>? = lock.withLock { stalledLocked(state.buffering, state.error != null) }
 
-    /** As [stalled], for the open video. */
-    suspend fun stalled(state: VideoState): Pair<MediaId, String>? = lock.withLock { stalledLocked(state.buffering, state.error != null) }
+    /**
+     * As [stalled], for the open video. A stream far shorter than the runtime the catalog gives,
+     * as a trailer or a sample posted under the movie's name, counts as failed too.
+     */
+    suspend fun stalled(state: VideoState): Pair<MediaId, String>? = lock.withLock {
+        stalledLocked(state.buffering, state.error != null || tooShort(state))
+    }
+
+    private fun tooShort(state: VideoState): Boolean {
+        val p = playing ?: return false
+        val item = state.item?.takeIf { it.id == p.id } ?: return false
+        if (state.durationMs == lengthAtSwitch) return false
+        return isTooShort(state.durationMs, item.durationMs)
+    }
 
     private fun stalledLocked(buffering: Boolean, failed: Boolean): Pair<MediaId, String>? {
         val p = playing
@@ -306,4 +322,14 @@ class StreamFollower(
         const val RETRY_MS = 2 * 60_000L
         const val STALL_MS = 20_000L
     }
+}
+
+/**
+ * Whether a video the player measured at [measuredMs] is far shorter than the [expectedMs] the
+ * catalog gives: under half of a runtime of at least 20 minutes. Short films and unknown
+ * lengths never count.
+ */
+fun isTooShort(measuredMs: Long?, expectedMs: Long?): Boolean {
+    if (measuredMs == null || measuredMs <= 0 || expectedMs == null || expectedMs < 20 * 60_000L) return false
+    return measuredMs * 2 < expectedMs
 }

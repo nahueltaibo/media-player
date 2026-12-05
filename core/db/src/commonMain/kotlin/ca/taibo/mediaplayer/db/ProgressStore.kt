@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.model.MediaId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.math.roundToInt
 
 /** Where each item was left, and what was played. */
 interface ProgressStore {
@@ -39,6 +40,7 @@ internal class SqlProgress(rows: LibraryRows) : SqlStore(rows), ProgressStore {
             return@transactionWithResult false
         }
         media.setDuration(durationMs, id.value)
+        reestimate(book, id.value, durationMs)
         val parts = media.children(book).executeAsList()
         media.setDuration(parts.sumOf { it.duration_ms ?: 0 }, book)
         // Chapters found one per part move with the parts' starts; an M4B's own chapters stay.
@@ -53,6 +55,26 @@ internal class SqlProgress(rows: LibraryRows) : SqlStore(rows), ProgressStore {
         }
         true
     }
+
+    /**
+     * Parts still at the length guessed from their size take the bitrate [measured]'s file turned
+     * out to have: a release's files share one, and a guess of 64 kbps for a 192 kbps copy
+     * triples the book.
+     */
+    private fun reestimate(book: String, measured: String, durationMs: Long) {
+        val kbps = sizeOf(measured)?.let { bitrate(it, durationMs) }?.takeIf { it in MIN_KBPS..MAX_KBPS } ?: return
+        for (part in media.children(book).executeAsList()) {
+            if (part.id == measured || part.kind != MediaLibrary.BOOK_PART) continue
+            val size = sizeOf(part.id) ?: continue
+            val length = part.duration_ms ?: continue
+            if (!isEstimate(size, length)) continue
+            val estimate = estimateMs(size, kbps)
+            if (estimate != length) media.setDuration(estimate, part.id)
+        }
+    }
+
+    private fun sizeOf(item: String): Long? =
+        playback.sources(item).executeAsList().firstNotNullOfOrNull { it.size_bytes?.takeIf { size -> size > 0 } }
 
     override fun saveProgress(id: MediaId, progress: PlaybackProgress) {
         playback.saveProgress(
@@ -76,4 +98,22 @@ internal class SqlProgress(rows: LibraryRows) : SqlStore(rows), ProgressStore {
         playback.videoProgress().asFlow().mapToList(Dispatchers.Default).map { rows ->
             rows.associate { MediaId(it.item_id) to PlaybackProgress(it.position_ms, it.duration_ms, it.played != 0L, it.updated_at) }
         }
+}
+
+private const val MIN_KBPS = 16
+private const val MAX_KBPS = 320
+
+/** How long [sizeBytes] of audio at [kbps] plays; the guess a catalog book's parts start with. */
+fun estimateMs(sizeBytes: Long, kbps: Int): Long = maxOf(1_000L, sizeBytes * 8 / kbps.coerceAtLeast(1))
+
+/** The whole kbps that [sizeBytes] over [durationMs] comes to. */
+internal fun bitrate(sizeBytes: Long, durationMs: Long): Int = (sizeBytes * 8.0 / durationMs.coerceAtLeast(1)).roundToInt()
+
+/**
+ * Whether [durationMs] is [estimateMs]'s guess for [sizeBytes] rather than a measured length: a
+ * measured one almost never lands on the exact millisecond a whole bitrate gives.
+ */
+internal fun isEstimate(sizeBytes: Long, durationMs: Long): Boolean {
+    val kbps = bitrate(sizeBytes, durationMs)
+    return kbps in MIN_KBPS..MAX_KBPS && estimateMs(sizeBytes, kbps) == durationMs
 }

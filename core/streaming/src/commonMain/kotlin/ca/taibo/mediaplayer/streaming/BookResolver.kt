@@ -91,21 +91,22 @@ class BookResolver(
     }
 
     /**
-     * Reads the chapters of a catalog book that is one file, now cached at [path], as an M4B holds
-     * them. Writing them replaces the one fallback chapter; a book of several parts keeps one
-     * chapter per part. Blocks on the file.
+     * Reads catalog book part [part], now cached at [path]: its length replaces the one estimated
+     * from its size, and the parts not yet measured take its bitrate. A book that is one file also
+     * gets its chapters, as an M4B holds them, replacing the one fallback chapter; a book of several
+     * parts keeps one chapter per part. Blocks on the file.
      */
     fun cached(part: MediaId, path: String) {
         val reader = chapters ?: return
         val stored = library.item(part) as? BookPart ?: return
         if (CatalogIds.workId(stored.bookId) == null) return
         val book = library.item(stored.bookId) as? Book ?: return
-        if (library.children(book.id).size != 1) return
         val read = runCatching { reader.read(AudioFile("file://$path", path.substringAfterLast('/'), 0, 0)) }.getOrElse {
-            log("${book.id}: couldn't read the chapters of its file: ${it.message}")
+            log("${book.id}: couldn't read its cached file: ${it.message}")
             return
         }
         read.durationMs?.let { library.setPartDuration(part, it) }
+        if (library.children(book.id).size != 1) return
         val length = read.durationMs ?: stored.durationMs ?: Long.MAX_VALUE
         val own = read.chapters.filter { it.startMs in 0 until length }.sortedBy { it.startMs }.distinctBy { it.startMs }
         if (own.size < 2) return
@@ -320,7 +321,7 @@ class BookResolver(
             KBPS.find(release)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 16..320 } ?: DEFAULT_KBPS
 
         /** How long [sizeBytes] of audio at [kbps] plays: an estimate until the player measures it, never under a second. */
-        fun estimateMs(sizeBytes: Long, kbps: Int): Long = maxOf(1_000L, sizeBytes * 8 / kbps.coerceAtLeast(1))
+        fun estimateMs(sizeBytes: Long, kbps: Int): Long = ca.taibo.mediaplayer.db.estimateMs(sizeBytes, kbps)
 
         /** One chapter per part, at its start across the book, named after it. */
         fun fallbackChapters(parts: List<BookPart>): List<Chapter> {

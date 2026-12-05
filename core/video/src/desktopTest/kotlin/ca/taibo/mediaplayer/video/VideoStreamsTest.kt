@@ -8,6 +8,7 @@ import ca.taibo.mediaplayer.streaming.SourceResolver
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.TmdbIds
 import ca.taibo.mediaplayer.streaming.VideoTarget
+import ca.taibo.mediaplayer.streaming.isTooShort
 import ca.taibo.mediaplayer.db.CandidateState
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
@@ -339,6 +340,46 @@ class VideoStreamsTest {
         assertTrue(sources.playable(TmdbIds.episode(20, 1, 1)) is PlaySource.Local)
         assertTrue(sources.playable(TmdbIds.episode(20, 1, 2)) is PlaySource.Local)
         assertEquals(PlaySource.Stream("pack", 2), sources.playable(TmdbIds.episode(20, 1, 3)))
+    }
+
+    @Test
+    fun aTrailerPostedAsTheMovieMovesToTheNextTorrent() = runBlocking {
+        engine.byQuery["Night of the Living Dead 1968"] = listOf(
+            hit("Night of the Living Dead 1968 1080p", "magnet:trailer", seeders = 90),
+            hit("Night of the Living Dead 1968 720p", "magnet:good"),
+        )
+        engine.torrentsByLink["magnet:trailer"] = TorrentInfo("trailer", "Night of the Living Dead 1968 1080p", listOf(video(0, "NOTLD.mkv", 600)))
+        engine.torrentsByLink["magnet:good"] = TorrentInfo("good", "Night of the Living Dead 1968 720p", listOf(video(0, "NOTLD.mkv", 900)))
+        assertEquals(VideoAvailability.ReadyToStream, resolver.resolve(movie))
+        val item = TmdbIds.movieItem(catalog.movie(10))
+        assertEquals(PlaySource.Stream("trailer", 0), sources.playable(item.id))
+        val video = FakeVideo(VideoState(item, playing = true))
+        val follower = StreamFollower(engine, sources, MediaCache(library, engine, files, { clock }), { clock }, resolver)
+        val scope = CoroutineScope(Job())
+        try {
+            follower.follow(UnavailablePlayer(), scope, video)
+            withTimeout<Unit>(5_000) { while (engine.played.isEmpty()) delay(50) }
+            // The player reads 2:51 where the catalog gives 96 minutes.
+            video.state.value = VideoState(item, playing = true, positionMs = 4_000, durationMs = 171_000)
+            withTimeout<Unit>(5_000) { while (video.plays.isEmpty()) delay(50) }
+            // The new torrent's file hasn't loaded yet: the old length must not judge it.
+            delay(2_500)
+        } finally {
+            scope.cancel()
+        }
+
+        assertEquals(PlaySource.Stream("good", 0), sources.playable(item.id))
+        assertEquals(CandidateState.Stalled, resolver.versions(movie).single { it.link == "magnet:trailer" }.state)
+        assertEquals(1, video.plays.size)
+    }
+
+    @Test
+    fun onlyAVideoFarShorterThanItsRuntimeIsTooShort() {
+        assertTrue(isTooShort(171_000, 151 * 60_000L))
+        assertFalse(isTooShort(80 * 60_000L, 151 * 60_000L), "a cut or a fast frame rate still plays")
+        assertFalse(isTooShort(null, 151 * 60_000L))
+        assertFalse(isTooShort(171_000, null))
+        assertFalse(isTooShort(4 * 60_000L, 12 * 60_000L), "a short film's runtime is too small to judge by")
     }
 
     @Test

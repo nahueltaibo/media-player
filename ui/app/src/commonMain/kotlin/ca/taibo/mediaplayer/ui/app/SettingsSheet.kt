@@ -1,5 +1,12 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -84,7 +91,7 @@ internal fun SettingsSheet(
         measure()
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
+    SettingsContainer(onDismiss) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = Space.screen).padding(bottom = Space.xxl),
@@ -262,4 +269,32 @@ private fun ClearCacheDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 private fun gigabytes(bytes: Long): String {
     val tenths = bytes * 10 / (1L shl 30)
     return "${tenths / 10}.${tenths % 10} GB"
+}
+
+/**
+ * A bottom sheet on phones; on tablets and desktop windows a centred dialog, as Windows apps show
+ * settings, instead of a narrow sheet rising from the bottom edge.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsContainer(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val c = AppTheme.colors
+    if (AppTheme.window.wide) {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = c.surface,
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(0.9f).fillMaxHeight(0.88f),
+            ) {
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(top = Space.s, end = Space.s), horizontalArrangement = Arrangement.End) {
+                        IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Close settings", tint = c.text) }
+                    }
+                    content()
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) { content() }
+    }
 }

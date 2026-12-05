@@ -163,18 +163,16 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         val loadedShows = shows ?: return@LazyColumn
         if (loadedMovies.isEmpty() && loadedShows.isEmpty()) {
             item {
-                EmptyState(
-                    Icons.Filled.Movie, "Add your movies and shows",
+                FolderEmptyState(
+                    services, FolderKind.Watch, Icons.Filled.Movie,
+                    "Add your movies and shows",
                     "Pick a folder with video files. Movies and shows appear here, named from their files.",
-                    Modifier.padding(top = Space.xl),
                     action = "Add a watch folder",
-                    onAction = {
-                        folderMessage = null
-                        scope.launch { folderMessage = services.pickAndAddFolder(FolderKind.Watch) }
-                    },
+                    modifier = Modifier.padding(top = Space.xl),
                 )
             }
-            folderMessage?.let { item { FolderMessage(it) } }
+            // Movies streamed from TMDB keep their place even with no watch folder.
+            videoShelf("Continue watching", continuing, progress, services, navigator)
             trendingShelf(trending, WatchFilter.All, navigator)
             return@LazyColumn
         }

@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.playback.ListenSettings
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.appSwitchColors
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -36,7 +37,7 @@ internal fun ListenSection(services: AppServices) {
             Text("Skip silence", style = AppTheme.type.body, color = c.text)
             Text("Books skip quiet stretches. Music never does.", style = AppTheme.type.caption, color = c.muted)
         }
-        Switch(checked = skipSilence, onCheckedChange = { on ->
+        Switch(colors = appSwitchColors(), checked = skipSilence, onCheckedChange = { on ->
             skipSilence = on
             scope.launch(Dispatchers.IO) { settings.skipSilence = on }
             services.player.setSkipSilence(on)

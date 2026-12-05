@@ -41,6 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
@@ -111,6 +113,9 @@ private fun CatalogSearchPage(streaming: StreamingServices, navigator: Navigator
     LazyColumn(contentPadding = padding) {
         item { PageBar("Search artists", navigator) }
         item {
+            // Typing starts in the box as soon as the page opens.
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -119,7 +124,7 @@ private fun CatalogSearchPage(streaming: StreamingServices, navigator: Navigator
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submitted = query.trim() }),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s).focusRequester(focus),
             )
         }
         when (results) {

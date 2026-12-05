@@ -137,19 +137,14 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
         }
         if (loaded.isEmpty()) {
             item {
-                EmptyState(
-                    Icons.Filled.Headphones,
+                FolderEmptyState(
+                    services, FolderKind.Listen, Icons.Filled.Headphones,
                     "Add your audiobooks",
                     "Pick a folder with your audiobooks. Each book's own folder or file appears here as it's read.",
-                    Modifier.padding(top = Space.xl),
                     action = "Add an audiobook folder",
-                    onAction = {
-                        folderMessage = null
-                        scope.launch { folderMessage = services.pickAndAddFolder(FolderKind.Listen) }
-                    },
+                    modifier = Modifier.padding(top = Space.xl),
                 )
             }
-            folderMessage?.let { item { FolderMessage(it) } }
             return@LazyColumn
         }
         continueShelf(continuing, services)

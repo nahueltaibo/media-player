@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import ca.taibo.mediaplayer.playback.AutoplayNext
 import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.appSwitchColors
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,7 +55,7 @@ private fun AutoplaySetting(autoplay: AutoplayNext) {
                 color = c.muted,
             )
         }
-        Switch(checked = checked, onCheckedChange = {
+        Switch(colors = appSwitchColors(), checked = checked, onCheckedChange = {
             on = it
             scope.launch(Dispatchers.IO) { autoplay.set(it) }
         })

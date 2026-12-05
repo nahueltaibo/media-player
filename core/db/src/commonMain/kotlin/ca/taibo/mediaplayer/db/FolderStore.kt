@@ -29,6 +29,9 @@ interface FolderStore {
 
     fun forgetScannedFile(uri: String)
 
+    /** The added folder a scanned file came from; null for a file no scan found. */
+    fun folderOf(uri: String): String?
+
     /**
      * Deletes local tracks, videos and book parts no file points at, then the albums, artists,
      * seasons, shows and books left empty.
@@ -74,6 +77,8 @@ internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
     override fun forgetScannedFile(uri: String) {
         collection.removeScannedFile(uri)
     }
+
+    override fun folderOf(uri: String): String? = collection.folderOfFile(uri).executeAsOneOrNull()
 
     override fun pruneOrphans(): Unit = db.transaction {
         collection.orphanTracks().executeAsList().forEach { id ->

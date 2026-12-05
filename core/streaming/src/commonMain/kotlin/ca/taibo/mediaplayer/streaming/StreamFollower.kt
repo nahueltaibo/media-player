@@ -243,6 +243,27 @@ class StreamFollower(
         return true
     }
 
+    /**
+     * Stops streaming and downloading [ids], as when the user deletes them, so nothing moves them
+     * into the cache again. A torrent they share with other items stays added.
+     */
+    suspend fun cancel(ids: Set<MediaId>) = lock.withLock {
+        for (id in ids) {
+            pending.remove(id)
+            deciles.remove(id)
+            unsaved.remove(id)
+            failedAt.remove(id)
+        }
+        prefetched?.let { if (it.id in ids) clearPrefetch(stop = true) }
+        playing?.let { p ->
+            if (p.id in ids) {
+                runCatching { streaming.stopPlayback() }
+                playing = null
+                _isStreaming.value = false
+            }
+        }
+    }
+
     /** Ends a [prefetch], as when the player closes before the next item plays. */
     suspend fun releasePrefetch() = lock.withLock { clearPrefetch(stop = true) }
 

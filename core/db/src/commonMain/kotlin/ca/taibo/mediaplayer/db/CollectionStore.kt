@@ -47,6 +47,9 @@ interface CollectionStore {
     /** Tracks of every kept album and playlist. */
     fun keptTracks(): List<Track>
 
+    /** The playlists that hold [id]. */
+    fun playlistsWith(id: MediaId): List<Long>
+
     /** Parts of every kept book. */
     fun keptParts(): List<BookPart>
 
@@ -120,6 +123,8 @@ internal class SqlCollections(rows: LibraryRows) : SqlStore(rows), CollectionSto
         this.collection.isKept(collection).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
 
     override fun keptTracks(): List<Track> = collection.keptTracks().executeAsList().map { it.toItem() as Track }
+
+    override fun playlistsWith(id: MediaId): List<Long> = collection.playlistsWithItem(id.value).executeAsList()
 
     override fun keptParts(): List<BookPart> = collection.keptParts().executeAsList().map { it.toItem() as BookPart }
 

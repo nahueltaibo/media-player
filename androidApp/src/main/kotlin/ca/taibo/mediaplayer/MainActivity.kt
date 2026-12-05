@@ -31,9 +31,34 @@ class MainActivity : ComponentActivity() {
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         // Keep access across restarts; without this the folder is unreadable after a reboot.
-        uri?.let { contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        uri?.let(::keepAccess)
         folderRequest?.complete(uri?.toString())
         folderRequest = null
+    }
+
+    private var grantRequest: Pair<String, CompletableDeferred<Boolean>>? = null
+
+    // The same picker, opened on a folder added before deleting existed, to take write access to it.
+    private val grantPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        val (folder, request) = grantRequest ?: return@registerForActivityResult
+        grantRequest = null
+        // Another folder picked by mistake gets no grant: only a persisted one outlives the picker.
+        if (uri == null || uri.toString() != folder) {
+            request.complete(false)
+            return@registerForActivityResult
+        }
+        keepAccess(uri)
+        request.complete(contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission })
+    }
+
+    // Read and write: write lets the user delete files from the app. A provider that grants only
+    // read still gets read.
+    private fun keepAccess(uri: Uri) {
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.recoverCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     private var fileRequest: CompletableDeferred<String?>? = null
@@ -58,7 +83,7 @@ class MainActivity : ComponentActivity() {
         val app = application as MediaPlayerApp
         val services = AppServices(
             core = app.core,
-            pickers = Pickers(::pickFolder, app.folders::label, ::releaseFolder, ::pickTextFile),
+            pickers = Pickers(::pickFolder, app.folders::label, ::releaseFolder, ::pickTextFile, grantDelete = ::grantDelete),
             videoUi = VideoUi(surface = { VideoSurface(app.video) }, castTo = app.video::castTo),
             licences = { withContext(Dispatchers.IO) { readLicences() } },
         )
@@ -85,9 +110,21 @@ class MainActivity : ComponentActivity() {
 
     // The picker took a persisted grant, which a refused folder mustn't keep.
     private fun releaseFolder(uri: String) {
+        val parsed = Uri.parse(uri)
         runCatching {
-            contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            contentResolver.releasePersistableUriPermission(parsed, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.recoverCatching {
+            contentResolver.releasePersistableUriPermission(parsed, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    // Opens the system picker on [folder]; true once the user granted write access to that same folder.
+    private suspend fun grantDelete(folder: String): Boolean {
+        val request = CompletableDeferred<Boolean>()
+        grantRequest?.second?.complete(false)
+        grantRequest = folder to request
+        grantPicker.launch(Uri.parse(folder))
+        return request.await()
     }
 
     private suspend fun pickTextFile(): String? {

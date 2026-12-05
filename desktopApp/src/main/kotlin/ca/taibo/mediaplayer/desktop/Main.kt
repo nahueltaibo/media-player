@@ -19,6 +19,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
+import ca.taibo.mediaplayer.library.DesktopUserFiles
 import ca.taibo.mediaplayer.playback.Player
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
@@ -110,6 +111,7 @@ fun main() {
             castFinders = { castScope -> listOf(DlnaFinder(castScope)) },
             publisher = { sources, engine -> TrackPublisher(sources, engine) },
             now = System::currentTimeMillis,
+            userFiles = DesktopUserFiles(),
             video = VideoSetup(
                 subtitleDefaults = Locale.getDefault().let { SubtitleLanguages.defaultsFor(it.language, it.country) },
                 openSubtitlesKey = builtInKey("opensubtitles.key"),

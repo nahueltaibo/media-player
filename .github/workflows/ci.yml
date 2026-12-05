@@ -159,10 +159,11 @@ jobs:
         shell: bash
     steps:
       # A runner service's PATH finds WSL's bash.exe in System32 before Git's, and WSL may have no
-      # distribution. Put Git's bash first, for these steps and the actions that use bash.
+      # distribution. Put Git's bash first, for these steps and the actions that use bash. This runs in cmd,
+      # since a machine's execution policy can block PowerShell scripts.
       - name: Use Git's bash
-        shell: powershell
-        run: Add-Content $env:GITHUB_PATH (Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin')
+        shell: cmd
+        run: for /f "delims=" %%G in ('where git') do >>"%GITHUB_PATH%" echo %%~dpG..\bin
 
       - uses: actions/checkout@v5
 

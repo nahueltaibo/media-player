@@ -45,9 +45,15 @@ sealed interface WatchEntry {
 
 /**
  * Search results. [pending] while TMDB hasn't answered yet; [catalogError] says why its results
- * are missing, null when it answered or wasn't asked.
+ * are missing, null when it answered or wasn't asked. [noKey] when TMDB wasn't asked because
+ * there is no key, so only the library was searched.
  */
-data class WatchResults(val entries: List<WatchEntry>, val catalogError: String? = null, val pending: Boolean = false)
+data class WatchResults(
+    val entries: List<WatchEntry>,
+    val catalogError: String? = null,
+    val pending: Boolean = false,
+    val noKey: Boolean = false,
+)
 
 /** A catalog movie's page, with the library's copy when it has one. */
 data class CatalogMoviePage(val detail: MovieDetail, val local: Movie?)
@@ -87,7 +93,7 @@ class WatchBrowse(
         val local = localMatches(query)
         val tmdb = catalog()
         if (tmdb == null) {
-            emit(WatchResults(local))
+            emit(WatchResults(local, noKey = true))
             return@flow
         }
         emit(WatchResults(local, pending = true))

@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -167,6 +168,8 @@ class WatchBrowseTest {
         val noKey = browse.searched("breaking")
         assertEquals(listOf("Breaking Bad"), noKey.entries.map { it.title })
         assertNull(noKey.catalogError)
+        assertTrue(noKey.noKey)
+        assertFalse(offline.noKey)
     }
 
     @Test

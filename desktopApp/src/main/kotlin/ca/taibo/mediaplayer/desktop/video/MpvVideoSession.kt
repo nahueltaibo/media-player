@@ -153,6 +153,7 @@ class MpvVideoSession(
             }
             mpv.set("start", if (startMs > 0) "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
             mpv.set("speed", "1")
+            mpv.set("sub-delay", "0")
             mpv.set("pause", "no")
             // A video opened while casting, such as the next episode, goes to the same device.
             val device = castDevice
@@ -319,6 +320,13 @@ class MpvVideoSession(
     // Devices play at their own speed.
     override fun setSpeed(speed: Float) = withCore { if (!onDevice) it.set("speed", speed.toString()) }
 
+    override val subtitleDelaySupported: Boolean get() = true
+
+    // Cast devices keep the subtitle's own timing.
+    override fun setSubtitleDelay(delayMs: Long) = withCore {
+        if (!onDevice) it.set("sub-delay", "%.3f".format(java.util.Locale.ROOT, delayMs.coerceIn(-MAX_SUB_DELAY_MS, MAX_SUB_DELAY_MS) / 1000.0))
+    }
+
     override fun selectAudio(id: String) = withCore { mpv ->
         if (onDevice) return@withCore castSelect(audio = id)
         val tracks = mpv.tracks()
@@ -448,6 +456,7 @@ class MpvVideoSession(
             ended = ended,
             error = error,
             speed = mpv.double("speed")?.toFloat() ?: 1f,
+            subtitleDelayMs = mpv.double("sub-delay")?.let { Math.round(it * 1000) } ?: 0,
             audioTracks = options(tracks, "audio"),
             subtitleTracks = options(tracks, "sub"),
             notice = notice,
@@ -721,3 +730,6 @@ internal fun trackOptions(tracks: List<MpvTrack>, unnamed: String): List<MediaTr
  */
 internal fun showsPreferred(audio: String?, subtitle: String?): Boolean =
     ca.taibo.mediaplayer.playback.languageBase(audio) == null || !ca.taibo.mediaplayer.playback.sameLanguage(audio, subtitle)
+
+/** The furthest subtitles move either way; a bigger gap means a subtitle for another cut. */
+private const val MAX_SUB_DELAY_MS = 600_000L

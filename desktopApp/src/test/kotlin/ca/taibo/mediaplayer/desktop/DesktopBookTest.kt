@@ -42,10 +42,10 @@ private class FakeOutput : AudioOutput(NoHandle) {
 
     override fun setVolume(volume: Float) = Unit
 
-    @Volatile var speed = 1f
+    @Volatile var lastSpeed = 1f
 
     override fun setSpeed(speed: Float) {
-        this.speed = speed
+        lastSpeed = speed
     }
 
     override fun status() = AudioStatus(playing, positionMs.toULong(), 20_000uL, finished, false, null)
@@ -76,7 +76,7 @@ class DesktopBookTest {
         assertEquals("/book/1.mp3" to 5_000L, output.loads.single())
         assertEquals(1, player.state.value.index)
         assertEquals(25_000, player.state.value.bookPositionMs)
-        assertEquals(1.5f, output.speed)
+        assertEquals(1.5f, output.lastSpeed)
         assertEquals(1.5f, player.state.value.speed)
 
         output.finish()
@@ -136,15 +136,15 @@ class DesktopBookTest {
         player.playParts(parts, 0, 1f)
         waitFor { player.state.value.playing }
         player.setSpeed(2f)
-        waitFor { output.speed == 2f }
+        waitFor { output.lastSpeed == 2f }
         assertEquals(2f, player.state.value.speed)
         output.finish()
         waitFor { player.state.value.index == 1 && player.state.value.playing }
-        assertEquals(2f, output.speed)
+        assertEquals(2f, output.lastSpeed)
 
         player.playAll(listOf(Track(MediaId("local:track:1"), "Song", null, null, null, null, durationMs = 20_000)), 0, false)
         waitFor { player.state.value.current?.item is Track && player.state.value.playing }
-        assertEquals(1f, output.speed)
+        assertEquals(1f, output.lastSpeed)
         assertEquals(1f, player.state.value.speed)
     }
 }

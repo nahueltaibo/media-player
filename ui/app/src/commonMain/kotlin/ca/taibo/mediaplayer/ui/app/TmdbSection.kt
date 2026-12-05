@@ -21,6 +21,7 @@ import ca.taibo.mediaplayer.video.TmdbAccess
 import ca.taibo.mediaplayer.video.TmdbKeySource
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
@@ -65,7 +66,7 @@ internal fun TmdbSection(tmdb: TmdbAccess) {
         OutlinedTextField(
             key, { key = it }, label = { Text("Your TMDB API key or read token") }, singleLine = true,
             placeholder = { if (source == TmdbKeySource.Saved) Text("Saved; type to replace") },
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().textEntry(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Button(onClick = { save(key) }, enabled = key.isNotBlank()) { Text("Save key") }

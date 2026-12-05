@@ -61,6 +61,7 @@ import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -135,7 +136,7 @@ private fun CatalogSearchPage(services: AppServices, streaming: StreamingService
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submitted = query.trim() }),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s).focusRequester(focus),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s).focusRequester(focus).textEntry(),
             )
         }
         when (results) {

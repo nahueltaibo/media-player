@@ -45,6 +45,7 @@ import ca.taibo.mediaplayer.music.DiscoveryTotal
 import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -88,7 +89,7 @@ fun DiagnosticsPage(services: AppServices, navigator: Navigator, padding: Paddin
                     onValueChange = { link = it },
                     label = { Text("Paste a magnet") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().textEntry(),
                 )
                 Button(
                     enabled = link.isNotBlank() && !opening,

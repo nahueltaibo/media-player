@@ -36,3 +36,12 @@ Issues labeled `ai` go to Claude through [ai-issue.yml](.github/workflows/ai-iss
 - [ai-setup](.github/actions/ai-setup/action.yml) installs the toolchain for its build and fix jobs. When CI's toolchain changes (Java, NDK, Rust, FFmpeg cache), change it there too.
 - QA drives the Poco F1 on homelab-p1 through the `ADB_SERVER_SOCKET` and `ANDROID_SERIAL` repo variables, and screenshots the desktop app under Xvfb.
 - Service keys (`TMDB_API_KEY`, `OPENSUBTITLES_API_KEY`) come from repo secrets in CI. Pipeline sessions get them from `~/.config/issue-dispatcher/keys/media-player.env` on homelab-p1 ([homelab bootstrap §11d](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#11d-issue-dispatcher)). A missing key turns its feature off, so QA can't check it.
+
+## Demo video in every PR
+
+Every PR links a short narrated video of the features it changes. QA makes it while testing:
+
+1. Record the screen on the device while you test (ffmpeg `gdigrab` on Windows, `x11grab` under Xvfb, `adb shell screenrecord` on Android). Computer-use screenshots never reach disk, so record on the device itself.
+2. Cut the moments that show the change and write a `storyboard.json` with one spoken line each.
+3. Build it with [tools/demo-video](tools/demo-video/README.md): Kokoro narration, captions and a player page.
+4. Publish it as a Claude artifact (or, without artifact tools, as an asset on the `qa-demos` prerelease) and put `**Demo:** [PR <n> demo video](<link>)` near the top of the PR body. Videos never go in the git tree.

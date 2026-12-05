@@ -318,6 +318,22 @@ class TmdbAccessTest {
     }
 
     @Test
+    fun theEnvironmentKeyComesBeforeTheBuiltInOneAndASavedKeyBeatsBoth() {
+        assertEquals("env", fallbackTmdbKey(" env ", "built-in"))
+        assertEquals("built-in", fallbackTmdbKey(null, "built-in"))
+        assertEquals("built-in", fallbackTmdbKey("  ", "built-in"))
+        assertEquals("", fallbackTmdbKey(null, ""))
+
+        val secrets = MemorySecrets()
+        val tmdb = access(secrets, fallbackTmdbKey("env", ""))
+        assertEquals(TmdbKeySource.BuiltIn, tmdb.source())
+        tmdb.catalog()
+        tmdb.save("mine")
+        assertEquals(TmdbKeySource.Saved, tmdb.source())
+        assertEquals(listOf("env", "mine"), opened)
+    }
+
+    @Test
     fun noKeyOrABadOneOpensNothing() {
         assertEquals(TmdbKeySource.None, access(MemorySecrets(), "").source())
         assertNull(access(MemorySecrets(), " ").catalog())

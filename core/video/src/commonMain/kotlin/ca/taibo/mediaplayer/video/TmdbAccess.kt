@@ -12,6 +12,14 @@ import kotlin.jvm.Synchronized
 enum class TmdbKeySource { Saved, BuiltIn, None }
 
 /**
+ * The key to use when none is saved in Settings: [fromEnvironment] (the `TMDB_API_KEY`
+ * environment variable, read when the app starts) when set, else the one built into the app.
+ * Lets a desktop install find its key again after a reinstall without typing it.
+ */
+fun fallbackTmdbKey(fromEnvironment: String?, builtIn: String): String =
+    fromEnvironment?.trim()?.ifEmpty { null } ?: builtIn.trim()
+
+/**
  * The TMDB catalog, opened with the key typed in Settings, else the one built into the app.
  * A saved key lives in [secrets]. Without either, videos keep their file names and frames.
  */

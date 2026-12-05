@@ -173,16 +173,18 @@ private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = wh
 private suspend fun pickTextFile(): String? = withContext(Dispatchers.Main) {
     val chooser = JFileChooser()
     if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
-    val file = chooser.selectedFile
+    val file = chooser.selectedFile ?: return@withContext null
     withContext(Dispatchers.IO) { file.takeIf { it.length() <= MAX_TEXT_FILE }?.readText() }
 }
 
 private const val MAX_TEXT_FILE = 64 * 1024L
 
-// Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires.
+// Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires. Open with
+// no folder selected, as after going into the folder wanted, picks the folder the chooser shows.
 private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {
     val chooser = JFileChooser().apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY }
-    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile.absolutePath else null
+    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
+    (chooser.selectedFile ?: chooser.currentDirectory)?.absolutePath
 }
 
 private val appIcon = BitmapPainter(

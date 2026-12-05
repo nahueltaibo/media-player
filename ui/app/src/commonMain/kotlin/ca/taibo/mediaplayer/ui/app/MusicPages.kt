@@ -56,6 +56,7 @@ import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.WindowClass
+import ca.taibo.mediaplayer.ui.design.textEntry
 
 /** The big title at the top of a tab's first page, with Settings beside it. */
 @Composable
@@ -310,7 +311,7 @@ private fun NewPlaylistDialog(services: AppServices, onDone: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text("New playlist") },
-        text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
+        text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.textEntry()) },
         confirmButton = {
             TextButton(enabled = name.isNotBlank(), onClick = {
                 services.actions.createPlaylist(name)

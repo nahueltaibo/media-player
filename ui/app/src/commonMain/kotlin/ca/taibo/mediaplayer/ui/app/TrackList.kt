@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.textEntry
 
 /** Play and Shuffle, side by side, at the top of every list of songs. */
 @Composable
@@ -176,7 +177,7 @@ fun AddToPlaylistDialog(tracks: List<Track>, services: AppServices, onDone: () -
                         )
                     }
                 }
-                OutlinedTextField(name, { name = it }, label = { Text("New playlist") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text("New playlist") }, singleLine = true, modifier = Modifier.textEntry())
             }
         },
         confirmButton = {

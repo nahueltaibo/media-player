@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -59,6 +60,7 @@ import ca.taibo.mediaplayer.desktop.video.VideoKeys
 import ca.taibo.mediaplayer.desktop.video.VideoSurface
 import ca.taibo.mediaplayer.desktop.video.WindowFullscreen
 import ca.taibo.mediaplayer.ui.app.VideoUi
+import ca.taibo.mediaplayer.ui.design.TextEntry
 import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
 import ca.taibo.mediaplayer.video.sampleFile
@@ -157,7 +159,7 @@ fun main() {
             title = "Media Player",
             icon = appIcon,
             state = window,
-            onPreviewKeyEvent = videoKeys::handle,
+            onPreviewKeyEvent = { videoKeys.handle(it) || spaceKey(it, services.player) },
             onKeyEvent = { mediaKey(it, services.player) },
         ) {
             LaunchedEffect(Unit) {
@@ -185,14 +187,24 @@ fun main() {
 }
 
 /**
- * The music keys Windows players share: Space plays or pauses, Ctrl+Right and Ctrl+Left skip, and
- * a keyboard's media keys work too. Only keys nothing on screen took get here, so typing in a
- * search box is never a play or pause.
+ * Space plays or pauses before anything on screen sees it, as in Spotify, so a button the mouse
+ * clicked earlier (Settings, say) doesn't take it and reopen. Typing in a text field keeps it.
+ */
+private fun spaceKey(event: KeyEvent, player: Player): Boolean {
+    if (event.key != Key.Spacebar || event.isCtrlPressed || event.isAltPressed || TextEntry.active) return false
+    if (event.type == KeyEventType.KeyDown) player.playPause()
+    return true
+}
+
+/**
+ * The music keys Windows players share: Ctrl+Right and Ctrl+Left skip, and a keyboard's media keys
+ * work too (Space is [spaceKey]). Only keys nothing on screen took get here, so typing in a search
+ * box never skips.
  */
 private fun mediaKey(event: KeyEvent, player: Player): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     when {
-        event.key == Key.MediaPlayPause || (event.key == Key.Spacebar && !event.isCtrlPressed) -> player.playPause()
+        event.key == Key.MediaPlayPause -> player.playPause()
         event.key == Key.MediaNext || (event.isCtrlPressed && event.key == Key.DirectionRight) -> player.next()
         event.key == Key.MediaPrevious || (event.isCtrlPressed && event.key == Key.DirectionLeft) -> player.previous()
         else -> return false

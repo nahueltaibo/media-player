@@ -57,6 +57,7 @@ import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -226,7 +227,7 @@ private fun BookSearchBox(query: String, catalogOn: Boolean, onChange: (String) 
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s).textEntry(),
     )
 }
 

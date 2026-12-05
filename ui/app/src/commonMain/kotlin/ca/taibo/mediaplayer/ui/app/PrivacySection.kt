@@ -36,6 +36,7 @@ import ca.taibo.mediaplayer.streaming.PrivacyKind
 import ca.taibo.mediaplayer.streaming.SavedPrivacy
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
@@ -103,16 +104,16 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
     when (kind) {
         PrivacyKind.Direct -> Text("No VPN or proxy. A VPN app on the device still applies.", style = AppTheme.type.caption, color = c.muted)
         PrivacyKind.Socks5 -> {
-            OutlinedTextField(host, { host = it }, label = { Text("Proxy host") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(host, { host = it }, label = { Text("Proxy host") }, singleLine = true, modifier = Modifier.fillMaxWidth().textEntry())
             OutlinedTextField(
                 port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth().textEntry(),
             )
-            OutlinedTextField(username, { username = it }, label = { Text("Username (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(username, { username = it }, label = { Text("Username (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().textEntry())
             OutlinedTextField(
                 password, { password = it }, label = { Text("Password") }, singleLine = true,
                 placeholder = { if (saved?.hasPassword == true) Text("Saved; type to replace") },
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().textEntry(),
             )
         }
         PrivacyKind.WireGuard -> {
@@ -125,7 +126,7 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
             OutlinedTextField(
                 wireGuard, { wireGuard = it }, label = { Text("Or paste it here") }, minLines = 3, maxLines = 6,
                 placeholder = { if (saved?.hasWireGuard == true) Text("A configuration is saved") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().textEntry(),
             )
         }
     }

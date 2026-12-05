@@ -191,6 +191,7 @@ jobs:
         env:
           BUILD_NUMBER: ${{ github.run_number }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
         run: ./gradlew :desktopApp:packageMsi
 
       # jpackage, WiX and a crashed JVM write their errors to files, not to Gradle's output.

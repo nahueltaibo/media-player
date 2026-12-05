@@ -42,8 +42,15 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "MediaPlayer"
-            packageVersion = "0.2.0"
-            windows.iconFile.set(project.file("icons/MediaPlayer.ico"))
+            // CI passes the run number, as the APK's versionName does, so every MSI upgrades the last one.
+            packageVersion = "0.2.${System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0}"
+            windows {
+                iconFile.set(project.file("icons/MediaPlayer.ico"))
+                // Fixed, so Windows treats each new MSI as an upgrade of the installed one, not a second app.
+                upgradeUuid = "2db2b4ed-581d-472c-aefa-7429276d687d"
+                menu = true
+                shortcut = true
+            }
             linux.iconFile.set(project.file("icons/MediaPlayer.png"))
         }
     }

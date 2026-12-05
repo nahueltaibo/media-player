@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
@@ -51,6 +52,8 @@ import ca.taibo.mediaplayer.engine.CatalogArtist
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.music.AlbumAvailability
+import ca.taibo.mediaplayer.music.CatalogMark
+import ca.taibo.mediaplayer.music.CatalogMarks
 import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.music.TrackAvailability
 import ca.taibo.mediaplayer.music.saveCatalogAlbum
@@ -91,15 +94,15 @@ internal fun <T> load(key: Any, block: suspend () -> T): Load<T> {
 fun CatalogPage(route: Route, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val streaming = services.streaming ?: return
     when (route) {
-        Route.CatalogSearch -> CatalogSearchPage(streaming, navigator, padding)
-        is Route.CatalogArtist -> CatalogArtistPage(route, streaming, navigator, padding)
+        Route.CatalogSearch -> CatalogSearchPage(services, streaming, navigator, padding)
+        is Route.CatalogArtist -> CatalogArtistPage(route, services, streaming, navigator, padding)
         is Route.CatalogAlbum -> CatalogAlbumPage(route, services, streaming, navigator, padding)
         else -> Unit
     }
 }
 
 @Composable
-private fun CatalogSearchPage(streaming: StreamingServices, navigator: Navigator, padding: PaddingValues) {
+private fun CatalogSearchPage(services: AppServices, streaming: StreamingServices, navigator: Navigator, padding: PaddingValues) {
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     // Searches a moment after typing stops: the catalog allows one request a second.
@@ -107,7 +110,15 @@ private fun CatalogSearchPage(streaming: StreamingServices, navigator: Navigator
         delay(600)
         submitted = query.trim()
     }
-    val results = if (submitted.length >= 2) load(submitted) { streaming.catalog.searchArtists(submitted) } else null
+    // Each artist with what the library knows of them, found without asking the network again.
+    val results = if (submitted.length >= 2) {
+        load(submitted) {
+            val artists = streaming.catalog.searchArtists(submitted)
+            artists to CatalogMarks(services.library).artists(artists)
+        }
+    } else {
+        null
+    }
     // Leaving the page frees the queue for the artist or album page that comes next.
     DisposableEffect(Unit) { onDispose { streaming.catalog.cancelSearch() } }
     LazyColumn(contentPadding = padding) {
@@ -132,15 +143,16 @@ private fun CatalogSearchPage(streaming: StreamingServices, navigator: Navigator
             Load.Loading -> item { Spinner() }
             is Load.Failed -> item { Message(results.message) }
             is Load.Done -> {
-                if (results.value.isEmpty()) item { Message("No artist by that name.") }
-                items(results.value, key = { it.id }) { ArtistRow(it, navigator) }
+                val (artists, marks) = results.value
+                if (artists.isEmpty()) item { Message("No artist by that name.") }
+                items(artists, key = { it.id }) { ArtistRow(it, marks[it.id], navigator) }
             }
         }
     }
 }
 
 @Composable
-private fun ArtistRow(artist: CatalogArtist, navigator: Navigator) {
+private fun ArtistRow(artist: CatalogArtist, mark: CatalogMark?, navigator: Navigator) {
     val c = AppTheme.colors
     Column(
         Modifier.fillMaxWidth()
@@ -150,12 +162,26 @@ private fun ArtistRow(artist: CatalogArtist, navigator: Navigator) {
         Text(artist.name, style = AppTheme.type.title, color = c.text)
         val detail = listOfNotNull(artist.disambiguation, artist.country).joinToString(" · ")
         if (detail.isNotEmpty()) Text(detail, style = AppTheme.type.caption, color = c.muted)
+        if (mark == CatalogMark.InLibrary) Text(IN_LIBRARY, style = AppTheme.type.caption, color = c.accentInk)
     }
 }
 
 @Composable
-private fun CatalogArtistPage(route: Route.CatalogArtist, streaming: StreamingServices, navigator: Navigator, padding: PaddingValues) {
+private fun CatalogArtistPage(
+    route: Route.CatalogArtist,
+    services: AppServices,
+    streaming: StreamingServices,
+    navigator: Navigator,
+    padding: PaddingValues,
+) {
     val albums = load(route.id) { streaming.catalog.artistAlbums(route.id) }
+    // Re-read as sources change, so an album found or downloaded meanwhile updates its mark.
+    val changes by remember { services.library.sourcesChanged() }.collectAsState(0L)
+    var marks by remember(route) { mutableStateOf(emptyMap<String, CatalogMark>()) }
+    LaunchedEffect(albums, changes) {
+        val list = (albums as? Load.Done)?.value ?: return@LaunchedEffect
+        marks = withContext(Dispatchers.IO) { CatalogMarks(services.library).albums(route.name, list) }
+    }
     LazyVerticalGrid(
         GridCells.Adaptive(150.dp),
         contentPadding = PaddingValues(
@@ -169,20 +195,29 @@ private fun CatalogArtistPage(route: Route.CatalogArtist, streaming: StreamingSe
         when (albums) {
             Load.Loading -> item(span = { GridItemSpan(maxLineSpan) }) { Spinner() }
             is Load.Failed -> item(span = { GridItemSpan(maxLineSpan) }) { Message(albums.message) }
-            is Load.Done -> items(albums.value, key = { it.id }) { album -> AlbumCard(album, navigator) }
+            is Load.Done -> items(albums.value, key = { it.id }) { album -> AlbumCard(album, marks[album.id], navigator) }
         }
     }
 }
 
 @Composable
-private fun AlbumCard(album: CatalogAlbum, navigator: Navigator) {
-    val subtitle = listOfNotNull(album.year?.toString(), album.kind.takeIf { it != "Album" }).joinToString(" · ")
+private fun AlbumCard(album: CatalogAlbum, mark: CatalogMark?, navigator: Navigator) {
+    val label = when (mark) {
+        CatalogMark.InLibrary -> IN_LIBRARY
+        CatalogMark.NotFound -> "Not found last time"
+        null -> null
+    }
+    val subtitle = listOfNotNull(album.year?.toString(), album.kind.takeIf { it != "Album" }, label).joinToString(" · ")
+    // Still tappable: its page offers Retry, and the search runs again once the miss ages.
     MediaCard(
         album.title, subtitle.ifEmpty { null }, CardStyle.Square,
         onClick = { navigator.open(Route.CatalogAlbum(album.id, album.title)) },
         artwork = artworkOrNull(album.coverUrl),
+        modifier = if (mark == CatalogMark.NotFound) Modifier.alpha(0.45f) else Modifier,
     )
 }
+
+private const val IN_LIBRARY = "In your library"
 
 @Composable
 private fun CatalogAlbumPage(

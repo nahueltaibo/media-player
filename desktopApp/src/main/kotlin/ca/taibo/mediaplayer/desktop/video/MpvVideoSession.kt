@@ -1,10 +1,22 @@
 package ca.taibo.mediaplayer.desktop.video
 
+import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.cast.CastSession
 import ca.taibo.mediaplayer.cast.Casting
+import ca.taibo.mediaplayer.cast.ReceiverTrack
+import ca.taibo.mediaplayer.cast.RemoteMedia
+import ca.taibo.mediaplayer.cast.RemoteVideoController
+import ca.taibo.mediaplayer.cast.RemoteVideoState
+import ca.taibo.mediaplayer.cast.SubtitleSource
+import ca.taibo.mediaplayer.cast.TrackMap
+import ca.taibo.mediaplayer.cast.VideoCast
+import ca.taibo.mediaplayer.cast.VideoCastListener
+import ca.taibo.mediaplayer.cast.VideoMeta
 import ca.taibo.mediaplayer.db.MediaLibrary
+import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
+import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
@@ -83,6 +95,22 @@ class MpvVideoSession(
 
     private class Added(val language: String?, val forced: Boolean, val preferred: Boolean)
 
+    // Casting. [castGen] voids callbacks from a cast since replaced or dropped.
+    private var castGen = 0
+    private var castDevice: CastDevice? = null
+    private var onDevice = false
+    private var remote: RemoteVideoController? = null
+    private var castMedia: RemoteMedia? = null
+    private var receiverTracks: List<ReceiverTrack> = emptyList()
+    private var trackMap: TrackMap? = null
+    private var lastRemote: RemoteVideoState? = null
+
+    // The tracks picked while casting: a subtitle file's id or a track option's id.
+    private var castText: String? = null
+    private var castAudio: String? = null
+    private var notice: String? = null
+    private var noticeJob: Job? = null
+
     // The saved pick, applied by language as tracks arrive, until the user picks for themselves.
     private var preference = TrackPreference()
     private var autoAudio = true
@@ -93,6 +121,16 @@ class MpvVideoSession(
         subtitleJob?.cancel()
         requested = item
         playJob = scope.launch {
+            // Finding a torrent's stream can take a while: the screen shows the new video loading
+            // at once. The last spot of the one playing goes out first, so it is the one saved.
+            if (this@MpvVideoSession.item != item) {
+                refresh()
+                ticker?.cancel()
+                if (!onDevice) core?.command("stop")
+                this@MpvVideoSession.item = null
+                loaded = false
+                _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, buffering = true, castingTo = _state.value.castingTo)
+            }
             stopMusic()
             streamed = emptyList()
             preference = TrackPreference()
@@ -108,6 +146,7 @@ class MpvVideoSession(
             sidecars = subtitles
             val mpv = core() ?: return@launch
             if (file == null) {
+                dropCast(endDevice = true)
                 mpv.command("stop")
                 _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
                 return@launch
@@ -115,9 +154,21 @@ class MpvVideoSession(
             mpv.set("start", if (startMs > 0) "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
             mpv.set("speed", "1")
             mpv.set("pause", "no")
+            // A video opened while casting, such as the next episode, goes to the same device.
+            val device = castDevice
+            if (device != null) mpv.set("pause", "yes")
             val code = mpv.command("loadfile", file, "replace")
             if (code < 0) error = "This video can't play here (${mpv.errorText(code)})."
             _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, buffering = error == null, error = error)
+            if (device != null) {
+                // The old video's controller is gone: late subtitles wait for the new one.
+                remote = null
+                castText = null
+                castAudio = null
+                lastRemote = RemoteVideoState(startMs, item.durationMs, playing = true, buffering = true, ended = false)
+                if (onDevice) publishCast()
+                startCast(device, startMs, play = true)
+            }
             subtitleJob = scope.launch {
                 torrentSubtitles(item.id).catch { e -> log("Torrent subtitles failed: $e") }.collect { addStreamed(item, it) }
             }
@@ -176,6 +227,8 @@ class MpvVideoSession(
         if (requested != item || this.item != item) return
         streamed = subtitles
         addSubtitles()
+        // A device that takes subtitles as it plays gets them now; others with the next cast.
+        if (onDevice) remote?.updateSubtitles(castSubtitles())
         autoSelect()
         refresh()
     }
@@ -236,7 +289,9 @@ class MpvVideoSession(
     }
 
     override fun playPause() = withCore { mpv ->
-        if (mpv.flag("eof-reached")) {
+        if (onDevice) {
+            remote?.playPause()
+        } else if (mpv.flag("eof-reached")) {
             // Ended: from the start again rather than sit at its end.
             mpv.command("seek", "0", "absolute")
             mpv.set("pause", "no")
@@ -245,19 +300,27 @@ class MpvVideoSession(
         }
     }
 
-    override fun pause() = withCore { it.set("pause", "yes") }
+    override fun pause() = withCore { if (onDevice) remote?.pause() else it.set("pause", "yes") }
 
     override fun seekTo(positionMs: Long) = withCore { mpv ->
         val duration = mpv.double("duration")?.let { (it * 1000).toLong() }
         val to = positionMs.coerceIn(0, duration ?: Long.MAX_VALUE)
+        if (onDevice) {
+            remote?.seekTo(to)
+            lastRemote = lastRemote?.copy(positionMs = to, ended = false)
+            publishCast()
+            return@withCore
+        }
         mpv.command("seek", "%.3f".format(java.util.Locale.ROOT, to / 1000.0), "absolute")
         // The screen shows the new spot at once; mpv reports it once it gets there.
         _state.value = _state.value.copy(positionMs = to, ended = false)
     }
 
-    override fun setSpeed(speed: Float) = withCore { it.set("speed", speed.toString()) }
+    // Devices play at their own speed.
+    override fun setSpeed(speed: Float) = withCore { if (!onDevice) it.set("speed", speed.toString()) }
 
     override fun selectAudio(id: String) = withCore { mpv ->
+        if (onDevice) return@withCore castSelect(audio = id)
         val tracks = mpv.tracks()
         mpv.set("aid", trackId(id))
         val language = options(tracks, "audio").firstOrNull { it.id == id }?.language
@@ -270,6 +333,7 @@ class MpvVideoSession(
     }
 
     override fun selectSubtitle(id: String?) = withCore { mpv ->
+        if (onDevice) return@withCore castSelect(text = id ?: "")
         autoText = false
         if (id == null) {
             mpv.set("sid", "no")
@@ -305,6 +369,11 @@ class MpvVideoSession(
             preference = preference.copy(subtitle = language, subtitlesOff = false, subtitleWhenForeign = false)
             savePick { pickedSubtitle(it, language) }
         }
+        if (onDevice) {
+            castText = path
+            remote?.updateSubtitles(castSubtitles(), show = path)
+            publishCast()
+        }
         refresh()
         true
     }
@@ -314,8 +383,10 @@ class MpvVideoSession(
         subtitleJob?.cancel()
         requested = null
         scope.launch {
-            // The last position goes out first, so it is the one saved.
+            // The last position goes out first, so it is the one saved; while casting, the device's.
             refresh()
+            // Leaving the video ends its cast.
+            dropCast(endDevice = true)
             ticker?.cancel()
             core?.command("stop")
             core?.renderer?.clear()
@@ -359,6 +430,8 @@ class MpvVideoSession(
     }
 
     private fun refresh() {
+        // While a device plays, the paused player here must not overwrite what it mirrors.
+        if (onDevice) return publishCast()
         val mpv = core ?: return
         val item = item ?: return
         val tracks = if (loaded) mpv.tracks() else emptyList()
@@ -377,7 +450,238 @@ class MpvVideoSession(
             speed = mpv.double("speed")?.toFloat() ?: 1f,
             audioTracks = options(tracks, "audio"),
             subtitleTracks = options(tracks, "sub"),
+            notice = notice,
         )
+    }
+
+    /**
+     * Plays the open video on [device] from where it is, with the shown subtitle. Until the
+     * device takes it, it plays on here; if the device can't, it stays here with a notice.
+     */
+    fun castTo(device: CastDevice) {
+        scope.launch {
+            val mpv = core ?: return@launch
+            if (item == null || !loaded) return@launch
+            val here = !onDevice
+            if (here) {
+                val tracks = mpv.tracks()
+                castText = shownTextKey(tracks)
+                castAudio = options(tracks, "audio").firstOrNull { it.selected }?.id
+            }
+            val position = if (here) mpv.double("time-pos")?.let { (it * 1000).toLong() } ?: 0 else _state.value.positionMs
+            val playing = if (here) !mpv.flag("pause") else _state.value.playing
+            startCast(device, position, playing)
+        }
+    }
+
+    private fun startCast(device: CastDevice, startMs: Long, play: Boolean) {
+        val cast = casting ?: return
+        val item = item ?: return
+        val gen = ++castGen
+        castDevice = device
+        val subtitles = castSubtitles()
+        val shown = castText?.takeIf { key -> subtitles.any { it.id == key } }
+        cast.castVideo(device, VideoCast(item.id, videoMeta(item), subtitles, startMs, play, shown, listener(gen)))
+    }
+
+    private fun listener(gen: Int) = object : VideoCastListener {
+        override fun onStarted(controller: RemoteVideoController, media: RemoteMedia) = onLane(gen) { castStarted(controller, media) }
+
+        override fun onState(state: RemoteVideoState) = onLane(gen) {
+            lastRemote = state
+            if (onDevice) publishCast()
+        }
+
+        override fun onTracks(tracks: List<ReceiverTrack>) = onLane(gen) {
+            receiverTracks = tracks
+            remap()
+            applyCastTracks()
+        }
+
+        override fun onMedia(media: RemoteMedia) = onLane(gen) {
+            castMedia = media
+            remap()
+        }
+
+        override fun onReturned(positionMs: Long, playing: Boolean, message: String?) = onLane(gen) { castReturned(positionMs, playing, message) }
+    }
+
+    // Casting calls back on its own threads; the session's state lives on the lane.
+    private fun onLane(gen: Int, block: () -> Unit) {
+        scope.launch { if (gen == castGen) block() }
+    }
+
+    private fun castStarted(controller: RemoteVideoController, media: RemoteMedia) {
+        val mpv = core ?: return
+        remote = controller
+        castMedia = media
+        receiverTracks = emptyList()
+        // Set first, so the state mirrors the device from here on.
+        onDevice = true
+        mpv.set("pause", "yes")
+        if (lastRemote == null) {
+            lastRemote = RemoteVideoState(_state.value.positionMs, _state.value.durationMs, _state.value.playing, buffering = true, ended = false)
+        }
+        remap()
+        publishCast()
+    }
+
+    private fun castReturned(positionMs: Long, playing: Boolean, message: String?) {
+        val wasOnDevice = onDevice
+        val text = castText
+        val audio = castAudio
+        resetCast()
+        message?.let { showNotice("$it. Playing on this computer.") }
+        val mpv = core ?: return
+        if (wasOnDevice && item != null) {
+            // The player here picks up where the device was, with the tracks picked there.
+            mpv.command("seek", "%.3f".format(java.util.Locale.ROOT, positionMs / 1000.0), "absolute")
+            audio?.let { mpv.set("aid", trackId(it)) }
+            if (text == null) {
+                mpv.set("sid", "no")
+            } else {
+                val track = mpv.tracks().firstOrNull { it.type == "sub" && (it.externalFile?.let(::fileKey) == text || "sub:${it.id}" == text) }
+                track?.let { mpv.set("sid", it.id.toString()) }
+            }
+            mpv.set("pause", if (playing) "no" else "yes")
+        }
+        refresh()
+    }
+
+    /** Forgets the cast; with [endDevice], stops the video on the device as well. */
+    private fun dropCast(endDevice: Boolean) {
+        if (castDevice == null && !onDevice) return
+        castGen++
+        if (endDevice) casting?.endVideo()
+        resetCast()
+    }
+
+    private fun resetCast() {
+        castDevice = null
+        onDevice = false
+        remote = null
+        castMedia = null
+        receiverTracks = emptyList()
+        trackMap = null
+        lastRemote = null
+        castText = null
+        castAudio = null
+    }
+
+    private fun showNotice(text: String) {
+        notice = text
+        noticeJob?.cancel()
+        noticeJob = scope.launch {
+            delay(NOTICE_MS)
+            notice = null
+            refresh()
+        }
+        refresh()
+    }
+
+    /** The state while the device plays: its position and play state, the tracks as the map has them. */
+    private fun publishCast() {
+        // Between videos, while the next one finds its stream, the screen keeps its loading state.
+        if (item == null) return
+        val remote = lastRemote ?: return
+        val name = castDevice?.name ?: return
+        val map = trackMap
+        _state.value = VideoState(
+            item = item,
+            playing = remote.playing,
+            positionMs = remote.positionMs,
+            durationMs = remote.durationMs ?: _state.value.durationMs ?: item?.durationMs,
+            buffering = remote.buffering,
+            ended = remote.ended,
+            audioTracks = map?.audio.orEmpty().map { e ->
+                e.option.copy(selected = e.key == castAudio, note = if (e.receiverId == null) "$name plays its default audio" else null)
+            },
+            subtitleTracks = map?.text.orEmpty().map { e ->
+                e.option.copy(selected = e.key == castText, note = if (e.receiverId == null) "This subtitle can't be shown on $name" else null)
+            },
+            castingTo = name,
+            notice = notice,
+        )
+    }
+
+    private fun remap() {
+        val media = castMedia ?: return
+        val tracks = core?.tracks().orEmpty()
+        trackMap = TrackMap.build(options(tracks, "audio"), textOptionsWithFiles(tracks), media.subtitles, receiverTracks)
+        if (onDevice) publishCast()
+    }
+
+    // Shows on the device the tracks picked here, now that it lists its own.
+    private fun applyCastTracks() {
+        val map = trackMap ?: return
+        val text = map.text(castText)?.receiverId
+        val audio = map.audio(castAudio)?.receiverId
+        if (text != null || audio != null) remote?.selectTracks(text, audio)
+    }
+
+    /** Picks a track on the device, or says why it can't; [text] is "" for no subtitle. */
+    private fun castSelect(text: String? = null, audio: String? = null) {
+        val map = trackMap ?: return
+        val name = castDevice?.name ?: return
+        if (audio != null) {
+            val entry = map.audio(audio) ?: return
+            if (entry.receiverId == null) return showNotice("$name plays the video's default audio track.")
+            castAudio = entry.key
+            entry.option.language?.let { language ->
+                preference = preference.copy(audio = language)
+                savePick { pickedAudio(it, language) }
+            }
+        }
+        if (text != null) {
+            val entry = map.text(text.ifEmpty { null })
+            if (text.isNotEmpty() && entry?.receiverId == null) return showNotice("This subtitle can't be shown on $name.")
+            castText = entry?.key
+            autoText = false
+            val language = entry?.option?.language
+            if (entry == null) {
+                preference = preference.copy(subtitle = null, subtitlesOff = true, subtitleWhenForeign = false)
+                savePick { pickedSubtitlesOff(it) }
+            } else if (language != null) {
+                preference = preference.copy(subtitle = language, subtitlesOff = false, subtitleWhenForeign = false)
+                savePick { pickedSubtitle(it, language) }
+            }
+        }
+        remote?.selectTracks(map.text(castText)?.receiverId, map.audio(castAudio)?.receiverId)
+        publishCast()
+    }
+
+    /** The subtitle files a device can be given: sidecars and downloaded ones, then the torrent's. */
+    private fun castSubtitles(): List<SubtitleSource> =
+        sidecars.map { s ->
+            SubtitleSource(s.path, s.path, s.language, if (s.online) "Online" else "File", s.path.lowercase().endsWith(".vtt"))
+        } + streamed.map { s -> SubtitleSource(s.id, s.url, s.language, s.label, s.vtt, loopback = true) }
+
+    // The id a cast knows a subtitle file by, from the path or URL mpv was given.
+    private fun fileKey(file: String): String = streamed.firstOrNull { it.url == file }?.id ?: file
+
+    /** The subtitle options, each with the id of the file it was read from, or null when in the video. */
+    private fun textOptionsWithFiles(tracks: List<MpvTrack>): List<Pair<MediaTrackOption, String?>> {
+        val files = tracks.filter { it.type == "sub" }.associate { "sub:${it.id}" to it.externalFile?.let(::fileKey) }
+        return options(tracks, "sub").map { it to files[it.id] }
+    }
+
+    // The shown subtitle as a cast keeps it: its file's id, else its option's id.
+    private fun shownTextKey(tracks: List<MpvTrack>): String? {
+        val shown = textOptionsWithFiles(tracks).firstOrNull { it.first.selected } ?: return null
+        return shown.second ?: shown.first.id
+    }
+
+    private fun videoMeta(item: Playable): VideoMeta {
+        // Only web artwork: a device can't read this computer's files.
+        fun web(vararg urls: String?) = urls.firstOrNull { it != null && it.startsWith("http") }
+        return when (item) {
+            is Movie -> VideoMeta(item.title, item.durationMs, web(item.backdropUrl, item.posterUrl, item.artworkUrl), item.year)
+            is Episode -> VideoMeta(
+                item.title, item.durationMs, web(item.backdropUrl, item.artworkUrl),
+                seriesTitle = item.showTitle, season = item.seasonNumber, episode = item.episodeNumber,
+            )
+            else -> VideoMeta(item.title, item.durationMs, web(item.artworkUrl))
+        }
     }
 
     /** The video's own file, else its cached file or stream, and the subtitle files it can show. */
@@ -392,6 +696,7 @@ class MpvVideoSession(
     private companion object {
         const val TICK_MS = 250L
         const val HANDOFF_WAIT_MS = 3_000L
+        const val NOTICE_MS = 8_000L
     }
 }
 

@@ -8,7 +8,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -33,7 +33,7 @@ fun VideoSurface(session: MpvVideoSession, fullscreen: FullscreenControl, keys: 
         val image = frame?.image ?: return@Canvas
         // mpv renders at this size, letterboxed, so the image fills it as it is.
         if (image.isClosed) return@Canvas
-        drawIntoCanvas { it.nativeCanvas.drawImage(image, 0f, 0f) }
+        drawIntoCanvas { it.skiaCanvas.drawImage(image, 0f, 0f) }
     }
 }
 

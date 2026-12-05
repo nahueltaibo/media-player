@@ -108,6 +108,38 @@ class LibraryTreeTest {
     }
 
     @Test
+    fun playlistsWithNothingToPlayStayOutOfTheCar() = runBlocking {
+        assertEquals(emptyList<String>(), ids(tree.children("playlists")))
+        library.setLiked(missingTrack.id, true, 1)
+        val dead = library.createPlaylist("Dead", 1)
+        library.addToPlaylist(dead, listOf(missingTrack.id))
+        assertEquals(emptyList<String>(), ids(tree.children("playlists")))
+
+        library.setLiked(streamedTrack.id, true, 2)
+        val mix = library.createPlaylist("Mix", 1)
+        library.addToPlaylist(mix, listOf(missingTrack.id, cachedTrack.id))
+        assertEquals(listOf("liked", "playlist|$mix"), ids(tree.children("playlists")))
+
+        library.setStreams(false)
+        assertEquals(listOf("playlist|$mix"), ids(tree.children("playlists")))
+    }
+
+    @Test
+    fun anArtistsLooseSongsShowBesideTheirAlbums() = runBlocking {
+        val loner = Artist(MediaId("local:artist:loner"), "Fito Páez")
+        val single = Track(MediaId("local:track:fito"), "Mariposa Tecknicolor", loner.id, loner.title, null, null)
+        library.upsert(loner, 1)
+        library.upsert(single, 1)
+        library.addSource(single.id, StoredSource(MediaSource.UserFile("/music/fito.mp3"), 1, false, 1))
+        val node = "artist|${loner.id.value}"
+
+        assertEquals(listOf(trackNode(node, single)), ids(tree.children(node)))
+        assertEquals(listOf(single), queued(MediaItem.Builder().setMediaId(trackNode(node, single)).build()))
+        // Soda's songs all sit on its albums, so only the albums list.
+        assertEquals(setOf(albumNode(cached), albumNode(streamed)), ids(tree.children("artist|${soda.id.value}")).toSet())
+    }
+
+    @Test
     fun searchAndVoiceSearchFindOnlyWhatPlays() = runBlocking {
         assertEquals(listOf(trackNode("single", streamedTrack)), ids(tree.search("ligera")))
         assertTrue(tree.search("furia").isEmpty())

@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.key.Key
@@ -139,7 +140,12 @@ fun main() {
             AppServices(
                 core, Pickers(::pickFolder, folders::label, textFile = ::pickTextFile),
                 videoUi = video?.let { session ->
-                    VideoUi(surface = { VideoSurface(session, fullscreen, videoKeys) }, fullscreen = fullscreen)
+                    VideoUi(
+                        surface = { VideoSurface(session, fullscreen, videoKeys) },
+                        castTo = session::castTo,
+                        fullscreen = fullscreen,
+                        hiddenPointer = blankPointer,
+                    )
                 },
             )
         }
@@ -266,6 +272,13 @@ private suspend fun pickFolderSwing(): String? = withContext(Dispatchers.Main) {
     if (chooser.showOpenDialog(appWindow) != JFileChooser.APPROVE_OPTION) return@withContext null
     (chooser.selectedFile ?: chooser.currentDirectory)?.absolutePath
 }
+
+// A see-through cursor, to hide the pointer over a playing video.
+private val blankPointer = PointerIcon(
+    java.awt.Toolkit.getDefaultToolkit().createCustomCursor(
+        java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB), java.awt.Point(0, 0), "blank",
+    ),
+)
 
 private val appIcon = BitmapPainter(
     Image.makeFromEncoded(

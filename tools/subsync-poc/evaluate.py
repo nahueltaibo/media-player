@@ -49,9 +49,13 @@ def perturbed(cues, shift, scale, tmp: Path, name: str) -> str:
     return str(out)
 
 
-def run(data: Path, vads: list[str], partials: list[int], out: Path, limit_movies=None):
-    manifest = json.loads((data / "manifest.json").read_text(encoding="utf-8"))
-    movies = [m for m in manifest["movies"] if Path(m["video"]).exists()]
+def video_ok(v: str) -> bool:
+    return Path(v).exists() or ":" in v.split("/")[0] and not Path(v).drive  # ffmpeg URL (concat:, subfile,...)
+
+
+def run(data: Path, vads: list[str], partials: list[int], out: Path, limit_movies=None, manifest_name="manifest.json"):
+    manifest = json.loads((data / manifest_name).read_text(encoding="utf-8"))
+    movies = [m for m in manifest["movies"] if video_ok(m["video"])]
     if limit_movies:
         movies = [m for m in movies if m["slug"] in limit_movies]
     report = {"movies": []}
@@ -81,7 +85,7 @@ def run(data: Path, vads: list[str], partials: list[int], out: Path, limit_movie
                 print(f"    {r.subtitle[:50]:50} as-is {r.as_is:.3f} fixed {r.corr:.3f} off {r.offset:7.2f} "
                       f"x{r.scale:.5f} z {r.z:5.1f} {r.verdict} ({r.seconds}s)", flush=True)
             ok = [c for c in entry["candidates"] if "error" not in c and c["verdict"] != "no-match"]
-            official = [c for c in ok if c.get("source") == "official"]
+            official = [c for c in ok if c.get("source") in ("official", "blender", "embedded")]
             ref = (official or sorted(ok, key=lambda c: -c["corr"]) or [None])[0]
             if ref:
                 best_sub[m["slug"]] = ref
@@ -142,9 +146,10 @@ def main():
     p.add_argument("--partials", default="180,300,600")
     p.add_argument("--movies", help="comma-separated slugs")
     p.add_argument("--out", default="results.json")
+    p.add_argument("--manifest", default="manifest.json")
     a = p.parse_args()
     run(Path(a.data), a.vads.split(","), [int(x) for x in a.partials.split(",") if x],
-        Path(a.out), a.movies.split(",") if a.movies else None)
+        Path(a.out), a.movies.split(",") if a.movies else None, a.manifest)
 
 
 if __name__ == "__main__":

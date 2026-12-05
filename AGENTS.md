@@ -29,14 +29,6 @@ If `adb install -r` still fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` or `IN
 
 The Galaxy S5 runs SDK 23, below the app's `minSdk` 26, so it can't run the app.
 
-## AI issue pipeline
-
-Issues labeled `ai` go to Claude through [ai-issue.yml](.github/workflows/ai-issue.yml). How it routes: [ai-tools setup](https://github.com/nahueltaibo/ai-tools/blob/main/docs/setup.md).
-
-- [ai-setup](.github/actions/ai-setup/action.yml) installs the toolchain for its build and fix jobs. When CI's toolchain changes (Java, NDK, Rust, FFmpeg cache), change it there too.
-- QA drives the Poco F1 on homelab-p1 through the `ADB_SERVER_SOCKET` and `ANDROID_SERIAL` repo variables, and screenshots the desktop app under Xvfb.
-- Service keys (`TMDB_API_KEY`, `OPENSUBTITLES_API_KEY`) come from repo secrets in CI. Pipeline sessions get them from `~/.config/issue-dispatcher/keys/media-player.env` on homelab-p1 ([homelab bootstrap §11d](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#11d-issue-dispatcher)). A missing key turns its feature off, so QA can't check it.
-
 ## Demo video in every PR
 
 Every PR links a short narrated video of the features it changes. QA makes it while testing:

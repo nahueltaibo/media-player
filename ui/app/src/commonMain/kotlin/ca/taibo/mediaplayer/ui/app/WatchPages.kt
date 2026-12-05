@@ -66,7 +66,7 @@ import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.WindowClass
-import ca.taibo.mediaplayer.ui.design.itemClicks
+import ca.taibo.mediaplayer.ui.design.SelectMark
 import ca.taibo.mediaplayer.video.EpisodeEntry
 import ca.taibo.mediaplayer.video.LibraryVideoResolver
 import ca.taibo.mediaplayer.video.VideoAvailability
@@ -181,6 +181,8 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
     val rows = view.rows(seasonDetail)
     val title = show?.title ?: detail?.title.orEmpty()
     val year = show?.year ?: detail?.year
+    // Select all picks the season's episodes on this device.
+    SelectableItems(inSeason)
     LazyColumn(contentPadding = padding) {
         item { PageBar(title, navigator) { if (show != null) ItemMenuButton(show, services, navigator, onDeleted = navigator::back) } }
         item { Picture(show?.posterUrl ?: detail?.posterUrl, show?.let(::wideArtwork) ?: detail?.backdropUrl, show?.artworkUrl) }
@@ -362,16 +364,21 @@ private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgr
     val c = AppTheme.colors
     val availability = availabilityOf(target, rememberVideoResolver(services))
     val menu = rememberMenuState()
-    Row(
-        Modifier.fillMaxWidth().itemClicks(
+    // A right-click opens the menu at the pointer; ⋮ opens it under the button.
+    val pointerMenu = rememberMenuState()
+    val selected = LocalSelection.current.mark(episode.id)
+    Box { Row(
+        Modifier.fillMaxWidth().selectableClicks(
+            episode,
             onClick = { navigator.playVideo(episode, saved?.takeIf { !it.played }?.positionMs ?: 0) },
-            onMenu = menu::show,
-        ).padding(start = Space.screen, end = Space.xs, top = Space.s, bottom = Space.s),
+            onMenu = { at -> if (at == null) menu.show(null) else pointerMenu.show(at) },
+        ).selectedTint(selected).padding(start = Space.screen, end = Space.xs, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
             Artwork(row.stillUrl ?: wideArtwork(episode), Modifier.fillMaxSize(), fallback = episode.artworkUrl)
+            if (selected != null) SelectMark(selected, Modifier.align(Alignment.TopStart).padding(Space.xs))
             fractionOf(saved, episode.durationMs)?.let { fraction ->
                 LinearProgressIndicator(
                     progress = { fraction },
@@ -398,6 +405,7 @@ private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgr
             ItemMenu(episode, menu, services, navigator, played = saved?.played == true)
         }
     }
+    ItemMenu(episode, pointerMenu, services, navigator, played = saved?.played == true) }
 }
 
 /** An episode only TMDB has: a tap finds it a source and plays it, where streaming is set up. */

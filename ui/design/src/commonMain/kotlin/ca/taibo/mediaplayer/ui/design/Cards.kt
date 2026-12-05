@@ -10,17 +10,23 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -60,9 +66,17 @@ fun MediaCard(
     artwork: (@Composable () -> Unit)? = null,
     /** Opens the card's menu, on a long press or a right-click; see [itemClicks]. */
     onMenu: ((DpOffset?) -> Unit)? = null,
+    /** Picks the card while selecting; see [itemClicks]. */
+    onSelect: ((SelectGesture) -> Unit)? = null,
+    /** Whether the card is picked, while a selection is under way; null otherwise. */
+    selected: Boolean? = null,
 ) {
     val c = AppTheme.colors
-    val clicks = if (onMenu != null) Modifier.itemClicks(onClick, onMenu) else Modifier.clickable(onClick = onClick)
+    val clicks = if (onMenu != null) {
+        Modifier.itemClicks(onClick, onMenu, onSelect, selecting = selected != null)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Column(
         modifier.width(style.scaledWidth).clip(cardCorner).then(clicks),
         horizontalAlignment = if (style == CardStyle.Circle) Alignment.CenterHorizontally else Alignment.Start,
@@ -77,6 +91,7 @@ fun MediaCard(
                 Box(Modifier.matchParentSize().background(placeholderBrush(title, c)))
                 Text(title.trim().take(1).uppercase(), style = AppTheme.type.display, color = c.text.copy(alpha = 0.7f))
             }
+            if (selected != null) SelectMark(selected, Modifier.align(Alignment.TopEnd).padding(Space.xs))
         }
         Text(
             title,
@@ -89,6 +104,23 @@ fun MediaCard(
         if (subtitle != null) {
             Text(subtitle, style = AppTheme.type.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/**
+ * The check in a picked item's corner while selecting, and an empty ring on the rest, as photo
+ * galleries show them.
+ */
+@Composable
+fun SelectMark(selected: Boolean, modifier: Modifier = Modifier) {
+    val c = AppTheme.colors
+    Box(modifier.size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
+        Icon(
+            if (selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+            contentDescription = if (selected) "Selected" else "Not selected",
+            tint = if (selected) c.accent else Color.White,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.SelectMark
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.textEntry
 
@@ -82,9 +83,18 @@ fun TrackRow(
     val c = AppTheme.colors
     val playing by services.player.state.collectAsState()
     val isCurrent = playing.current?.item?.id == track.id
-    Row(
+    val menu = rememberMenuState()
+    // A right-click opens the menu at the pointer; ⋮ opens it under the button.
+    val pointerMenu = rememberMenuState()
+    val selected = LocalSelection.current.mark(track.id)
+    Box { Row(
         Modifier.fillMaxWidth()
-            .clickable(enabled = enabled) { services.player.playAll(context, start = context.indexOf(track).coerceAtLeast(0)) }
+            .selectableClicks(
+                track,
+                onClick = { if (enabled) services.player.playAll(context, start = context.indexOf(track).coerceAtLeast(0)) },
+                onMenu = { at -> if (at == null) menu.show(null) else pointerMenu.show(at) },
+            )
+            .selectedTint(selected)
             .padding(start = Space.screen, end = Space.xs, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -114,36 +124,41 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        TrackMenu(track, services, navigator)
+        if (selected != null) {
+            SelectMark(selected, Modifier.padding(Space.s))
+        } else {
+            Box {
+                IconButton(onClick = { menu.show(null) }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More for ${track.title}", tint = AppTheme.colors.muted)
+                }
+                TrackMenu(track, services, navigator, menu)
+            }
+        }
     }
+    TrackMenu(track, services, navigator, pointerMenu) }
 }
 
+/** A song's menu, anchored to its parent Box and opened through [menu]. */
 @Composable
-fun TrackMenu(track: Track, services: AppServices, navigator: Navigator) {
-    var open by remember { mutableStateOf(false) }
+internal fun TrackMenu(track: Track, services: AppServices, navigator: Navigator, menu: MenuState) {
     var choosingPlaylist by remember { mutableStateOf(false) }
     val liked by remember(track.id) { services.library.isLiked(track.id) }.collectAsState(false)
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "More for ${track.title}", tint = AppTheme.colors.muted)
+    DropdownMenu(expanded = menu.open, onDismissRequest = { menu.open = false }, offset = menu.offset) {
+        MenuItem("Play next", Icons.Filled.SkipNext) { menu.open = false; services.player.playNext(listOf(track)) }
+        MenuItem("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { menu.open = false; services.player.addToQueue(listOf(track)) }
+        MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { menu.open = false; choosingPlaylist = true }
+        MenuItem(if (liked) "Remove from Liked" else "Like", if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
+            menu.open = false
+            services.actions.setLiked(track.id, !liked)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            MenuItem("Play next", Icons.Filled.SkipNext) { open = false; services.player.playNext(listOf(track)) }
-            MenuItem("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { open = false; services.player.addToQueue(listOf(track)) }
-            MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { open = false; choosingPlaylist = true }
-            MenuItem(if (liked) "Remove from Liked" else "Like", if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
-                open = false
-                services.actions.setLiked(track.id, !liked)
-            }
-            val album = track.albumId
-            if (album != null) MenuItem("Go to album", Icons.Filled.Album) { open = false; navigator.open(Route.Album(album)) }
-            val artist = track.artistId
-            val name = track.artistName
-            if (artist != null && name != null) {
-                MenuItem("Go to artist", Icons.Filled.Person) { open = false; navigator.open(Route.Artist(artist, name)) }
-            }
-            DeleteEntries(track, open, services, close = { open = false })
+        val album = track.albumId
+        if (album != null) MenuItem("Go to album", Icons.Filled.Album) { menu.open = false; navigator.open(Route.Album(album)) }
+        val artist = track.artistId
+        val name = track.artistName
+        if (artist != null && name != null) {
+            MenuItem("Go to artist", Icons.Filled.Person) { menu.open = false; navigator.open(Route.Artist(artist, name)) }
         }
+        DeleteEntries(track, menu.open, services, close = { menu.open = false })
     }
     if (choosingPlaylist) AddToPlaylistDialog(listOf(track), services, onDone = { choosingPlaylist = false })
 }

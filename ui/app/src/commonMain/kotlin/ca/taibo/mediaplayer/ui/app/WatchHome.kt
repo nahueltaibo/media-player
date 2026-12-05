@@ -79,7 +79,7 @@ import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
-import ca.taibo.mediaplayer.ui.design.itemClicks
+import ca.taibo.mediaplayer.ui.design.SelectMark
 import ca.taibo.mediaplayer.ui.design.scaledWidth
 import ca.taibo.mediaplayer.ui.design.textEntry
 import ca.taibo.mediaplayer.video.WatchBrowse
@@ -151,6 +151,14 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         trending = withContext(Dispatchers.IO) { runCatching { browse.trending() }.getOrDefault(emptyList()) }
     }
 
+    // Select all and Shift+click run over the movies, then the shows, as the shelves list them.
+    SelectableItems(
+        remember(movies, shows, filter) {
+            val m: List<CatalogItem> = if (filter != WatchFilter.Shows) movies.orEmpty() else emptyList()
+            val sh: List<CatalogItem> = if (filter != WatchFilter.Movies) shows.orEmpty() else emptyList()
+            m + sh
+        },
+    )
     LazyColumn(contentPadding = padding) {
         item { ScreenHeader("Watch", onSettings) }
         item { SearchBox(query, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
@@ -313,15 +321,17 @@ private fun LazyListScope.videoShelf(
 /**
  * A 16:9 card with the item's frame, a progress bar when it is part watched and a check when
  * watched. Episodes and continue-watching items play; movies and shows open their page.
- * A long press or a right-click opens its menu.
+ * A right-click opens its menu; a long press, Ctrl+click or Shift+click selects it.
  */
 @Composable
 internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
     val style = CardStyle.Wide
     val menu = rememberMenuState()
+    val selected = LocalSelection.current.mark(item.id)
     Column(
-        Modifier.width(style.scaledWidth).clip(RoundedCornerShape(8.dp)).itemClicks(
+        Modifier.width(style.scaledWidth).clip(RoundedCornerShape(8.dp)).selectableClicks(
+            item,
             onClick = {
                 if (item is Episode || (item is Movie && saved != null && !saved.played && saved.positionMs > 0)) {
                     navigator.playVideo(item as Playable, saved?.takeIf { !it.played }?.positionMs ?: 0)
@@ -335,6 +345,7 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
         ItemMenu(item, menu, services, navigator, played = if (item is Playable) saved?.played == true else null)
         Box(Modifier.fillMaxWidth().aspectRatio(style.aspect).clip(RoundedCornerShape(8.dp))) {
             Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
+            if (selected != null) SelectMark(selected, Modifier.align(Alignment.TopStart).padding(Space.xs))
             if (saved?.played == true) {
                 Icon(
                     Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent,

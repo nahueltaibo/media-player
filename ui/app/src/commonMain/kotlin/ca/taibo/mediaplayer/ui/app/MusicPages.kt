@@ -137,6 +137,7 @@ private fun SongsPage(
 ) {
     val context = playable ?: tracks
     val canPlay = remember(context) { context.map { it.id }.toSet() }
+    SelectableItems(tracks)
     LazyColumn(contentPadding = padding) {
         item { PageBar(title, navigator, action) }
         item { status() }
@@ -149,10 +150,11 @@ private fun SongsPage(
     }
 }
 
-/** An album's card: a tap opens it, a long press or a right-click opens its menu. */
+/** An album's card: a tap opens it, a right-click opens its menu, a long press selects it. */
 @Composable
 internal fun AlbumCard(album: Album, subtitle: String?, services: AppServices, navigator: Navigator, modifier: Modifier = Modifier) {
     val menu = rememberMenuState()
+    val selection = LocalSelection.current
     Box {
         MediaCard(
             album.title, subtitle, CardStyle.Square,
@@ -160,6 +162,8 @@ internal fun AlbumCard(album: Album, subtitle: String?, services: AppServices, n
             modifier = modifier,
             artwork = artworkOrNull(album.artworkUrl),
             onMenu = menu::show,
+            onSelect = { selection.pick(album, it) },
+            selected = selection.mark(album.id),
         )
         ItemMenu(album, menu, services, navigator)
     }
@@ -172,6 +176,7 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
     val c = AppTheme.colors
     // Local albums are on the device already; catalog ones can be kept offline.
     val key = OfflineKey.album(route.id).takeIf { CatalogIds.isCatalog(route.id) }
+    SelectableItems(tracks)
     LazyColumn(contentPadding = padding) {
         item {
             PageBar("", navigator) {
@@ -209,6 +214,7 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
 private fun ArtistPage(route: Route.Artist, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val albums by remember(route) { services.library.albumsBy(route.id) }.collectAsState(emptyList())
     val tracks by remember(route) { services.library.tracksBy(route.id) }.collectAsState(emptyList())
+    SelectableItems(tracks)
     LazyColumn(contentPadding = padding) {
         item {
             PageBar(route.name, navigator) {
@@ -242,6 +248,7 @@ private fun LazyListScope.sectionTitle(title: String) = item {
 @Composable
 private fun AlbumsPage(services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val albums by remember { services.library.albums() }.collectAsState(emptyList())
+    SelectableItems(albums)
     LazyVerticalGrid(
         GridCells.Adaptive(150.dp),
         contentPadding = PaddingValues(

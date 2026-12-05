@@ -46,6 +46,7 @@ import kotlinx.coroutines.SupervisorJob
 import ca.taibo.mediaplayer.ui.app.App
 import ca.taibo.mediaplayer.ui.app.AppServices
 import ca.taibo.mediaplayer.ui.app.Pickers
+import ca.taibo.mediaplayer.ui.app.SelectionKeys
 import ca.taibo.mediaplayer.app.Platform
 import ca.taibo.mediaplayer.app.buildAppCore
 import kotlinx.coroutines.Dispatchers
@@ -161,7 +162,7 @@ fun main() {
             title = "Media Player",
             icon = appIcon,
             state = window,
-            onPreviewKeyEvent = { videoKeys.handle(it) || spaceKey(it, services.player) },
+            onPreviewKeyEvent = { videoKeys.handle(it) || SelectionKeys.handle(it) || spaceKey(it, services.player) },
             onKeyEvent = { mediaKey(it, services.player) },
         ) {
             LaunchedEffect(Unit) {

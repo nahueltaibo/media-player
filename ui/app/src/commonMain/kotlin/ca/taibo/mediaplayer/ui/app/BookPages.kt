@@ -66,7 +66,7 @@ import ca.taibo.mediaplayer.streaming.BookBrowse
 import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
-import ca.taibo.mediaplayer.ui.design.itemClicks
+import ca.taibo.mediaplayer.ui.design.SelectMark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -100,13 +100,15 @@ private fun BookTile(row: BookRow, services: AppServices, navigator: Navigator, 
     val c = AppTheme.colors
     val book = row.book
     val menu = rememberMenuState()
-    Column(Modifier.fillMaxWidth().itemClicks(onClick, menu::show)) {
+    val selected = LocalSelection.current.mark(book.id)
+    Column(Modifier.fillMaxWidth().selectableClicks(book, onClick, menu::show)) {
         ItemMenu(book, menu, services, navigator, played = row.progress?.played == true)
         Box {
             Artwork(
                 book.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(8.dp),
                 fallback = null, placeholder = Icons.Filled.AutoStories,
             )
+            if (selected != null) SelectMark(selected, Modifier.align(Alignment.TopEnd).padding(Space.xs))
             val fraction = bookFraction(row.progress, book.durationMs)
             if (row.progress?.played == true) {
                 Icon(

@@ -5,6 +5,7 @@ import ca.taibo.mediaplayer.app.AppCore
 import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.BookPlayer
+import androidx.compose.ui.input.pointer.PointerIcon
 import kotlinx.coroutines.flow.StateFlow
 
 /** How the user hands the app folders and files. */
@@ -27,6 +28,8 @@ class VideoUi(
     val castTo: ((CastDevice) -> Unit)? = null,
     /** Full screen for a window: a button in the controls, and double-click toggles it. Null on a phone. */
     val fullscreen: FullscreenControl? = null,
+    /** The pointer shown over the video while its controls are hidden, as a blank one; null leaves it. */
+    val hiddenPointer: PointerIcon? = null,
 )
 
 /** Puts the app's window in full screen, without its title bar, and back. */

@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -196,7 +197,10 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                     }
                 }
             }
-        },
+        }.then(
+            // The mouse pointer goes with the controls, as in other players.
+            services.videoUi?.hiddenPointer?.takeIf { !controls && !menu }?.let { Modifier.pointerHoverIcon(it) } ?: Modifier,
+        ),
     ) {
         services.videoUi?.surface?.invoke(video)
         val castState = services.casting.videoCast.collectAsState().value

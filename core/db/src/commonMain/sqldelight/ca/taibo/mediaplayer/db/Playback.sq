@@ -113,3 +113,11 @@ SELECT location FROM source WHERE kind = ?;
 
 itemsWithSource:
 SELECT DISTINCT item_id FROM source WHERE kind = ? AND location = ?;
+
+-- Every file on the device an item plays from: the user's own, in a folder a scan found them in,
+-- and finished downloads, which have no folder.
+storedFiles:
+SELECT source.item_id, source.location, scanned_file.folder_uri,
+       COALESCE(source.size_bytes, scanned_file.size_bytes, 0) AS size_bytes
+FROM source LEFT JOIN scanned_file ON scanned_file.uri = source.location
+WHERE source.kind = 'cache' OR (source.kind = 'user' AND scanned_file.folder_uri IS NOT NULL);

@@ -156,7 +156,7 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         item { ScreenHeader("Watch", onSettings) }
         item { SearchBox(query, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
         results?.let {
-            searchResults(it, navigator)
+            searchResults(it, navigator, onSettings)
             return@LazyColumn
         }
         if (scan is ScanState.Scanning) item { ScanProgress(scan as ScanState.Scanning) }
@@ -402,17 +402,32 @@ private fun SearchBox(query: String, onChange: (String) -> Unit, onSearch: () ->
     )
 }
 
-private fun LazyListScope.searchResults(results: Load<WatchResults>, navigator: Navigator) {
+private fun LazyListScope.searchResults(results: Load<WatchResults>, navigator: Navigator, onSettings: () -> Unit) {
     when (results) {
         Load.Loading -> item { Spinner() }
         is Load.Failed -> item { Message(results.message) }
         is Load.Done -> {
             val found = results.value
-            if (found.entries.isEmpty() && !found.pending) item { Message("No movie or show by that name.") }
+            if (found.entries.isEmpty() && !found.pending) {
+                item { Message(if (found.noKey) "Nothing in your library by that name." else "No movie or show by that name.") }
+            }
             items(found.entries, key = { entryKey(it) }) { ResultRow(it, navigator) }
             if (found.pending) item { Spinner() }
             found.catalogError?.let { item { Message("Showing your library only. $it") } }
+            // Without a key only the library is searched, so say why nothing comes up to stream.
+            if (found.noKey) item { NoKeyNote(onSettings) }
         }
+    }
+}
+
+@Composable
+private fun NoKeyNote(onSettings: () -> Unit) {
+    Column(Modifier.padding(horizontal = Space.screen, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(
+            "Movies and shows to stream come from TMDB, and this copy of the app has no TMDB key. Add one in Settings to search them.",
+            style = AppTheme.type.body, color = AppTheme.colors.muted,
+        )
+        OutlinedButton(onClick = onSettings) { Text("Open Settings") }
     }
 }
 

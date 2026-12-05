@@ -124,6 +124,22 @@ class PlayableTest {
     }
 
     @Test
+    fun playlistsCountTheSongsThatCanPlayNow() = runBlocking {
+        seed()
+        val list = library.createPlaylist("Mix", 1)
+        library.addToPlaylist(list, listOf(missingTrack.id, ownedTrack.id))
+        val empty = library.createPlaylist("Nothing", 1)
+        library.addToPlaylist(empty, listOf(missingTrack.id))
+
+        assertEquals(
+            listOf(PlaylistSummary(list, "Mix", 2, 1), PlaylistSummary(empty, "Nothing", 1, 0)),
+            library.playlists().first(),
+        )
+        library.setStreams(false)
+        assertEquals(listOf(0L, 0L), library.playlists().first().map { it.playable })
+    }
+
+    @Test
     fun engagingMakesASuggestionTheUsers() = runBlocking {
         val ways: List<(MediaId) -> Unit> = listOf(
             { library.recordPlay(it, 10) },

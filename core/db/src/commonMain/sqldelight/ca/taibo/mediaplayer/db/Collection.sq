@@ -80,8 +80,13 @@ emptyArtists:
 SELECT id FROM item WHERE kind = 'artist' AND id LIKE 'local:%'
     AND id NOT IN (SELECT subtitle_id FROM item WHERE kind IN ('track', 'album') AND subtitle_id IS NOT NULL);
 
+-- Each playlist with its song count and how many of them can play now, as playlistPlayable lists them.
 playlists:
-SELECT p.id, p.name, count(i.position) AS items FROM playlist p
+SELECT p.id, p.name, count(i.position) AS items,
+    count(CASE WHEN i.item_id IN (
+        SELECT track_id FROM owned_source WHERE source_kind != 'torrent' OR :streams = 1
+    ) THEN 1 END) AS playable
+FROM playlist p
 LEFT JOIN playlist_item i ON i.playlist_id = p.id
 GROUP BY p.id ORDER BY lower(p.name);
 

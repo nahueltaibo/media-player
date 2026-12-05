@@ -98,6 +98,9 @@ compose.desktop {
                 upgradeUuid = "2db2b4ed-581d-472c-aefa-7429276d687d"
                 // Start menu and desktop shortcuts. An empty group puts the Start menu entry at the top level of
                 // "All apps", as most apps do; left unset, jpackage files it under a folder named "Unknown".
+                // No install folder page: with it, every upgrade stops to ask whether to install into the existing
+                // C:\Program Files\MediaPlayer folder. Upgrades replace the old version in place (upgradeUuid below).
+                dirChooser = false
                 menu = true
                 menuGroup = ""
                 shortcut = true

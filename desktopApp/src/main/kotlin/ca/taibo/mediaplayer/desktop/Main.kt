@@ -19,6 +19,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import ca.taibo.mediaplayer.playback.Player
 import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import org.jetbrains.skia.Image
@@ -125,8 +126,12 @@ fun main() {
     val videoKeys = VideoKeys()
     application {
         // Opens as a desktop window, centred, with the sidebar layout; it still narrows to the phone layout.
+        // Never bigger than the screen's work area, so Restore Down keeps the whole window in view.
+        val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
         val window = rememberWindowState(
-            width = 1200.dp, height = 760.dp, position = WindowPosition(Alignment.Center),
+            width = minOf(1200, (screen.width * 0.9).toInt()).dp,
+            height = minOf(760, (screen.height * 0.9).toInt()).dp,
+            position = WindowPosition(Alignment.Center),
         )
         val fullscreen = remember { WindowFullscreen(window) }
         // Desktop paths need no access grant.

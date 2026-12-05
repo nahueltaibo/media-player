@@ -39,7 +39,8 @@ data class StoredSource(val source: MediaSource, val sizeBytes: Long?, val pinne
 /** A genre as tagged on local tracks, with how many tracks carry it. */
 data class Genre(val name: String, val tracks: Long)
 
-data class PlaylistSummary(val id: Long, val name: String, val items: Long)
+/** [playable] counts the [items] that can play now; the rest show greyed out. */
+data class PlaylistSummary(val id: Long, val name: String, val items: Long, val playable: Long = items)
 
 /** A folder the user picked, and the kind of media read from it. */
 data class LibraryFolder(val uri: String, val kind: FolderKind)

@@ -38,7 +38,7 @@ Run the tests:
 cargo test --workspace --manifest-path engine\Cargo.toml
 ```
 
-The desktop app (`.\gradlew.bat :desktopApp:run`) has the same music features; it plays through the engine's own audio output and streams songs as they download.
+The desktop app (`.\gradlew.bat :desktopApp:run`) has the same music features; it plays through the engine's own audio output and streams songs as they download. It plays video through libmpv: the Windows build downloads a pinned `libmpv-2.dll` and the installer carries it, while Linux and macOS use the system's libmpv (`apt install libmpv2`). Video opens full screen; Space plays and pauses, the arrows skip, F or F11 toggles full screen and Esc leaves it. `:desktopApp:test` plays a clip through libmpv when libmpv and FFmpeg are installed, and skips it otherwise.
 
 ## How it fits together
 
@@ -88,7 +88,7 @@ Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_P
 
 ## Licenses
 
-The app is private. It bundles FFmpeg (LGPL-2.1-or-later) for video audio; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.
+The app is private. It bundles FFmpeg (LGPL-2.1-or-later) for video audio, and the Windows installer bundles libmpv, which is under the GPL; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.
 
 ## Tabs
 

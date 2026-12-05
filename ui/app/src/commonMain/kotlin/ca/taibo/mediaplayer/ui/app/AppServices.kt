@@ -22,15 +22,15 @@ class Pickers(
 class VideoUi(
     /** Draws the video's picture full screen. */
     val surface: @Composable (VideoPlayback) -> Unit,
-    /** Plays the open video on a cast device. */
-    val castTo: (CastDevice) -> Unit,
+    /** Plays the open video on a cast device; null where video can't be cast yet, as on desktop. */
+    val castTo: ((CastDevice) -> Unit)? = null,
 )
 
 /** What the screens need: the shared services and the platform's own pieces. */
 class AppServices(
     val core: AppCore,
     val pickers: Pickers,
-    /** Null where video can't play yet, as on desktop. */
+    /** Null where video can't play. */
     val videoUi: VideoUi? = null,
     /** Reads the open-source notices the app ships; null where it ships none. */
     val licences: (suspend () -> String)? = null,

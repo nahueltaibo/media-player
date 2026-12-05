@@ -198,8 +198,8 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         }
         val castVideo = services.videoUi?.castTo
-        val castButton: (@Composable () -> Unit)? = services.casting.takeIf { castVideo != null }?.let { casting ->
-            { CastButton(casting, onPick = castVideo, tint = Color.White) }
+        val castButton: (@Composable () -> Unit)? = castVideo?.let { pick ->
+            { CastButton(services.casting, onPick = pick, tint = Color.White) }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
             Controls(item, video, navigator, castButton, onTouch = { lastTouch++ }, onMenu = {

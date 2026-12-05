@@ -51,3 +51,11 @@ For at least three years after you received the app, Nahuel Taibo ([github.com/n
 ## Patents
 
 The LGPL grants no patent rights. AC-3, E-AC-3, DTS and TrueHD may be covered by patents in some countries, and these notices grant no licence to them.
+
+## libmpv (Windows installer)
+
+The Windows installer carries `libmpv-2.dll`, which plays video in the desktop app. It's the unmodified `mpv-dev-x86_64-20261108-git-55d3feb45c` build by [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake), downloaded from [SourceForge](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/), SHA-256 `7c147cb7ceaba717414e782ef4398de728f679db6e86daaa8aeb175670cb7994`.
+
+- That build links FFmpeg with GPL parts such as x264, so the DLL is under the GPL (version 3 or later), not the LGPL. Anyone given the installer can ask for the matching source of mpv and the libraries in it: [mpv](https://github.com/mpv-player/mpv) at commit `55d3feb45c`, and the build scripts above, which pin each library's version.
+- The app loads it at run time through JNA, so you can replace the DLL in the install folder with another libmpv build.
+- On Linux and macOS the app uses the system's libmpv and ships none.

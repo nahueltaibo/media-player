@@ -18,8 +18,14 @@ class FileFolderReader : FolderReader {
             val bookCover = pickBookCover(names)?.let { File(dir, it).path } ?: dir.parentFile
                 ?.takeIf { path.isNotEmpty() && isPartFolder(path.last()) }
                 ?.let { parent -> pickBookCover(parent.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty())?.let { File(parent, it).path } }
-            files.filter { isAudioName(it.name, extraExtensions) }.forEach {
-                out += AudioFile(it.path, it.name, it.length(), it.lastModified(), cover, folders = path, bookCoverUri = bookCover)
+            files.forEach {
+                val type = mediaTypeOf(it.name, mime = "", extraExtensions) ?: return@forEach
+                val video = type == MediaFileType.Video
+                val subtitles = if (video) sidecarsOf(it.name, names).map { name -> File(dir, name).path } else emptyList()
+                out += AudioFile(
+                    it.path, it.name, it.length(), it.lastModified(), cover,
+                    isVideo = video, subtitles = subtitles, folders = path, bookCoverUri = bookCover,
+                )
             }
         }
         return out

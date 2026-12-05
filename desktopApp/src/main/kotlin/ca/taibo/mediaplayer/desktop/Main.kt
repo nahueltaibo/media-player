@@ -40,15 +40,29 @@ import kotlinx.coroutines.withContext
 import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.streaming.PlaySource
+import ca.taibo.mediaplayer.app.VideoSetup
+import ca.taibo.mediaplayer.desktop.video.MpvVideoReader
+import ca.taibo.mediaplayer.desktop.video.MpvVideoSession
+import ca.taibo.mediaplayer.desktop.video.VideoKeys
+import ca.taibo.mediaplayer.desktop.video.VideoSurface
+import ca.taibo.mediaplayer.ui.app.VideoUi
+import ca.taibo.mediaplayer.video.SubtitleLanguages
+import ca.taibo.mediaplayer.video.pruneSubtitleFiles
+import ca.taibo.mediaplayer.video.sampleFile
 import java.io.File
+import java.time.LocalDate
+import java.util.Locale
 import javax.swing.JFileChooser
 
 fun main() {
     val dataDir = File(System.getProperty("user.home"), ".media-player")
+    val subtitleDir = File(dataDir, "subtitles")
+    var video: MpvVideoSession? = null
     val library = openMediaLibrary(File(dataDir, "media.db"))
     val folders = FileFolderReader()
     val scanner = LibraryScanner(
         library, folders, JaudiotaggerTagReader(), FileArtworkStore(File(dataDir, "artwork")),
+        video = MpvVideoReader(),
         chapters = JaudiotaggerChapterReader(),
         log = { System.err.println("Library: $it") },
         now = System::currentTimeMillis,
@@ -80,21 +94,47 @@ fun main() {
             castFinders = { castScope -> listOf(DlnaFinder(castScope)) },
             publisher = { sources, engine -> TrackPublisher(sources, engine) },
             now = System::currentTimeMillis,
+            video = VideoSetup(
+                subtitleDefaults = Locale.getDefault().let { SubtitleLanguages.defaultsFor(it.language, it.country) },
+                openSubtitlesKey = builtInKey("opensubtitles.key"),
+                subtitleDir = subtitleDir.absolutePath,
+                sample = ::sampleFile,
+                today = { LocalDate.now().toEpochDay() },
+                session = { parts ->
+                    MpvVideoSession(
+                        library, parts.music, parts.casting,
+                        streamUri = parts.streamUri, torrentSubtitles = parts.torrentSubtitles,
+                    ).also { video = it }
+                },
+            ),
+            log = { tag, message -> System.err.println("$tag: $message") },
         ),
     )
-    // Desktop paths need no access grant.
-    val services = AppServices(core, Pickers(::pickFolder, folders::label, textFile = ::pickTextFile))
+    val videoKeys = VideoKeys()
     application {
+        val window = rememberWindowState(width = 420.dp, height = 820.dp)
+        // Desktop paths need no access grant.
+        val services = remember {
+            AppServices(
+                core, Pickers(::pickFolder, folders::label, textFile = ::pickTextFile),
+                videoUi = video?.let { session -> VideoUi(surface = { VideoSurface(session, window, videoKeys) }) },
+            )
+        }
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                video?.shutdown()
+                exitApplication()
+            },
             title = "Media Player",
             icon = appIcon,
-            state = rememberWindowState(width = 420.dp, height = 820.dp),
+            state = window,
+            onPreviewKeyEvent = videoKeys::handle,
         ) {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
             LaunchedEffect(Unit) {
                 about = withContext(Dispatchers.IO) {
-                    scanner.scan()
+                    // A folder that couldn't be read keeps its videos' downloaded subtitles until the next launch.
+                    if (scanner.scan().unreachable == 0) pruneSubtitleFiles(library, subtitleDir, System.currentTimeMillis())
                     listOf(
                         runCatching { "Streaming engine ${loadStreamingEngine().version}" }
                             .getOrElse { "Streaming engine didn't load: ${it.cause?.message ?: it.message}" },

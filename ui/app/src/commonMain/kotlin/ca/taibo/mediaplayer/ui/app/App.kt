@@ -180,6 +180,10 @@ fun App(services: AppServices, about: List<String>) {
                             settingsOpen = false
                             navigator.open(Route.Diagnostics)
                         },
+                        onStorage = {
+                            settingsOpen = false
+                            navigator.open(Route.Storage)
+                        },
                     )
                 }
             }

@@ -116,6 +116,7 @@ fun MusicPage(route: Route, services: AppServices, navigator: Navigator, padding
         Route.Playlists -> PlaylistsPage(services, navigator, padding)
         Route.CatalogSearch, is Route.CatalogArtist, is Route.CatalogAlbum -> CatalogPage(route, services, navigator, padding)
         Route.Diagnostics -> DiagnosticsPage(services, navigator, padding)
+        Route.Storage -> StoragePage(services, navigator, padding)
         is Route.Movie, is Route.Show, is Route.CatalogMovie, is Route.CatalogShow -> WatchPage(route, services, navigator, padding)
         is Route.Book -> BookPage(route, services, navigator, padding)
         is Route.CatalogBook -> CatalogBookPage(route, services, navigator, padding)

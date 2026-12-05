@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ internal fun SettingsSheet(
     about: List<String>,
     onDismiss: () -> Unit,
     onDiagnostics: () -> Unit,
+    onStorage: () -> Unit,
 ) {
     val c = AppTheme.colors
     val folders by remember { services.library.folders() }.collectAsState(emptyList())
@@ -147,6 +149,10 @@ internal fun SettingsSheet(
                 }
             }
             if (status != null) Text(status, style = AppTheme.type.caption, color = c.muted)
+            OutlinedButton(onClick = onStorage) {
+                Icon(Icons.Filled.Storage, contentDescription = null)
+                Text("Storage: see and delete what's on this device", modifier = Modifier.padding(start = Space.xs))
+            }
 
             val streaming = services.streaming
             val used = cacheUsed

@@ -16,7 +16,7 @@ It makes a venv in `~/.cache/media-player-demo/venv` and downloads the Kokoro mo
 
 Record the whole test session, then cut the useful parts. Stills work too.
 
-- **Windows desktop app:** `ffmpeg -f gdigrab -framerate 12 -i title="Media Player" -c:v libx264 -preset ultrafast -crf 20 -pix_fmt yuv420p rec.mkv`. Write the UTC start time down so you can find moments later. Use `.mkv` so a killed recording still plays. Keep capture files out of git (`.qa-capture/` in `.git/info/exclude`).
+- **Windows desktop app:** Compose draws with the GPU, so `-i title="Media Player"` records white frames. Record the window's screen rectangle instead, and don't move or resize the window while it records: `ffmpeg -f gdigrab -framerate 15 -offset_x <x> -offset_y <y> -video_size <w>x<h> -i desktop -c:v libx264 -preset ultrafast -crf 20 -pix_fmt yuv420p rec.mkv` (get the rect with PowerShell or from the window). Use `.mkv` so a killed recording still plays, and `-t <seconds>` so it stops on its own. Keep capture files out of git (`.qa-capture/` in `.git/info/exclude`). Cloud threads start the recording through a Remote Control session, drive the app with computer use while it runs, then stop that session and copy the file with the folder tools. Computer use hides other apps, so start the recording right before you drive, not minutes ahead.
 - **Desktop app under Xvfb (CI, homelab-p1):** `ffmpeg -f x11grab -framerate 12 -i $DISPLAY rec.mkv`, or `import -window root shot.png` for stills.
 - **Android over adb:** `adb shell screenrecord --time-limit 170 /sdcard/rec.mp4` then `adb pull`, or `adb exec-out screencap -p > shot.png` for stills. screenrecord stops at 3 minutes; start a new one for longer tests.
 - **Computer-use screenshots** only reach the model, not disk, so they can't go in the video. Record on the device as above.
@@ -25,7 +25,7 @@ Cut a clip from a recording: `ffmpeg -ss 00:01:12 -to 00:01:20 -i rec.mkv -an -c
 
 ## 2. Write a storyboard
 
-`storyboard.json`, next to the media:
+`storyboard.json`, next to the media ([a real one](examples/pr80-storyboard.json)):
 
 ```json
 {

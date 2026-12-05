@@ -46,14 +46,16 @@ internal class MpvRenderer(private val mpv: MpvLibrary, private val handle: Poin
     }
 
     /** The size, in pixels, the picture is shown at; mpv scales and letterboxes to it. */
-    fun resize(width: Int, height: Int) = lock.withLock {
-        val w = width.coerceIn(0, MAX_SIDE)
-        val h = height.coerceIn(0, MAX_SIDE)
-        if (w == this.width && h == this.height) return
-        this.width = w
-        this.height = h
-        dirty = true
-        wake.signal()
+    fun resize(width: Int, height: Int) {
+        lock.withLock {
+            val w = width.coerceIn(0, MAX_SIDE)
+            val h = height.coerceIn(0, MAX_SIDE)
+            if (w == this.width && h == this.height) return
+            this.width = w
+            this.height = h
+            dirty = true
+            wake.signal()
+        }
     }
 
     /** Forgets the last picture, as when a video closes. */

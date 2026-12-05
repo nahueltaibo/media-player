@@ -29,6 +29,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import subsync as S  # noqa: E402
 
+PARTIAL_MAX_SHIFT = 120.0  # a stream that just started: search +-2 min, not +-10
 PERTURB = [(7.3, 1.0), (-23.6, 1.0), (1.2, 1.0), (0.0, 25 / 23.976), (2.5, 23.976 / 25), (-4.0, 24 / 23.976)]
 
 
@@ -84,7 +85,14 @@ def run(data: Path, vads: list[str], partials: list[int], out: Path, limit_movie
                 entry["candidates"].append(d)
                 print(f"    {r.subtitle[:50]:50} as-is {r.as_is:.3f} fixed {r.corr:.3f} off {r.offset:7.2f} "
                       f"x{r.scale:.5f} z {r.z:5.1f} {r.verdict} ({r.seconds}s)", flush=True)
-            ok = [c for c in entry["candidates"] if "error" not in c and c["verdict"] != "no-match"]
+            scored = [c for c in entry["candidates"] if "error" not in c]
+            res = S.rank([S.Result(**{k: c[k] for k in S.Result.__dataclass_fields__}) for c in scored])
+            final = {r.subtitle: r.verdict for r in res}
+            for c in scored:
+                c["verdict_single"] = c["verdict"]
+                c["verdict"] = final[c["subtitle"]]
+                print(f"    rank {c['subtitle'][:50]:50} {c['verdict_single']:>12} -> {c['verdict']}", flush=True)
+            ok = [c for c in scored if c["verdict"] in ("in-sync", "fixable")]
             official = [c for c in ok if c.get("source") in ("official", "blender", "embedded")]
             ref = (official or sorted(ok, key=lambda c: -c["corr"]) or [None])[0]
             if ref:
@@ -111,9 +119,9 @@ def run(data: Path, vads: list[str], partials: list[int], out: Path, limit_movie
                     part = v[: n * S.RATE]
                     for shift, scale in PERTURB[:3]:
                         pth = perturbed(synced, shift, scale, tmp, f"{m['slug']}_p_{shift}.srt")
-                        fit = S.align(part, S.parse_subs(pth))
+                        fit = S.align(part, S.parse_subs(pth), max_shift=PARTIAL_MAX_SHIFT)
                         res = S.Result("", 0, 0, fit.corr, fit.offset, fit.scale, fit.z, fit.peak_ratio,
-                                       S.verdict(0, fit, 100))
+                                       S.verdict(0, fit, 100, fit.corr))
                         entry["partial"].append({"seconds": n, "shift": shift, "found": round(fit.offset, 2),
                                                  "error": round(fit.offset - shift, 2), "z": round(fit.z, 1),
                                                  "corr": round(fit.corr, 3), "verdict": res.verdict})

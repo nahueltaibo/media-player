@@ -95,13 +95,17 @@ def vad_energy(audio: np.ndarray) -> np.ndarray:
     n = max(0, (len(audio) - win) // hop + 1)
     if n == 0:
         return np.zeros(0, np.float32)
-    idx = np.arange(win)[None, :] + hop * np.arange(n)[:, None]
-    frames = audio[idx] * np.hanning(win).astype(np.float32)
-    spec = np.abs(np.fft.rfft(frames, n=512)) ** 2
     freqs = np.fft.rfftfreq(512, 1 / SR)
     band = (freqs >= 300) & (freqs <= 3400)
-    e_band = spec[:, band].sum(1) + 1e-10
-    e_all = spec.sum(1) + 1e-10
+    window = np.hanning(win).astype(np.float32)
+    e_band = np.empty(n, np.float64)
+    e_all = np.empty(n, np.float64)
+    for c0 in range(0, n, 20000):                       # 200 s at a time keeps memory flat
+        c1 = min(c0 + 20000, n)
+        idx = np.arange(win)[None, :] + hop * np.arange(c0, c1)[:, None]
+        spec = np.abs(np.fft.rfft(audio[idx] * window, n=512)) ** 2
+        e_band[c0:c1] = spec[:, band].sum(1) + 1e-10
+        e_all[c0:c1] = spec.sum(1) + 1e-10
     log_band = 10 * np.log10(e_band)
     ratio = e_band / e_all
     # rolling floor: 10th percentile over ~20 s blocks, interpolated
@@ -235,17 +239,20 @@ def parse_subs(path: str) -> list[Cue]:
                 d = dict(zip(fmt, parts))
                 t = re.sub(r"\{[^}]*\}", "", d.get("Text", "")).replace("\\N", " ")
                 cues.append(Cue(_ts("0" + d["Start"].strip() + "0"), _ts("0" + d["End"].strip() + "0"), t))
-    else:                                                     # SRT / VTT
-        for block in re.split(r"\n\s*\n", text):
-            lines = [l for l in block.split("\n") if l.strip()]
-            for i, l in enumerate(lines):
-                if "-->" in l:
-                    a, b = l.split("-->", 1)
-                    try:
-                        cues.append(Cue(_ts(a), _ts(b), " ".join(lines[i + 1:])))
-                    except ValueError:
-                        pass
-                    break
+    else:                                                     # SRT / VTT, line by line: copes with
+        cur = None                                            # missing indexes and missing blank lines
+        for line in text.split("\n"):
+            if "-->" in line:
+                a, b = line.split("-->", 1)
+                try:
+                    cur = Cue(_ts(a), _ts(b), "")
+                    cues.append(cur)
+                except ValueError:
+                    cur = None
+            elif not line.strip():
+                cur = None
+            elif cur is not None and not line.strip().isdigit():
+                cur.text = (cur.text + " " + line.strip()).strip()
     return clean(cues)
 
 
@@ -418,14 +425,28 @@ class Result:
     seconds: float = 0.0
 
 
-def verdict(as_is: float, fit: Fit, cues: int) -> str:
+def verdict(as_is: float, fit: Fit, cues: int, best_corr: float | None = None) -> str:
+    """Match rules, tuned on 7 films x 3 VADs (126 other-movie checks: z <= 5.2 for all of them).
+    best_corr: the best corrected score among all candidates for this video, when ranking a set."""
     if cues < 20:
         return "too-few-cues"
-    if fit.z < 6 or fit.peak_ratio < 1.15 or fit.corr < 0.15:
-        return "no-match"          # probably another movie, another cut, or garbage
-    if abs(fit.offset) < 0.25 and abs(fit.scale - 1) < 1e-4:
+    rel = fit.corr / best_corr if best_corr else 1.0
+    if not (fit.z >= 6.0 or (fit.z >= 4.5 and rel >= 0.6 and fit.corr >= 0.1)):
+        return "no-match"          # another movie, a very different cut, or garbage
+    if abs(fit.offset) < 0.3 and abs(fit.scale - 1) < 1e-4:
         return "in-sync"
     return "fixable"
+
+
+def rank(results: list["Result"]) -> list["Result"]:
+    """Final verdicts for a set of candidates for one video, best first: things that match before
+    things that don't, then in-sync before needing a fix, then by corrected score."""
+    best = max((r.corr for r in results if r.cues >= 20), default=0.0)
+    for r in results:
+        f = Fit(r.scale, r.offset, r.corr, r.z, r.peak_ratio)
+        r.verdict = verdict(r.as_is, f, r.cues, best)
+    order = {"in-sync": 0, "fixable": 1, "no-match": 2, "too-few-cues": 3}
+    return sorted(results, key=lambda r: (order[r.verdict], -r.corr))
 
 
 def score(v: np.ndarray, sub: str, window_start: float = 0.0, with_drift: bool = True,
@@ -466,7 +487,7 @@ def main(argv=None) -> None:
 
     v, timing = speech_curve(a.video, a.vad, a.start, a.duration, a.track)
     results = [score(v, s, a.start, not a.no_drift, a.max_shift) for s in a.subs]
-    results.sort(key=lambda r: (r.verdict != "no-match", r.corr, r.as_is), reverse=True)
+    results = rank(results)
     if a.write_fixed:
         Path(a.write_fixed).mkdir(parents=True, exist_ok=True)
         for r, s in zip(results, [next(x for x in a.subs if Path(x).name == r.subtitle) for r in results]):

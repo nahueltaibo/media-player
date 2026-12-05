@@ -453,6 +453,9 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
         MenuSection("Subtitles")
         MenuOption("Off", state.subtitleTracks.none { it.selected }) { video.selectSubtitle(null) }
         state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected, t.note) { video.selectSubtitle(t.id) } }
+        if (video.subtitleDelaySupported && state.castingTo == null && state.subtitleTracks.any { it.selected }) {
+            SubtitleTiming(state.subtitleDelayMs, video::setSubtitleDelay)
+        }
         online?.let { SearchOnline(item, it, video) }
         MenuSection("Speed")
         val castingTo = state.castingTo
@@ -463,6 +466,32 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
             item.profile.speedChoices.forEach { s -> MenuOption(speedLabel(s), state.speed == s) { video.setSpeed(s) } }
         }
     }
+}
+
+/** Moves the shown subtitle earlier or later, for one that runs ahead of or behind the voices. */
+@Composable
+private fun SubtitleTiming(delayMs: Long, set: (Long) -> Unit) {
+    MenuSection("Subtitle timing")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { set(delayMs - SUBTITLE_STEP_MS) }) { Text("− Earlier", color = Color.White, style = AppTheme.type.body) }
+        Text(
+            subtitleDelayLabel(delayMs), color = Color.White, style = AppTheme.type.caption, textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { set(delayMs + SUBTITLE_STEP_MS) }) { Text("Later +", color = Color.White, style = AppTheme.type.body) }
+    }
+    if (delayMs != 0L) MenuOption("Reset timing", selected = false) { set(0) }
+}
+
+/** Each press moves subtitles this much; a tenth of a second is too fine to notice, half a second too coarse. */
+private const val SUBTITLE_STEP_MS = 250L
+
+/** "On time", or how far subtitles are moved, as "0.75 s later". */
+internal fun subtitleDelayLabel(delayMs: Long): String {
+    if (delayMs == 0L) return "On time"
+    val seconds = kotlin.math.abs(delayMs) / 1000.0
+    val text = ((seconds * 100).toLong() / 100.0).toString().trimEnd('0').trimEnd('.')
+    return "$text s " + if (delayMs > 0) "later" else "earlier"
 }
 
 private sealed interface Online {

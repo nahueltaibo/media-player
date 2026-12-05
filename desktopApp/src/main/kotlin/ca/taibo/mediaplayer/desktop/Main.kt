@@ -9,7 +9,18 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import ca.taibo.mediaplayer.playback.Player
+import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import org.jetbrains.skia.Image
@@ -115,7 +126,14 @@ fun main() {
     )
     val videoKeys = VideoKeys()
     application {
-        val window = rememberWindowState(width = 420.dp, height = 820.dp)
+        // Opens as a desktop window, centred, with the sidebar layout; it still narrows to the phone layout.
+        // Never bigger than the screen's work area, so Restore Down keeps the whole window in view.
+        val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+        val window = rememberWindowState(
+            width = minOf(1200, (screen.width * 0.9).toInt()).dp,
+            height = minOf(760, (screen.height * 0.9).toInt()).dp,
+            position = WindowPosition(Alignment.Center),
+        )
         val fullscreen = remember { WindowFullscreen(window) }
         // Desktop paths need no access grant.
         val services = remember {
@@ -140,8 +158,13 @@ fun main() {
             icon = appIcon,
             state = window,
             onPreviewKeyEvent = videoKeys::handle,
+            onKeyEvent = { mediaKey(it, services.player) },
         ) {
-            LaunchedEffect(Unit) { fullscreen.window = this@Window.window }
+            LaunchedEffect(Unit) {
+                fullscreen.window = this@Window.window
+                appWindow = this@Window.window
+                this@Window.window.minimumSize = Dimension(360, 560)
+            }
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
             LaunchedEffect(Unit) {
                 about = withContext(Dispatchers.IO) {
@@ -159,6 +182,22 @@ fun main() {
             App(services, about)
         }
     }
+}
+
+/**
+ * The music keys Windows players share: Space plays or pauses, Ctrl+Right and Ctrl+Left skip, and
+ * a keyboard's media keys work too. Only keys nothing on screen took get here, so typing in a
+ * search box is never a play or pause.
+ */
+private fun mediaKey(event: KeyEvent, player: Player): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    when {
+        event.key == Key.MediaPlayPause || (event.key == Key.Spacebar && !event.isCtrlPressed) -> player.playPause()
+        event.key == Key.MediaNext || (event.isCtrlPressed && event.key == Key.DirectionRight) -> player.next()
+        event.key == Key.MediaPrevious || (event.isCtrlPressed && event.key == Key.DirectionLeft) -> player.previous()
+        else -> return false
+    }
+    return true
 }
 
 // Written into the jar by the build; empty without a key.
@@ -182,9 +221,29 @@ private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = wh
 }
 
 // Small text files only, such as a WireGuard configuration.
-private suspend fun pickTextFile(): String? = withContext(Dispatchers.Main) {
+/** The app's window, which owns the file dialogs so they open over it. */
+@Volatile
+private var appWindow: java.awt.Window? = null
+
+// The Windows Open dialog where there is one; Swing's chooser elsewhere, or if it fails.
+private suspend fun nativePick(folders: Boolean, title: String): Result<String?>? {
+    if (!WindowsFileDialog.available) return null
+    return runCatching { WindowsFileDialog.pick(appWindow, folders, title) }
+        .onFailure { System.err.println("File dialog: ${it.message}") }
+        .takeIf { it.isSuccess }
+}
+
+private suspend fun pickTextFile(): String? {
+    nativePick(folders = false, title = "Choose a file")?.let { picked ->
+        val path = picked.getOrNull() ?: return null
+        return withContext(Dispatchers.IO) { java.io.File(path).takeIf { it.length() <= MAX_TEXT_FILE }?.readText() }
+    }
+    return pickTextFileSwing()
+}
+
+private suspend fun pickTextFileSwing(): String? = withContext(Dispatchers.Main) {
     val chooser = JFileChooser()
-    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
+    if (chooser.showOpenDialog(appWindow) != JFileChooser.APPROVE_OPTION) return@withContext null
     val file = chooser.selectedFile ?: return@withContext null
     withContext(Dispatchers.IO) { file.takeIf { it.length() <= MAX_TEXT_FILE }?.readText() }
 }
@@ -195,7 +254,12 @@ private const val MAX_TEXT_FILE = 64 * 1024L
 // Open does nothing while the name box is empty, so the box holds the folder shown, and "Use this
 // folder" picks it, or a folder selected in it. Setting the selected file instead would move the
 // chooser to that folder's parent, and round again.
-private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {
+private suspend fun pickFolder(): String? {
+    nativePick(folders = true, title = "Choose a folder")?.let { return it.getOrNull() }
+    return pickFolderSwing()
+}
+
+private suspend fun pickFolderSwing(): String? = withContext(Dispatchers.Main) {
     val chooser = JFileChooser().apply {
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         isAcceptAllFileFilterUsed = false
@@ -205,7 +269,7 @@ private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {
     fun showFolder() = (chooser.ui as? BasicFileChooserUI)?.setFileName(chooser.currentDirectory.absolutePath)
     chooser.addPropertyChangeListener(JFileChooser.DIRECTORY_CHANGED_PROPERTY) { showFolder() }
     showFolder()
-    if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
+    if (chooser.showOpenDialog(appWindow) != JFileChooser.APPROVE_OPTION) return@withContext null
     (chooser.selectedFile ?: chooser.currentDirectory)?.absolutePath
 }
 

@@ -137,7 +137,8 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
         )
     }
     message?.let { Text(it, style = AppTheme.type.body, color = c.accentInk) }
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+    // Direct already in use needs no button; picking it over a VPN or proxy does.
+    if (kind != PrivacyKind.Direct || saved?.kind != PrivacyKind.Direct) Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         Button(enabled = !busy, onClick = {
             scope.launch {
                 busy = true

@@ -1,6 +1,17 @@
 package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import ca.taibo.mediaplayer.library.ScanState
+import ca.taibo.mediaplayer.ui.design.EmptyState
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,4 +71,59 @@ internal fun FolderMessage(text: String) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xxl),
     )
+}
+
+private val FolderKind.media get() = when (this) {
+    FolderKind.Music -> "music"
+    FolderKind.Watch -> "videos"
+    FolderKind.Listen -> "audiobooks"
+}
+
+/**
+ * What a tab shows while it has nothing of [kind]. With no folder yet, it asks for one; with
+ * folders that hold nothing it can read, it names them and offers Rescan, since picking the
+ * same folder again would only be refused.
+ */
+@Composable
+internal fun FolderEmptyState(
+    services: AppServices,
+    kind: FolderKind,
+    icon: ImageVector,
+    title: String,
+    body: String,
+    action: String,
+    modifier: Modifier = Modifier,
+) {
+    val folders by remember { services.library.folders() }.collectAsState(null)
+    val scan by services.scanner.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    val ofKind = folders?.filter { it.kind == kind } ?: return
+    Column(modifier) {
+        if (ofKind.isEmpty()) {
+            EmptyState(
+                icon, title, body,
+                action = action,
+                onAction = {
+                    message = null
+                    scope.launch { message = services.pickAndAddFolder(kind) }
+                },
+            )
+        } else {
+            val names = ofKind.joinToString(", ") { "“${services.pickers.folderLabel(it.uri)}”" }
+            val scanning = scan is ScanState.Scanning
+            EmptyState(
+                icon,
+                if (scanning) "Reading your folder" else "No ${kind.media} found",
+                if (scanning) {
+                    "Looking for ${kind.media} in $names."
+                } else {
+                    "Nothing in $names could be read as ${kind.media}. Add files there and rescan, or change folders in Settings."
+                },
+                action = if (scanning) null else "Rescan",
+                onAction = { scope.launch(Dispatchers.Default) { services.scanner.scan() } },
+            )
+        }
+        message?.let { FolderMessage(it) }
+    }
 }

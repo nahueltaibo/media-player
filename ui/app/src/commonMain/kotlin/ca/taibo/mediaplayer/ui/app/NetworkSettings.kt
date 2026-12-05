@@ -25,6 +25,7 @@ import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.streaming.RuleSettings
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.appSwitchColors
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -50,7 +51,7 @@ internal fun NetworkSettings(rules: StreamRules) {
                     color = c.muted,
                 )
             }
-            Switch(checked = settings.wifiOnly, onCheckedChange = { change(settings.copy(wifiOnly = it)) })
+            Switch(colors = appSwitchColors(), checked = settings.wifiOnly, onCheckedChange = { change(settings.copy(wifiOnly = it)) })
         }
     }
     Text("Upload to other listeners", style = AppTheme.type.body, color = c.text)
@@ -89,7 +90,7 @@ internal fun DiscoverySetting(discovery: PreResolver) {
                 color = c.muted,
             )
         }
-        Switch(checked = on, onCheckedChange = { scope.launch(Dispatchers.IO) { discovery.setEnabled(it) } })
+        Switch(colors = appSwitchColors(), checked = on, onCheckedChange = { scope.launch(Dispatchers.IO) { discovery.setEnabled(it) } })
     }
 }
 

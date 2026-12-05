@@ -66,23 +66,18 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         val loaded = albums ?: return@LazyColumn
         if (loaded.isEmpty()) {
             item {
-                EmptyState(
-                    Icons.Filled.LibraryMusic,
+                FolderEmptyState(
+                    services, FolderKind.Music, Icons.Filled.LibraryMusic,
                     "Add your music",
                     if (search == null) {
                         "Pick a folder with your music. Artists, albums and playlists appear here as it's read."
                     } else {
                         "Pick a folder with your music, or search for an artist to stream their albums."
                     },
-                    Modifier.padding(top = Space.xl),
                     action = "Add a music folder",
-                    onAction = {
-                        folderMessage = null
-                        scope.launch { folderMessage = services.pickAndAddFolder(FolderKind.Music) }
-                    },
+                    modifier = Modifier.padding(top = Space.xl),
                 )
             }
-            folderMessage?.let { item { FolderMessage(it) } }
             return@LazyColumn
         }
         item { BrowseChips(navigator) }

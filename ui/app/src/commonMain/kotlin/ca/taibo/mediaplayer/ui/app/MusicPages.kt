@@ -55,6 +55,7 @@ import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.WindowClass
 
 /** The big title at the top of a tab's first page, with Settings beside it. */
 @Composable
@@ -69,7 +70,10 @@ fun ScreenHeader(title: String, onSettings: () -> Unit, onSearch: (() -> Unit)? 
             IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, contentDescription = "Search", tint = c.text) }
         }
         actions()
-        IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = c.text) }
+        // The desktop sidebar has Settings at its foot.
+        if (AppTheme.window != WindowClass.Expanded) {
+            IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = c.text) }
+        }
     }
 }
 
@@ -152,9 +156,8 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
     LazyColumn(contentPadding = padding) {
         item { PageBar("", navigator) { key?.let { KeepOfflineButton(it, services) } } }
         item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = Space.screen), horizontalAlignment = Alignment.CenterHorizontally) {
-                Artwork(album?.artworkUrl, Modifier.fillMaxWidth(0.7f).aspectRatio(1f), RoundedCornerShape(8.dp))
-                Text(album?.title ?: "", style = AppTheme.type.section, color = c.text, modifier = Modifier.padding(top = Space.l))
+            CoverHeader(album?.artworkUrl) {
+                Text(album?.title ?: "", style = pageTitle, color = c.text, modifier = Modifier.padding(top = Space.l))
                 val artist = album?.artistId
                 Text(
                     album?.label() ?: "",

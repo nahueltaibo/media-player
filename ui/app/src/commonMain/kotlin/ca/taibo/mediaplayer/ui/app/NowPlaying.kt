@@ -4,6 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -108,55 +112,80 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        Artwork(entry?.item?.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
-        Spacer(Modifier.weight(1f))
-        if (entry != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    val title = chapter?.let { book.chapters[it].title } ?: entry.item.title
-                    Text(title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        entry.track?.artistName
-                            ?: part?.let { listOfNotNull(it.bookTitle, it.author).joinToString(" · ") } ?: "",
-                        style = AppTheme.type.body,
-                        color = c.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!spoken) LikeButton(services, entry)
-            }
-        }
-        castTarget(services.casting)?.let { Text(it, style = AppTheme.type.caption, color = c.accentInk) }
-        if (waitingForWifi(services)) {
-            Text("$WAITING_FOR_WIFI: Wi-Fi only is on in Settings", style = AppTheme.type.caption, color = c.accentInk)
-        } else {
-            state.error?.let {
-                Text(if (spoken) playbackError(it) else "Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk)
-            }
-        }
-        if (book != null && chapter != null) {
-            ChapterSeekBar(state, book, chapter, onSeek = { BookControls(services.player, book.chapters).seek(it) })
-        } else {
-            SeekBar(state, onSeek = services.player::seekTo)
-        }
-        if (spoken) {
-            SpokenControls(state, services, book, chapter)
-        } else {
-            Controls(state, services)
-            services.sleepTimer.let { timer ->
-                Row(Modifier.fillMaxWidth().padding(top = Space.s), horizontalArrangement = Arrangement.Center) {
-                    SleepTimerChip(timer, state, null, null)
+        val details: @Composable ColumnScope.() -> Unit = {
+            if (entry != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        val title = chapter?.let { book.chapters[it].title } ?: entry.item.title
+                        Text(title, style = AppTheme.type.section, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            entry.track?.artistName
+                                ?: part?.let { listOfNotNull(it.bookTitle, it.author).joinToString(" · ") } ?: "",
+                            style = AppTheme.type.body,
+                            color = c.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!spoken) LikeButton(services, entry)
                 }
             }
+            castTarget(services.casting)?.let { Text(it, style = AppTheme.type.caption, color = c.accentInk) }
+            if (waitingForWifi(services)) {
+                Text("$WAITING_FOR_WIFI: Wi-Fi only is on in Settings", style = AppTheme.type.caption, color = c.accentInk)
+            } else {
+                state.error?.let {
+                    Text(if (spoken) playbackError(it) else "Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk)
+                }
+            }
+            if (book != null && chapter != null) {
+                ChapterSeekBar(state, book, chapter, onSeek = { BookControls(services.player, book.chapters).seek(it) })
+            } else {
+                SeekBar(state, onSeek = services.player::seekTo)
+            }
+            if (spoken) {
+                SpokenControls(state, services, book, chapter)
+            } else {
+                Controls(state, services)
+                services.sleepTimer.let { timer ->
+                    Row(Modifier.fillMaxWidth().padding(top = Space.s), horizontalArrangement = Arrangement.Center) {
+                        SleepTimerChip(timer, state, null, null)
+                    }
+                }
+            }
         }
-        Spacer(Modifier.padding(bottom = Space.xl))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val artUrl = entry?.item?.artworkUrl
+            if (maxWidth > maxHeight && maxWidth >= 600.dp) {
+                // Landscape tablets and desktop windows: the cover beside the controls, as Spotify's
+                // and Audible's big-screen players have it, instead of a cover taller than the window.
+                Row(
+                    Modifier.fillMaxSize().padding(vertical = Space.xl),
+                    horizontalArrangement = Arrangement.spacedBy(48.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+                        Artwork(artUrl, Modifier.widthIn(max = 560.dp).aspectRatio(1f), RoundedCornerShape(12.dp))
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), content = details)
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.weight(1f))
+                    Artwork(artUrl, Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
+                    Spacer(Modifier.weight(1f))
+                    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), content = details)
+                    Spacer(Modifier.padding(bottom = Space.xl))
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun LikeButton(services: AppServices, entry: QueueEntry) {
+internal fun LikeButton(services: AppServices, entry: QueueEntry) {
     val liked by remember(entry.item.id) { services.library.isLiked(entry.item.id) }.collectAsState(false)
     IconButton(onClick = { services.actions.setLiked(entry.item.id, !liked) }) {
         Icon(

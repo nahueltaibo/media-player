@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ca.taibo.mediaplayer.ui.design.WindowClass
+import androidx.compose.foundation.layout.widthIn
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.engine.ShowDetail
@@ -100,7 +102,7 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
         val saved = progress[movie.id]
         item { Picture(movie.posterUrl, wideArtwork(movie), movie.artworkUrl) }
         item {
-            Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Column(Modifier.padding(Space.screen).widthIn(max = READABLE_WIDTH), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(movie.year?.let { "${movie.title} ($it)" } ?: movie.title, style = AppTheme.type.display, color = c.text)
                 val facts = listOfNotNull(movie.durationMs?.let(::runtime), fileSize(sources)).joinToString(" · ")
                 if (facts.isNotEmpty()) Text(facts, style = AppTheme.type.body, color = c.muted)
@@ -179,7 +181,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
         item { PageBar(title, navigator) }
         item { Picture(show?.posterUrl ?: detail?.posterUrl, show?.let(::wideArtwork) ?: detail?.backdropUrl, show?.artworkUrl) }
         item {
-            Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Column(Modifier.padding(Space.screen).widthIn(max = READABLE_WIDTH), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(year?.let { "$title ($it)" } ?: title, style = AppTheme.type.display, color = c.text)
                 Text(view.counts, style = AppTheme.type.body, color = c.muted)
                 About(
@@ -250,7 +252,7 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
                 val d = page.value.detail
                 item { Picture(d.posterUrl, d.backdropUrl, null) }
                 item {
-                    Column(Modifier.padding(Space.screen), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Column(Modifier.padding(Space.screen).widthIn(max = READABLE_WIDTH), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                         Text(d.year?.let { "${d.title} ($it)" } ?: d.title, style = AppTheme.type.display, color = c.text)
                         d.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.body, color = c.muted) }
                         About(d.overview, d.cast.map { it.name }, d.genres)
@@ -268,6 +270,16 @@ private fun CatalogMoviePage(route: Route.CatalogMovie, services: AppServices, n
 // TMDB's poster beside its backdrop when known; the grabbed frame alone otherwise.
 @Composable
 private fun Picture(posterUrl: String?, wideUrl: String?, frameUrl: String?) {
+    if (AppTheme.window.wide) {
+        // Big screens: a taller poster beside a backdrop cropped to its height, as a cinema-wide
+        // strip, so the title and Play stay in view below it.
+        val poster = if (AppTheme.window == WindowClass.Expanded) 200.dp else 160.dp
+        Row(Modifier.padding(horizontal = Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            posterUrl?.let { Artwork(it, Modifier.width(poster).aspectRatio(2f / 3f), RoundedCornerShape(8.dp), fallback = frameUrl) }
+            Artwork(wideUrl, Modifier.weight(1f).height(poster * 1.5f).clip(RoundedCornerShape(12.dp)), fallback = frameUrl)
+        }
+        return
+    }
     Row(Modifier.padding(horizontal = Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         posterUrl?.let { Artwork(it, Modifier.width(96.dp).aspectRatio(2f / 3f), RoundedCornerShape(8.dp), fallback = frameUrl) }
         Artwork(wideUrl, Modifier.weight(1f).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)), fallback = frameUrl)

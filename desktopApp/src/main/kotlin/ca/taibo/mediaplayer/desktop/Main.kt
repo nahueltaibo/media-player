@@ -45,6 +45,7 @@ import ca.taibo.mediaplayer.desktop.video.MpvVideoReader
 import ca.taibo.mediaplayer.desktop.video.MpvVideoSession
 import ca.taibo.mediaplayer.desktop.video.VideoKeys
 import ca.taibo.mediaplayer.desktop.video.VideoSurface
+import ca.taibo.mediaplayer.desktop.video.WindowFullscreen
 import ca.taibo.mediaplayer.ui.app.VideoUi
 import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
@@ -114,11 +115,14 @@ fun main() {
     val videoKeys = VideoKeys()
     application {
         val window = rememberWindowState(width = 420.dp, height = 820.dp)
+        val fullscreen = remember { WindowFullscreen(window) }
         // Desktop paths need no access grant.
         val services = remember {
             AppServices(
                 core, Pickers(::pickFolder, folders::label, textFile = ::pickTextFile),
-                videoUi = video?.let { session -> VideoUi(surface = { VideoSurface(session, window, videoKeys) }) },
+                videoUi = video?.let { session ->
+                    VideoUi(surface = { VideoSurface(session, fullscreen, videoKeys) }, fullscreen = fullscreen)
+                },
             )
         }
         Window(
@@ -131,6 +135,7 @@ fun main() {
             state = window,
             onPreviewKeyEvent = videoKeys::handle,
         ) {
+            LaunchedEffect(Unit) { fullscreen.window = this@Window.window }
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
             LaunchedEffect(Unit) {
                 about = withContext(Dispatchers.IO) {

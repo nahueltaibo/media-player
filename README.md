@@ -38,7 +38,7 @@ Run the tests:
 cargo test --workspace --manifest-path engine\Cargo.toml
 ```
 
-The desktop app (`.\gradlew.bat :desktopApp:run`) has the same music features; it plays through the engine's own audio output and streams songs as they download. It plays video through libmpv: the Windows build downloads a pinned `libmpv-2.dll` and the installer carries it, while Linux and macOS use the system's libmpv (`apt install libmpv2`). Video opens full screen; Space plays and pauses, the arrows skip, F or F11 toggles full screen and Esc leaves it. `:desktopApp:test` plays a clip through libmpv when libmpv and FFmpeg are installed, and skips it otherwise.
+The desktop app (`.\gradlew.bat :desktopApp:run`) has the same music features; it plays through the engine's own audio output and streams songs as they download. It plays video through libmpv: the Windows build downloads a pinned `libmpv-2.dll` and the installer carries it, while Linux and macOS use the system's libmpv (`apt install libmpv2`). Video plays in the window: the full screen button, a double-click, F or F11 toggle full screen, Esc leaves it, Space plays and pauses, and the arrows skip. `:desktopApp:test` plays a clip through libmpv when libmpv and FFmpeg are installed, and skips it otherwise.
 
 ## How it fits together
 

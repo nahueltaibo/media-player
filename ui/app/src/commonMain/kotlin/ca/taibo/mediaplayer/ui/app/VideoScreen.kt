@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -56,6 +58,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -144,8 +148,10 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     }
 
     LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
+    val fullscreen = services.videoUi?.fullscreen
     DisposableEffect(Unit) {
         onDispose {
+            fullscreen?.exit()
             video.close()
             // The screen's own scope is gone by now.
             services.background.launch(Dispatchers.IO) { episodes.release() }
@@ -169,11 +175,27 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                     lastTouch++
                 },
                 onDoubleTap = { at ->
-                    val skip = if (at.x > size.width / 2) item.profile.skipForwardMs else -item.profile.skipBackMs
-                    video.seekTo(video.state.value.positionMs + skip)
+                    // A desktop's double-click toggles full screen, as in its other players.
+                    if (fullscreen != null) {
+                        fullscreen.toggle()
+                    } else {
+                        val skip = if (at.x > size.width / 2) item.profile.skipForwardMs else -item.profile.skipBackMs
+                        video.seekTo(video.state.value.positionMs + skip)
+                    }
                     lastTouch++
                 },
             )
+        }.pointerInput(Unit) {
+            // A mouse moving over the video shows the controls; a finger only by tapping.
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type == PointerEventType.Move && event.changes.any { it.type == PointerType.Mouse }) {
+                        controls = true
+                        lastTouch++
+                    }
+                }
+            }
         },
     ) {
         services.videoUi?.surface?.invoke(video)
@@ -202,7 +224,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             { CastButton(services.casting, onPick = pick, tint = Color.White) }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, castButton, onTouch = { lastTouch++ }, onMenu = {
+            Controls(item, video, navigator, castButton, fullscreen, onTouch = { lastTouch++ }, onMenu = {
                 menu = true
                 lastTouch++
             })
@@ -307,6 +329,7 @@ private fun Controls(
     video: VideoPlayback,
     navigator: Navigator,
     castButton: (@Composable () -> Unit)?,
+    fullscreen: FullscreenControl?,
     onTouch: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -323,6 +346,15 @@ private fun Controls(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             castButton?.invoke()
+            fullscreen?.let { f ->
+                val on by f.on.collectAsState()
+                IconButton(onClick = { f.toggle(); onTouch() }) {
+                    Icon(
+                        if (on) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                        contentDescription = if (on) "Exit full screen" else "Full screen", tint = Color.White,
+                    )
+                }
+            }
             IconButton(onClick = onMenu) {
                 Icon(Icons.Filled.Subtitles, contentDescription = "Audio, subtitles and speed", tint = Color.White)
             }

@@ -15,26 +15,17 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.window.WindowPlacement
-import androidx.compose.ui.window.WindowState
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.VideoPlayback
+import ca.taibo.mediaplayer.ui.app.FullscreenControl
 
-/**
- * The video's picture, drawn from mpv's frames. While it shows, the window goes full screen,
- * as the phone turns landscape, and comes back when the video closes.
- */
+/** The video's picture, drawn from mpv's frames; while it shows, [keys] reach it. */
 @Composable
-fun VideoSurface(session: MpvVideoSession, window: WindowState, keys: VideoKeys) {
+fun VideoSurface(session: MpvVideoSession, fullscreen: FullscreenControl, keys: VideoKeys) {
     val renderer by session.renderer.collectAsState()
-    DisposableEffect(window) {
-        val placement = window.placement
-        window.placement = WindowPlacement.Fullscreen
-        keys.attach(session, window)
-        onDispose {
-            keys.detach()
-            window.placement = placement
-        }
+    DisposableEffect(session) {
+        keys.attach(session, fullscreen)
+        onDispose { keys.detach() }
     }
     val r = renderer ?: return
     val frame by r.frames.collectAsState()
@@ -52,21 +43,21 @@ fun VideoSurface(session: MpvVideoSession, window: WindowState, keys: VideoKeys)
  */
 class VideoKeys {
     private var video: VideoPlayback? = null
-    private var window: WindowState? = null
+    private var fullscreen: FullscreenControl? = null
 
-    internal fun attach(video: VideoPlayback, window: WindowState) {
+    internal fun attach(video: VideoPlayback, fullscreen: FullscreenControl) {
         this.video = video
-        this.window = window
+        this.fullscreen = fullscreen
     }
 
     internal fun detach() {
         video = null
-        window = null
+        fullscreen = null
     }
 
     fun handle(event: KeyEvent): Boolean {
         val video = video ?: return false
-        val window = window ?: return false
+        val fullscreen = fullscreen ?: return false
         if (event.type != KeyEventType.KeyDown) return false
         val state = video.state.value
         val profile = state.item?.profile ?: return false
@@ -74,11 +65,10 @@ class VideoKeys {
             Key.Spacebar, Key.K, Key.MediaPlayPause -> video.playPause()
             Key.DirectionLeft, Key.J -> video.seekTo(state.positionMs - profile.skipBackMs)
             Key.DirectionRight, Key.L -> video.seekTo(state.positionMs + profile.skipForwardMs)
-            Key.F, Key.F11 -> window.placement =
-                if (window.placement == WindowPlacement.Fullscreen) WindowPlacement.Maximized else WindowPlacement.Fullscreen
+            Key.F, Key.F11 -> fullscreen.toggle()
             Key.Escape -> {
-                if (window.placement != WindowPlacement.Fullscreen) return false
-                window.placement = WindowPlacement.Maximized
+                if (!fullscreen.on.value) return false
+                fullscreen.exit()
             }
             else -> return false
         }

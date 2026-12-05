@@ -18,6 +18,7 @@ import ca.taibo.mediaplayer.library.Media3ChapterReader
 import ca.taibo.mediaplayer.library.RetrieverTagReader
 import ca.taibo.mediaplayer.library.RetrieverVideoReader
 import ca.taibo.mediaplayer.library.SafFolderReader
+import ca.taibo.mediaplayer.library.SafUserFiles
 import ca.taibo.mediaplayer.player.LibraryHost
 import ca.taibo.mediaplayer.player.ListenLog
 import ca.taibo.mediaplayer.player.Media3Player
@@ -100,6 +101,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                 castFinders = { castScope -> listOf(GoogleCastFinder(this, castScope), DlnaFinder(castScope)) },
                 publisher = { sources, engine -> TrackPublisher(sources, engine, { contentMedia(this, it) }) },
                 now = System::currentTimeMillis,
+                userFiles = SafUserFiles(this),
                 video = VideoSetup(
                     subtitleDefaults = SubtitleLanguages.defaultsFor(locale.language, locale.country),
                     openSubtitlesKey = BuildConfig.OPENSUBTITLES_API_KEY,

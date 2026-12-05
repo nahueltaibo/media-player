@@ -110,3 +110,6 @@ DELETE FROM source WHERE item_id = ? AND kind = ?;
 
 locationsOfKind:
 SELECT location FROM source WHERE kind = ?;
+
+itemsWithSource:
+SELECT DISTINCT item_id FROM source WHERE kind = ? AND location = ?;

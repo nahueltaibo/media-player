@@ -99,11 +99,7 @@ fun MusicHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         item {
             Shelf("Albums") {
                 items(loaded.take(SHELF_SIZE), key = { it.id.value }) { album ->
-                    MediaCard(
-                        album.title, album.artistName, CardStyle.Square,
-                        onClick = { navigator.open(Route.Album(album.id)) },
-                        artwork = artworkOrNull(album.artworkUrl),
-                    )
+                    AlbumCard(album, album.artistName, services, navigator)
                 }
             }
         }

@@ -19,6 +19,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
+import ca.taibo.mediaplayer.library.DesktopUserFiles
 import ca.taibo.mediaplayer.playback.Player
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
@@ -110,6 +111,7 @@ fun main() {
             castFinders = { castScope -> listOf(DlnaFinder(castScope)) },
             publisher = { sources, engine -> TrackPublisher(sources, engine) },
             now = System::currentTimeMillis,
+            userFiles = DesktopUserFiles(),
             video = VideoSetup(
                 subtitleDefaults = Locale.getDefault().let { SubtitleLanguages.defaultsFor(it.language, it.country) },
                 openSubtitlesKey = builtInKey("opensubtitles.key"),
@@ -140,7 +142,7 @@ fun main() {
         // Desktop paths need no access grant.
         val services = remember {
             AppServices(
-                core, Pickers(::pickFolder, folders::label, textFile = ::pickTextFile),
+                core, Pickers(::pickFolder, folders::label, textFile = ::pickTextFile, reveal = ::revealFile),
                 videoUi = video?.let { session ->
                     VideoUi(
                         surface = { VideoSurface(session, fullscreen, videoKeys) },
@@ -266,6 +268,18 @@ private const val MAX_TEXT_FILE = 64 * 1024L
 // Open does nothing while the name box is empty, so the box holds the folder shown, and "Use this
 // folder" picks it, or a folder selected in it. Setting the selected file instead would move the
 // chooser to that folder's parent, and round again.
+// Explorer opens the file's folder with it selected; elsewhere the folder opens.
+private fun revealFile(path: String) {
+    val file = java.io.File(path)
+    runCatching {
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            ProcessBuilder("explorer.exe", "/select,", file.absolutePath).start()
+        } else {
+            java.awt.Desktop.getDesktop().open(file.parentFile)
+        }
+    }
+}
+
 private suspend fun pickFolder(): String? {
     nativePick(folders = true, title = "Choose a folder")?.let { return it.getOrNull() }
     return pickFolderSwing()

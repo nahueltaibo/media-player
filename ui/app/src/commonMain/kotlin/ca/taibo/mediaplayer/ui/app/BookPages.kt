@@ -14,10 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,9 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.BookRow
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.db.PlaybackProgress
@@ -66,6 +66,7 @@ import ca.taibo.mediaplayer.streaming.BookBrowse
 import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.itemClicks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -78,7 +79,7 @@ internal fun bookColumns(width: Dp): Int = (width / BOOK_TILE_MIN).toInt().coerc
 private val BOOK_TILE_MIN = 150.dp
 
 /** The Books grid, [columns] across: cover, title, author and how far each was listened. */
-internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator, columns: Int) {
+internal fun LazyListScope.booksGrid(books: List<BookRow>, services: AppServices, navigator: Navigator, columns: Int) {
     if (books.isEmpty()) return
     item { SectionTitle("Books") }
     items(books.distinctBy { it.book.id }.chunked(columns), key = { row -> "books-" + row.first().book.id.value }) { row ->
@@ -87,7 +88,7 @@ internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator,
             horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             row.forEach { r ->
-                Box(Modifier.weight(1f)) { BookTile(r) { navigator.open(Route.Book(r.book.id, r.book.title)) } }
+                Box(Modifier.weight(1f)) { BookTile(r, services, navigator) { navigator.open(Route.Book(r.book.id, r.book.title)) } }
             }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
@@ -95,10 +96,12 @@ internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator,
 }
 
 @Composable
-private fun BookTile(row: BookRow, onClick: () -> Unit) {
+private fun BookTile(row: BookRow, services: AppServices, navigator: Navigator, onClick: () -> Unit) {
     val c = AppTheme.colors
     val book = row.book
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    val menu = rememberMenuState()
+    Column(Modifier.fillMaxWidth().itemClicks(onClick, menu::show)) {
+        ItemMenu(book, menu, services, navigator, played = row.progress?.played == true)
         Box {
             Artwork(
                 book.artworkUrl, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(8.dp),
@@ -187,6 +190,8 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
         item {
             Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = navigator::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = c.text) }
+                Spacer(Modifier.weight(1f))
+                if (book != null) ItemMenuButton(book, services, navigator, played = played, onDeleted = navigator::back)
             }
         }
         item {

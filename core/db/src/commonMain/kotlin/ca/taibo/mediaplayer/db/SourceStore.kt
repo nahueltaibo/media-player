@@ -11,6 +11,9 @@ interface SourceStore {
 
     fun removeSource(id: MediaId, source: MediaSource)
 
+    /** Every item that streams from the torrent [infoHash]. */
+    fun itemsWithTorrent(infoHash: String): List<MediaId>
+
     /** Paths of every downloaded subtitle a video still lists. */
     fun downloadedSubtitles(): Set<String>
 
@@ -42,6 +45,9 @@ internal class SqlSources(rows: LibraryRows) : SqlStore(rows), SourceStore {
         val (kind, location) = source.columns()
         playback.removeSource(id.value, kind, location)
     }
+
+    override fun itemsWithTorrent(infoHash: String): List<MediaId> =
+        playback.itemsWithSource("torrent", infoHash).executeAsList().map { MediaId(it) }
 
     override fun downloadedSubtitles(): Set<String> = playback.locationsOfKind(MediaLibrary.ONLINE_SUBTITLE_SOURCE).executeAsList().toSet()
 

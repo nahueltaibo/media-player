@@ -35,12 +35,15 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,6 +82,9 @@ fun App(services: AppServices, about: List<String>) {
     var themeMode by rememberSaveable { mutableStateOf(ThemeMode.System) }
     var settingsOpen by remember { mutableStateOf(false) }
     val navigator = remember { Navigator() }
+    // Deletes outlive the menu that asked: they run on the window's scope.
+    val windowScope = rememberCoroutineScope()
+    val deletions = remember { Deletions(services, windowScope) }
 
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
@@ -86,7 +92,7 @@ fun App(services: AppServices, about: List<String>) {
         onBackCompleted = navigator::back,
     )
 
-    AppTheme(themeMode) {
+    AppTheme(themeMode) { CompositionLocalProvider(LocalDeletions provides deletions) {
         val c = AppTheme.colors
         BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
             val window = WindowClass.of(maxWidth)
@@ -126,7 +132,13 @@ fun App(services: AppServices, about: List<String>) {
                         }
                     }
                     if (navigator.video != null) VideoScreen(services, navigator)
+                    // Above the tabs and the mini player, where they are.
+                    SnackbarHost(
+                        deletions.notices,
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = if (window == WindowClass.Expanded) Space.xl else 140.dp),
+                    )
                 }
+                DeleteDialog(deletions)
                 if (settingsOpen) {
                     SettingsSheet(
                         themeMode, onThemeMode = { themeMode = it }, services, about,
@@ -139,7 +151,7 @@ fun App(services: AppServices, about: List<String>) {
                 }
             }
         }
-    }
+    } }
 }
 
 /** What the open tab shows: its top page, or the page on top of its stack. */

@@ -1,9 +1,7 @@
 package ca.taibo.mediaplayer.ui.app
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
@@ -50,8 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ca.taibo.mediaplayer.ui.design.WindowClass
-import androidx.compose.foundation.layout.widthIn
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.engine.ShowDetail
@@ -63,14 +61,16 @@ import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.model.VideoQuality
 import ca.taibo.mediaplayer.playback.runtime
-import ca.taibo.mediaplayer.video.EpisodeEntry
-import ca.taibo.mediaplayer.video.LibraryVideoResolver
 import ca.taibo.mediaplayer.streaming.TmdbIds
-import ca.taibo.mediaplayer.video.VideoAvailability
-import ca.taibo.mediaplayer.video.VideoResolver
 import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.WindowClass
+import ca.taibo.mediaplayer.ui.design.itemClicks
+import ca.taibo.mediaplayer.video.EpisodeEntry
+import ca.taibo.mediaplayer.video.LibraryVideoResolver
+import ca.taibo.mediaplayer.video.VideoAvailability
+import ca.taibo.mediaplayer.video.VideoResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.flowOf
@@ -97,9 +97,13 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
     val c = AppTheme.colors
     val availability = movie?.let { availabilityOf(VideoTarget(it.tmdbId, it), rememberVideoResolver(services)) }
     LazyColumn(contentPadding = padding) {
-        item { PageBar(movie?.title.orEmpty(), navigator) }
+        val saved = movie?.let { progress[it.id] }
+        item {
+            PageBar(movie?.title.orEmpty(), navigator) {
+                if (movie != null) ItemMenuButton(movie, services, navigator, played = saved?.played == true, onDeleted = navigator::back)
+            }
+        }
         if (movie == null) return@LazyColumn
-        val saved = progress[movie.id]
         item { Picture(movie.posterUrl, wideArtwork(movie), movie.artworkUrl) }
         item {
             Column(Modifier.padding(Space.screen).widthIn(max = READABLE_WIDTH), verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -178,7 +182,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
     val title = show?.title ?: detail?.title.orEmpty()
     val year = show?.year ?: detail?.year
     LazyColumn(contentPadding = padding) {
-        item { PageBar(title, navigator) }
+        item { PageBar(title, navigator) { if (show != null) ItemMenuButton(show, services, navigator, onDeleted = navigator::back) } }
         item { Picture(show?.posterUrl ?: detail?.posterUrl, show?.let(::wideArtwork) ?: detail?.backdropUrl, show?.artworkUrl) }
         item {
             Column(Modifier.padding(Space.screen).widthIn(max = READABLE_WIDTH), verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -208,6 +212,11 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
                         null
                     } else {
                         { watched -> services.actions.setPlayed(inSeason.map { it.id }, watched) }
+                    },
+                    menu = {
+                        // Only a season with episodes on the device has anything to delete.
+                        val local = seasons.firstOrNull { it.number == season }
+                        if (local != null && inSeason.isNotEmpty()) ItemMenuButton(local, services, navigator)
                     },
                 )
             }
@@ -309,6 +318,7 @@ private fun SeasonBar(
     allWatched: Boolean,
     onPick: (Int) -> Unit,
     onMarkAll: ((Boolean) -> Unit)?,
+    menu: @Composable () -> Unit = {},
 ) {
     val c = AppTheme.colors
     var open by remember { mutableStateOf(false) }
@@ -335,6 +345,7 @@ private fun SeasonBar(
             if (onMarkAll != null) {
                 TextButton(onClick = { onMarkAll(!allWatched) }) { Text(if (allWatched) "Mark unwatched" else "Mark season watched") }
             }
+            menu()
         }
         Text(
             (listOf(plural(count, "episode")) + gaps.map { "Missing $it" }).joinToString(" · "),
@@ -345,17 +356,17 @@ private fun SeasonBar(
 
 private fun seasonName(n: Int) = if (n == 0) "Specials" else "Season $n"
 
-/** Frame, number and title, length, a progress bar, and a check when watched. Long-press toggles watched. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Frame, number and title, length, a progress bar, and a check when watched. ⋮, a long press or a right-click opens its menu. */
 @Composable
 private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgress?, target: VideoTarget, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
     val availability = availabilityOf(target, rememberVideoResolver(services))
+    val menu = rememberMenuState()
     Row(
-        Modifier.fillMaxWidth().combinedClickable(
+        Modifier.fillMaxWidth().itemClicks(
             onClick = { navigator.playVideo(episode, saved?.takeIf { !it.played }?.positionMs ?: 0) },
-            onLongClick = { services.actions.setPlayed(listOf(episode.id), saved?.played != true) },
-        ).padding(horizontal = Space.screen, vertical = Space.s),
+            onMenu = menu::show,
+        ).padding(start = Space.screen, end = Space.xs, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
@@ -380,6 +391,12 @@ private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgr
             AvailabilityBadge(availability)
         }
         if (saved?.played == true) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
+        Box {
+            IconButton(onClick = { menu.show(null) }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "More for ${row.title}", tint = c.muted)
+            }
+            ItemMenu(episode, menu, services, navigator, played = saved?.played == true)
+        }
     }
 }
 

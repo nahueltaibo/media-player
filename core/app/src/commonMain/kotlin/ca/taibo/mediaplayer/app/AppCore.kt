@@ -16,6 +16,9 @@ import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
 import ca.taibo.mediaplayer.library.ChapterReader
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.NoUserFiles
+import ca.taibo.mediaplayer.library.UserFiles
+import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.playback.ListenProgress
@@ -54,6 +57,8 @@ import ca.taibo.mediaplayer.video.VideoMatcher
 import ca.taibo.mediaplayer.video.VideoResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,6 +101,8 @@ class Platform(
     val startEngine: (dir: String, privacy: PrivacyMode) -> Streaming = ::startStreaming,
     /** Reads a streamed M4B's own chapters once cached; null where the platform can't. */
     val bookChapters: ChapterReader? = null,
+    /** Deletes files in the user's folders when they ask; none where the platform can't. */
+    val userFiles: UserFiles = NoUserFiles,
     /** Opens Open Library with its answers kept in a folder; tests swap it. */
     val openBooks: (cacheDir: String) -> BookCatalog = { openBookCatalog(it) },
 )
@@ -169,6 +176,8 @@ class AppCore(
     val engineError: String?,
     val scope: CoroutineScope,
     val now: () -> Long,
+    /** Deletes tracks, videos and books, from the user's folders or the cache. */
+    val deleter: MediaDeleter,
 )
 
 /**
@@ -291,5 +300,26 @@ fun buildAppCore(p: Platform): AppCore {
         player, scope, now, log = p.listenLog,
         chaptersOf = { (library.item(it) as? Book)?.chapters.orEmpty() }, io = Dispatchers.IO,
     )
-    return AppCore(library, p.scanner, player, casting, sources, tmdb, bookCatalog, sleepTimer, streaming, video, engineError, scope, now)
+    val deleter = MediaDeleter(
+        library, p.userFiles, cache, engine?.let { e -> { hash: String -> e.remove(hash) } }, now,
+        // On the scope's own thread, where the players are driven.
+        release = { ids -> withContext(scope.coroutineContext.minusKey(Job)) { release(ids, player, playback) }; streaming?.follower?.cancel(ids) },
+        busyTorrents = { streaming?.follower?.busyHashes().orEmpty() },
+        log = { p.log("MediaDeleter", it) },
+    )
+    return AppCore(
+        library, p.scanner, player, casting, sources, tmdb, bookCatalog, sleepTimer, streaming, video, engineError, scope, now, deleter,
+    )
+}
+
+/** Stops [ids] in the music player and the video, and takes them out of the queue. */
+private fun release(ids: Set<MediaId>, player: Player, video: VideoPlayback?) {
+    val state = player.state.value
+    val current = state.current?.item
+    if (current != null && (current.id in ids || (current as? BookPart)?.bookId in ids)) {
+        player.stop()
+    } else {
+        state.queue.filter { it.item.id in ids }.forEach(player::remove)
+    }
+    if (video != null && video.state.value.item?.id in ids) video.close()
 }

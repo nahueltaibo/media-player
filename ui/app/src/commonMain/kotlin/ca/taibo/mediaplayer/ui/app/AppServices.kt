@@ -18,6 +18,13 @@ class Pickers(
     val releaseFolder: (String) -> Unit = {},
     /** Shows the system file picker and returns the small text file chosen; null when cancelled. */
     val textFile: suspend () -> String? = { null },
+    /**
+     * Asks the user to let the app delete files in [folder], an added one; true once it may.
+     * Android shows the folder picker on it; elsewhere access is never missing.
+     */
+    val grantDelete: suspend (folder: String) -> Boolean = { true },
+    /** Shows a file in the system's file manager, selected; null where there is none to open. */
+    val reveal: ((path: String) -> Unit)? = null,
 )
 
 /** What the video screen needs from the platform's player. */

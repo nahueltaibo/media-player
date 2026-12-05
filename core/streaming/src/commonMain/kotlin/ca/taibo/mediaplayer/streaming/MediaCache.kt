@@ -44,11 +44,19 @@ class MediaCache(
      * Forgets [id]'s cached file, as when the user moved it to another torrent: it streams the new
      * one next. A file playing now is deleted at the next [enforce] once it isn't.
      */
-    fun forget(id: MediaId, playing: MediaId?) {
+    fun forget(id: MediaId, playing: MediaId?) = drop(id, playing, "for another version")
+
+    /**
+     * Deletes [id]'s downloaded file, as when the user removes the download; it streams again
+     * when next played. A file playing now is deleted at the next [enforce] once it isn't.
+     */
+    fun remove(id: MediaId) = drop(id, null, "as the user asked")
+
+    private fun drop(id: MediaId, playing: MediaId?, why: String) {
         for (cached in library.sources(id).map { it.source }.filterIsInstance<MediaSource.CachedFile>()) {
             library.removeSource(id, cached)
             if (id in protectedIds(playing)) orphans[cached.path] = id else files.delete(cached.path)
-            log("Dropped $id's cached file for another version")
+            log("Dropped $id's cached file $why")
         }
     }
 

@@ -142,6 +142,7 @@ fun TrackMenu(track: Track, services: AppServices, navigator: Navigator) {
             if (artist != null && name != null) {
                 MenuItem("Go to artist", Icons.Filled.Person) { open = false; navigator.open(Route.Artist(artist, name)) }
             }
+            DeleteEntries(track, open, services, close = { open = false })
         }
     }
     if (choosingPlaylist) AddToPlaylistDialog(listOf(track), services, onDone = { choosingPlaylist = false })

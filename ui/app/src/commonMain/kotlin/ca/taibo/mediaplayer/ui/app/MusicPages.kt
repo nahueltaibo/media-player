@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.db.PlaylistSummary
 import ca.taibo.mediaplayer.model.Album
+import ca.taibo.mediaplayer.model.Artist
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -147,6 +149,22 @@ private fun SongsPage(
     }
 }
 
+/** An album's card: a tap opens it, a long press or a right-click opens its menu. */
+@Composable
+internal fun AlbumCard(album: Album, subtitle: String?, services: AppServices, navigator: Navigator, modifier: Modifier = Modifier) {
+    val menu = rememberMenuState()
+    Box {
+        MediaCard(
+            album.title, subtitle, CardStyle.Square,
+            onClick = { navigator.open(Route.Album(album.id)) },
+            modifier = modifier,
+            artwork = artworkOrNull(album.artworkUrl),
+            onMenu = menu::show,
+        )
+        ItemMenu(album, menu, services, navigator)
+    }
+}
+
 @Composable
 private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navigator, padding: PaddingValues) {
     val album = remember(route) { services.library.item(route.id) as? Album }
@@ -155,7 +173,12 @@ private fun AlbumPage(route: Route.Album, services: AppServices, navigator: Navi
     // Local albums are on the device already; catalog ones can be kept offline.
     val key = OfflineKey.album(route.id).takeIf { CatalogIds.isCatalog(route.id) }
     LazyColumn(contentPadding = padding) {
-        item { PageBar("", navigator) { key?.let { KeepOfflineButton(it, services) } } }
+        item {
+            PageBar("", navigator) {
+                key?.let { KeepOfflineButton(it, services) }
+                if (album != null) ItemMenuButton(album, services, navigator, onDeleted = navigator::back)
+            }
+        }
         item {
             CoverHeader(album?.artworkUrl) {
                 Text(album?.title ?: "", style = pageTitle, color = c.text, modifier = Modifier.padding(top = Space.l))
@@ -187,17 +210,17 @@ private fun ArtistPage(route: Route.Artist, services: AppServices, navigator: Na
     val albums by remember(route) { services.library.albumsBy(route.id) }.collectAsState(emptyList())
     val tracks by remember(route) { services.library.tracksBy(route.id) }.collectAsState(emptyList())
     LazyColumn(contentPadding = padding) {
-        item { PageBar(route.name, navigator) }
+        item {
+            PageBar(route.name, navigator) {
+                ItemMenuButton(Artist(route.id, route.name), services, navigator, onDeleted = navigator::back)
+            }
+        }
         item { PlayButtons(tracks, services, Modifier.padding(vertical = Space.s)) }
         if (albums.isNotEmpty()) {
             item {
                 Shelf("Albums") {
                     items(albums, key = { it.id.value }) { album ->
-                        MediaCard(
-                            album.title, album.year?.toString(), CardStyle.Square,
-                            onClick = { navigator.open(Route.Album(album.id)) },
-                            artwork = artworkOrNull(album.artworkUrl),
-                        )
+                        AlbumCard(album, album.year?.toString(), services, navigator)
                     }
                 }
             }
@@ -230,12 +253,7 @@ private fun AlbumsPage(services: AppServices, navigator: Navigator, padding: Pad
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) { PageBar("Albums", navigator) }
         items(albums, key = { it.id.value }) { album ->
-            MediaCard(
-                album.title, album.artistName, CardStyle.Square,
-                onClick = { navigator.open(Route.Album(album.id)) },
-                modifier = Modifier.fillMaxWidth(),
-                artwork = artworkOrNull(album.artworkUrl),
-            )
+            AlbumCard(album, album.artistName, services, navigator, Modifier.fillMaxWidth())
         }
     }
 }

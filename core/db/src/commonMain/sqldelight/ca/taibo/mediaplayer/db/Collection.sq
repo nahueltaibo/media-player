@@ -171,3 +171,10 @@ SELECT s.id FROM item s WHERE s.kind = 'season' AND s.id LIKE 'local:%' AND NOT 
 emptyShows:
 SELECT id FROM item WHERE kind = 'show' AND id LIKE 'local:%'
     AND id NOT IN (SELECT parent_id FROM item WHERE kind = 'episode' AND parent_id IS NOT NULL);
+
+-- The added folder a scanned file came from.
+folderOfFile:
+SELECT folder_uri FROM scanned_file WHERE uri = ?;
+
+playlistsWithItem:
+SELECT DISTINCT playlist_id FROM playlist_item WHERE item_id = ?;

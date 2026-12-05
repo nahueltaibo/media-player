@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -39,6 +40,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,14 +88,36 @@ fun App(services: AppServices, about: List<String>) {
     // Deletes outlive the menu that asked: they run on the window's scope.
     val windowScope = rememberCoroutineScope()
     val deletions = remember { Deletions(services, windowScope) }
+    val selection = remember { Selection() }
+    val deleteSelection = remember {
+        {
+            val items = selection.items.toList()
+            if (items.isNotEmpty()) deletions.delete(items.map { it.id }, whatOfMany(items)) { selection.clear() }
+        }
+    }
+    // A selection belongs to the page it was made on.
+    LaunchedEffect(navigator.route, navigator.tab) { selection.clear() }
+    DisposableEffect(selection) {
+        SelectionKeys.selection = selection
+        SelectionKeys.delete = deleteSelection
+        SelectionKeys.busy = { deletions.pending != null || navigator.video != null || navigator.nowPlayingOpen }
+        onDispose {
+            SelectionKeys.selection = null
+            SelectionKeys.delete = null
+        }
+    }
 
+    // Back clears a selection before it leaves the page.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = navigator.canGoBack,
-        onBackCompleted = navigator::back,
+        isBackEnabled = navigator.canGoBack || selection.active,
+        onBackCompleted = {
+            val onPage = navigator.video == null && !navigator.nowPlayingOpen && !navigator.queueOpen
+            if (selection.active && onPage) selection.clear() else navigator.back()
+        },
     )
 
-    AppTheme(themeMode) { CompositionLocalProvider(LocalDeletions provides deletions) {
+    AppTheme(themeMode) { CompositionLocalProvider(LocalDeletions provides deletions, LocalSelection provides selection) {
         val c = AppTheme.colors
         BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
             val window = WindowClass.of(maxWidth)
@@ -103,6 +128,14 @@ fun App(services: AppServices, about: List<String>) {
                         WindowClass.Compact -> PhoneShell(services, navigator, onSettings)
                         WindowClass.Medium -> RailShell(services, navigator, onSettings)
                         WindowClass.Expanded -> DesktopShell(services, navigator, onSettings)
+                    }
+                    AnimatedVisibility(
+                        selection.active && navigator.video == null,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        enter = slideInVertically { -it },
+                        exit = slideOutVertically { -it },
+                    ) {
+                        SelectionBar(selection, services, navigator, deleteSelection, Modifier.windowInsetsPadding(WindowInsets.statusBars))
                     }
                     AnimatedVisibility(navigator.nowPlayingOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
                         NowPlaying(services, navigator)

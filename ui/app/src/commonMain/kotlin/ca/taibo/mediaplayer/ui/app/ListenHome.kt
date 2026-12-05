@@ -123,6 +123,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
         }
     }
 
+    SelectableItems(remember(books) { books.orEmpty().map { it.book }.distinctBy { it.id } })
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val columns = bookColumns(maxWidth)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {

@@ -28,6 +28,7 @@ import ca.taibo.mediaplayer.playback.VideoState
 import ca.taibo.mediaplayer.playback.VideoTrackPicks
 import ca.taibo.mediaplayer.playback.chooseAudio
 import ca.taibo.mediaplayer.playback.chooseSubtitle
+import ca.taibo.mediaplayer.ui.app.ZoomControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +86,23 @@ class MpvVideoSession(
     private var playJob: Job? = null
     private var subtitleJob: Job? = null
     private var ticker: Job? = null
+    private var ticks = 0
+    private val bars = BlackBars()
+    private val _fill = MutableStateFlow(false)
+
+    /** Fit shows the whole picture; fill covers the screen and cuts off what overflows. Kept across videos. */
+    val zoom: ZoomControl = object : ZoomControl {
+        override val fill: StateFlow<Boolean> = _fill.asStateFlow()
+
+        override fun toggle() {
+            _fill.value = !_fill.value
+            scope.launch { applyZoom() }
+        }
+    }
+
+    private fun applyZoom() {
+        core?.set("panscan", if (_fill.value) "1.0" else "0.0")
+    }
 
     // The video's subtitle files: beside it or downloaded, and from its torrent.
     private var sidecars: List<MediaSource.Subtitle> = emptyList()
@@ -153,6 +171,7 @@ class MpvVideoSession(
             }
             mpv.set("start", if (startMs > 0) "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
             mpv.set("speed", "1")
+            mpv.set("sub-delay", "0")
             mpv.set("pause", "no")
             // A video opened while casting, such as the next episode, goes to the same device.
             val device = castDevice
@@ -183,6 +202,7 @@ class MpvVideoSession(
             .onSuccess {
                 core = it
                 _renderer.value = it.renderer
+                applyZoom()
             }
             .onFailure {
                 log("mpv didn't start: $it")
@@ -197,6 +217,9 @@ class MpvVideoSession(
             Mpv.EVENT_FILE_LOADED -> {
                 // The start position was for this file only.
                 mpv.set("start", "none")
+                // A new file gets a fresh detector; the last one's crop goes.
+                bars.reset()
+                mpv.set("video-crop", BlackBars.NONE)
                 loaded = true
                 addSubtitles()
                 autoSelect()
@@ -319,6 +342,13 @@ class MpvVideoSession(
     // Devices play at their own speed.
     override fun setSpeed(speed: Float) = withCore { if (!onDevice) it.set("speed", speed.toString()) }
 
+    override val subtitleDelaySupported: Boolean get() = true
+
+    // Cast devices keep the subtitle's own timing.
+    override fun setSubtitleDelay(delayMs: Long) = withCore {
+        if (!onDevice) it.set("sub-delay", "%.3f".format(java.util.Locale.ROOT, delayMs.coerceIn(-MAX_SUB_DELAY_MS, MAX_SUB_DELAY_MS) / 1000.0))
+    }
+
     override fun selectAudio(id: String) = withCore { mpv ->
         if (onDevice) return@withCore castSelect(audio = id)
         val tracks = mpv.tracks()
@@ -425,6 +455,7 @@ class MpvVideoSession(
             while (isActive) {
                 delay(TICK_MS)
                 refresh()
+                if (++ticks % BARS_EVERY_TICKS == 0 && loaded && !onDevice) core?.let(bars::check)
             }
         }
     }
@@ -448,6 +479,7 @@ class MpvVideoSession(
             ended = ended,
             error = error,
             speed = mpv.double("speed")?.toFloat() ?: 1f,
+            subtitleDelayMs = mpv.double("sub-delay")?.let { Math.round(it * 1000) } ?: 0,
             audioTracks = options(tracks, "audio"),
             subtitleTracks = options(tracks, "sub"),
             notice = notice,
@@ -695,6 +727,9 @@ class MpvVideoSession(
 
     private companion object {
         const val TICK_MS = 250L
+
+        // Black bars are looked for once a second.
+        const val BARS_EVERY_TICKS = 4
         const val HANDOFF_WAIT_MS = 3_000L
         const val NOTICE_MS = 8_000L
     }
@@ -721,3 +756,6 @@ internal fun trackOptions(tracks: List<MpvTrack>, unnamed: String): List<MediaTr
  */
 internal fun showsPreferred(audio: String?, subtitle: String?): Boolean =
     ca.taibo.mediaplayer.playback.languageBase(audio) == null || !ca.taibo.mediaplayer.playback.sameLanguage(audio, subtitle)
+
+/** The furthest subtitles move either way; a bigger gap means a subtitle for another cut. */
+private const val MAX_SUB_DELAY_MS = 600_000L

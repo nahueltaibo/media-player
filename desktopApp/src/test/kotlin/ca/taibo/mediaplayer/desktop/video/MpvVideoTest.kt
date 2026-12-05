@@ -11,7 +11,9 @@ import ca.taibo.mediaplayer.playback.VideoState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.jetbrains.skia.Bitmap
 import java.io.File
+import javax.swing.SwingUtilities
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -103,6 +105,82 @@ class MpvVideoTest {
             session.close()
             session.shutdown()
         }
+    }
+
+    @Test
+    fun blackBarsInThePictureAreCroppedSoItFillsAWideScreen() = runBlocking {
+        if (Mpv.library.isFailure) return@runBlocking
+        // A 2.39:1 picture stored in a 16:9 frame, as trailers often are.
+        val out = File(dir, "bars.mp4")
+        val made = runCatching {
+            ProcessBuilder(
+                "ffmpeg", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=size=640x268:rate=24:duration=20",
+                "-vf", "pad=640:360:0:46:black", "-c:v", "libx264", "-pix_fmt", "yuv420p", out.path,
+            ).redirectErrorStream(true).start().waitFor() == 0
+        }.getOrDefault(false)
+        if (!made) return@runBlocking
+        val library = openMediaLibrary(null)
+        val movie = Movie(MediaId("local:movie:3"), "Bars", durationMs = 20_000)
+        library.upsert(movie, 1)
+        library.addSource(movie.id, StoredSource(MediaSource.UserFile(out.path), null, pinned = false, addedAtMs = 0))
+        val session = MpvVideoSession(library, UnavailablePlayer(), null, mpvOptions = mapOf("ao" to "null"))
+        try {
+            session.play(movie)
+            session.await { it.playing }
+            // A 21:9 screen, as an ultrawide's.
+            val renderer = assertNotNull(session.renderer.value)
+            renderer.resize(860, 360)
+            // Without the crop, the top middle and the left middle are black bars.
+            val filled = withTimeout(15_000) {
+                renderer.frames.first { frame ->
+                    frame != null && onUiThread { lit(frame, 430, 6) && lit(frame, 6, 180) }
+                }
+            }
+            assertNotNull(filled)
+
+            // Fill zooms in past the edges; fit shows the whole picture again.
+            assertEquals(false, session.zoom.fill.value)
+            session.zoom.toggle()
+            assertEquals(true, session.zoom.fill.value)
+            session.zoom.toggle()
+            assertEquals(false, session.zoom.fill.value)
+        } finally {
+            session.close()
+            session.shutdown()
+        }
+    }
+
+    private fun lit(frame: VideoFrame, x: Int, y: Int): Boolean {
+        if (frame.image.isClosed || frame.image.width <= x || frame.image.height <= y) return false
+        val bitmap = Bitmap.makeFromImage(frame.image)
+        val c = bitmap.getColor(x, y)
+        bitmap.close()
+        return ((c shr 16) and 0xFF) + ((c shr 8) and 0xFF) + (c and 0xFF) > 60
+    }
+
+    private fun <T> onUiThread(block: () -> T): T {
+        var result: T? = null
+        SwingUtilities.invokeAndWait { result = block() }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+
+    @Test
+    fun barsAreCroppedOnlyWhenThereAreSome() {
+        fun meta(w: Int, h: Int, x: Int, y: Int) =
+            """{"lavfi.cropdetect.w":"$w","lavfi.cropdetect.h":"$h","lavfi.cropdetect.x":"$x","lavfi.cropdetect.y":"$y"}"""
+        // A wide movie in a 16:9 frame.
+        assertEquals("1920x804+0+138", BlackBars.cropFor(meta(1920, 804, 0, 138), 1920, 1080))
+        // A 4:3 show in a 16:9 frame: the sides go.
+        assertEquals("1440x1080+240+0", BlackBars.cropFor(meta(1440, 1080, 240, 0), 1920, 1080))
+        // A few dark pixels at the edge aren't bars, and only the sides with bars are cropped.
+        assertEquals(null, BlackBars.cropFor(meta(1916, 1076, 2, 2), 1920, 1080))
+        assertEquals("1920x804+0+138", BlackBars.cropFor(meta(1916, 804, 2, 138), 1920, 1080))
+        // A dark scene, and no reading yet.
+        assertEquals(null, BlackBars.cropFor(meta(1920, 200, 0, 440), 1920, 1080))
+        assertEquals(null, BlackBars.cropFor(meta(-1918, -1078, 1918, 1078), 1920, 1080))
+        assertEquals(null, BlackBars.cropFor(null, 1920, 1080))
     }
 
     @Test

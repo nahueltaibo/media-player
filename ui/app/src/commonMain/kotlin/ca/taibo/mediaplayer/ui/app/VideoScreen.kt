@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -242,7 +244,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, castButton, fullscreen, onTouch = { lastTouch++ }, onMenu = {
+            Controls(item, video, navigator, castButton, fullscreen, services.videoUi?.zoom, onTouch = { lastTouch++ }, onMenu = {
                 menu = true
                 lastTouch++
             })
@@ -349,6 +351,7 @@ private fun Controls(
     navigator: Navigator,
     castButton: (@Composable () -> Unit)?,
     fullscreen: FullscreenControl?,
+    zoom: ZoomControl?,
     onTouch: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -365,6 +368,15 @@ private fun Controls(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             castButton?.invoke()
+            zoom?.let { z ->
+                val fill by z.fill.collectAsState()
+                IconButton(onClick = { z.toggle(); onTouch() }) {
+                    Icon(
+                        if (fill) Icons.Filled.FitScreen else Icons.Filled.ZoomOutMap,
+                        contentDescription = if (fill) "Fit to screen" else "Fill screen", tint = Color.White,
+                    )
+                }
+            }
             fullscreen?.let { f ->
                 val on by f.on.collectAsState()
                 IconButton(onClick = { f.toggle(); onTouch() }) {
@@ -441,6 +453,9 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
         MenuSection("Subtitles")
         MenuOption("Off", state.subtitleTracks.none { it.selected }) { video.selectSubtitle(null) }
         state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected, t.note) { video.selectSubtitle(t.id) } }
+        if (video.subtitleDelaySupported && state.castingTo == null && state.subtitleTracks.any { it.selected }) {
+            SubtitleTiming(state.subtitleDelayMs, video::setSubtitleDelay)
+        }
         online?.let { SearchOnline(item, it, video) }
         MenuSection("Speed")
         val castingTo = state.castingTo
@@ -451,6 +466,32 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
             item.profile.speedChoices.forEach { s -> MenuOption(speedLabel(s), state.speed == s) { video.setSpeed(s) } }
         }
     }
+}
+
+/** Moves the shown subtitle earlier or later, for one that runs ahead of or behind the voices. */
+@Composable
+private fun SubtitleTiming(delayMs: Long, set: (Long) -> Unit) {
+    MenuSection("Subtitle timing")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { set(delayMs - SUBTITLE_STEP_MS) }) { Text("− Earlier", color = Color.White, style = AppTheme.type.body) }
+        Text(
+            subtitleDelayLabel(delayMs), color = Color.White, style = AppTheme.type.caption, textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { set(delayMs + SUBTITLE_STEP_MS) }) { Text("Later +", color = Color.White, style = AppTheme.type.body) }
+    }
+    if (delayMs != 0L) MenuOption("Reset timing", selected = false) { set(0) }
+}
+
+/** Each press moves subtitles this much; a tenth of a second is too fine to notice, half a second too coarse. */
+private const val SUBTITLE_STEP_MS = 250L
+
+/** "On time", or how far subtitles are moved, as "0.75 s later". */
+internal fun subtitleDelayLabel(delayMs: Long): String {
+    if (delayMs == 0L) return "On time"
+    val seconds = kotlin.math.abs(delayMs) / 1000.0
+    val text = ((seconds * 100).toLong() / 100.0).toString().trimEnd('0').trimEnd('.')
+    return "$text s " + if (delayMs > 0) "later" else "earlier"
 }
 
 private sealed interface Online {
@@ -534,6 +575,7 @@ private fun OnlineHit(hit: SubtitleHit, downloading: Boolean, enabled: Boolean, 
         Column {
             val notes = listOfNotNull(
                 "in sync".takeIf { hit.hashMatch },
+                "same release".takeIf { hit.sameRelease && !hit.hashMatch },
                 "for the hard of hearing".takeIf { hit.hearingImpaired },
                 "machine translated".takeIf { hit.machineTranslated },
             )

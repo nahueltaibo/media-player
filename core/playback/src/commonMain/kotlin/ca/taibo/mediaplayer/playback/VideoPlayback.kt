@@ -52,6 +52,8 @@ data class VideoState(
     val subtitleTracks: List<MediaTrackOption> = emptyList(),
     val castingTo: String? = null,
     val notice: String? = null,
+    /** How much later than their timing subtitles show; negative shows them earlier. */
+    val subtitleDelayMs: Long = 0,
 )
 
 /**
@@ -83,6 +85,15 @@ interface VideoPlayback {
      * just downloaded. False when nothing plays or the file isn't one of the video's subtitles.
      */
     suspend fun showSubtitle(path: String): Boolean
+
+    /** Whether [setSubtitleDelay] works on this player. */
+    val subtitleDelaySupported: Boolean get() = false
+
+    /**
+     * Shows subtitles [delayMs] later than their timing, or earlier when negative, to fit one made
+     * for another cut. Each video starts at zero.
+     */
+    fun setSubtitleDelay(delayMs: Long) {}
 
     /** Stops and closes the video; its position is saved on the way out. */
     fun close()

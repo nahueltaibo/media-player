@@ -44,6 +44,8 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
             "demuxer-readahead-secs" to "30",
             "network-timeout" to "60",
             "ytdl" to "no",
+            // Finds black bars stored in the picture, which BlackBars then crops.
+            "vf" to BlackBars.FILTER,
         ) + extraOptions,
     )
     val renderer = MpvRenderer(mpv, handle)

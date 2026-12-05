@@ -65,7 +65,9 @@ import ca.taibo.mediaplayer.ui.app.VideoUi
 import ca.taibo.mediaplayer.ui.design.TextEntry
 import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
+import ca.taibo.mediaplayer.video.fallbackTmdbKey
 import ca.taibo.mediaplayer.video.sampleFile
+import ca.taibo.mediaplayer.video.sampleSource
 import java.io.File
 import java.time.LocalDate
 import java.util.Locale
@@ -99,7 +101,8 @@ fun main() {
             secrets = DpapiSecrets(File(dataDir, "secrets")),
             engineDir = File(dataDir, "engine").absolutePath,
             catalogDir = File(dataDir, "catalog").absolutePath,
-            tmdbKey = builtInTmdbKey(),
+            // A key saved in Settings still wins over this one.
+            tmdbKey = fallbackTmdbKey(System.getenv("TMDB_API_KEY"), builtInTmdbKey()),
             scope = scope,
             castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             // A desktop can't tell mobile data from Wi-Fi.
@@ -117,7 +120,7 @@ fun main() {
                 subtitleDefaults = Locale.getDefault().let { SubtitleLanguages.defaultsFor(it.language, it.country) },
                 openSubtitlesKey = builtInKey("opensubtitles.key"),
                 subtitleDir = subtitleDir.absolutePath,
-                sample = ::sampleFile,
+                sample = { sampleSource(it, ::sampleFile) },
                 today = { LocalDate.now().toEpochDay() },
                 session = { parts ->
                     MpvVideoSession(
@@ -150,6 +153,7 @@ fun main() {
                         castTo = session::castTo,
                         fullscreen = fullscreen,
                         hiddenPointer = blankPointer,
+                        zoom = session.zoom,
                     )
                 },
             )

@@ -26,6 +26,22 @@ class FileFolderReaderTest {
     }
 
     @Test
+    fun videosComeWithTheirSidecarSubtitles() {
+        touch("Movies/Dune.2021.mkv")
+        touch("Movies/Dune.2021.en.srt")
+        touch("Movies/Dune.2021.es.forced.vtt")
+        touch("Movies/notes.txt")
+        val files = reader.audioFiles(root.path)
+        val video = files.single()
+        assertEquals("Dune.2021.mkv", video.name)
+        assertEquals(true, video.isVideo)
+        assertEquals(
+            listOf(File(root, "Movies/Dune.2021.en.srt").path, File(root, "Movies/Dune.2021.es.forced.vtt").path),
+            video.subtitles,
+        )
+    }
+
+    @Test
     fun filesKnowTheirFoldersAndBookCover() {
         touch("Herbert/Dune/CD 1/01.mp3")
         touch("Herbert/Dune/front.png")

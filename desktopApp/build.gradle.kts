@@ -85,6 +85,9 @@ compose.desktop {
         mainClass = "ca.taibo.mediaplayer.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
+            // jlink only bundles the modules listed here. Without java.sql the installed app crashes at start
+            // (SQLDelight's SQLite JDBC driver); the rest cover HTTPS, JNA and the JVM's own diagnostics.
+            modules("java.sql", "java.naming", "java.management", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "jdk.accessibility")
             appResourcesRootDir.set(layout.dir(libmpv.map { it.outputs.files.singleFile }))
             packageName = "MediaPlayer"
             // CI passes the run number, as the APK's versionName does, so every MSI upgrades the last one.

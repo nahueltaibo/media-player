@@ -223,7 +223,7 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
             Button(
                 onClick = {
                     when {
-                        item is Playable -> navigator.playVideo(item, if (resumes) saved?.positionMs ?: 0 else 0)
+                        item is Playable -> navigator.playVideo(item, if (resumes) saved.positionMs else 0)
                         next != null -> navigator.playVideo(next.episode, next.startMs)
                         else -> open(item, navigator)
                     }

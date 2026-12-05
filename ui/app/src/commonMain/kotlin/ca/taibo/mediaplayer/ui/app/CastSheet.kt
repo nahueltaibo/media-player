@@ -157,7 +157,7 @@ private fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDismi
             }
             if (blocked) {
                 Text(
-                    "A video is playing on ${videoDevice?.name}. Stop it from the video player to cast music.",
+                    "A video is playing on ${videoDevice.name}. Stop it from the video player to cast music.",
                     style = AppTheme.type.caption, color = c.accentInk,
                 )
             }

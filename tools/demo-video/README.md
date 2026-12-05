@@ -45,6 +45,7 @@ Cut a clip from a recording: `ffmpeg -ss 00:01:12 -to 00:01:20 -i rec.mkv -an -c
 - One scene per thing the reviewer should see. Keep each line to one or two short sentences; the whole video should be about 30 to 90 seconds.
 - A still stays up as long as its line. A clip plays to its end (up to `max_seconds`, default 60) and freezes on its last frame if the line is longer.
 - `title` adds a title card read with `intro`. Leave `title` out to skip it.
+- `"audio": "sample.wav"` plays a sound after the line, for changes you hear rather than see (such as playback speed). The scene lasts until it ends.
 - Voices: `af_heart` (default), `af_bella`, `am_michael`, `bf_emma`, `bm_george`. `speed` defaults to 1.0.
 - Say what the change does, in the words a user would use. Mention anything QA found broken.
 

@@ -141,6 +141,13 @@ def main() -> None:
         tts(kokoro, sc["say"], sc.get("voice", voice), speed, wav)
         speech = duration(wav)
         length = max(speech + GAP, float(sc.get("min_seconds", 0)))
+        # A sound to hear after the line, such as playback at another speed.
+        sound = sc.get("audio")
+        if sound:
+            sound = (base / sound).resolve() if not Path(sound).is_absolute() else Path(sound)
+            if not sound.exists():
+                sys.exit(f"Scene {i}: {sound} not found")
+            length = max(length, speech + 0.4 + duration(sound) + GAP)
         media = sc.get("image") or sc.get("clip")
         src = (base / media).resolve() if not Path(media).is_absolute() else Path(media)
         if not src.exists():
@@ -153,8 +160,13 @@ def main() -> None:
             vin = ["-loop", "1", "-framerate", "30", "-i", str(src)]
             vf = fit
         part = work / f"{i:02d}.mp4"
-        run(["ffmpeg", "-y", "-v", "error", *vin, "-i", str(wav),
-             "-filter_complex", f"[0:v]{vf}[v];[1:a]aresample=48000,apad[a]",
+        ain, af = ["-i", str(wav)], "[1:a]aresample=48000,apad[a]"
+        if sound:
+            ain += ["-i", str(sound)]
+            af = ("[1:a]aresample=48000,aformat=channel_layouts=mono,apad=pad_dur=0.4[s];"
+                  "[2:a]aresample=48000,aformat=channel_layouts=mono[x];[s][x]concat=n=2:v=0:a=1,apad[a]")
+        run(["ffmpeg", "-y", "-v", "error", *vin, *ain,
+             "-filter_complex", f"[0:v]{vf}[v];{af}",
              "-map", "[v]", "-map", "[a]", "-t", f"{length:.3f}",
              "-c:v", "libx264", "-preset", "medium", "-crf", "26", "-tune", "stillimage" if not sc.get("clip") else "film",
              "-c:a", "aac", "-b:a", "128k", "-ac", "1", str(part)])

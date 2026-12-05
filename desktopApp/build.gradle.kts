@@ -1,4 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.net.URI
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -54,7 +56,7 @@ val libmpv = tasks.register("libmpv") {
         val out = dir.get().asFile.apply { deleteRecursively(); mkdirs() }
         if (!windows) return@doLast
         val file = archive.get().asFile
-        fun sum() = java.security.MessageDigest.getInstance("SHA-256").let { md ->
+        fun sum() = MessageDigest.getInstance("SHA-256").let { md ->
             file.inputStream().use { input ->
                 val buffer = ByteArray(1 shl 16)
                 while (true) {
@@ -67,7 +69,7 @@ val libmpv = tasks.register("libmpv") {
         }
         if (!file.isFile || sum() != expected) {
             file.parentFile.mkdirs()
-            java.net.URI(url).toURL().openStream().use { input -> file.outputStream().use { input.copyTo(it) } }
+            URI(url).toURL().openStream().use { input -> file.outputStream().use { input.copyTo(it) } }
         }
         val sum = sum()
         check(sum == expected) { "libmpv download has SHA-256 $sum, expected $expected" }

@@ -179,10 +179,18 @@ private suspend fun pickTextFile(): String? = withContext(Dispatchers.Main) {
 
 private const val MAX_TEXT_FILE = 64 * 1024L
 
-// Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires. Open with
-// no folder selected, as after going into the folder wanted, picks the folder the chooser shows.
+// Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires. Swing's
+// Open does nothing while the name box is empty, so going into a folder fills it with that folder:
+// "Use this folder" then picks the folder shown, or a folder selected in it.
 private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {
-    val chooser = JFileChooser().apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY }
+    val chooser = JFileChooser().apply {
+        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+        isAcceptAllFileFilterUsed = false
+        dialogTitle = "Choose a folder"
+        approveButtonText = "Use this folder"
+        addPropertyChangeListener(JFileChooser.DIRECTORY_CHANGED_PROPERTY) { selectedFile = currentDirectory }
+        selectedFile = currentDirectory
+    }
     if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
     (chooser.selectedFile ?: chooser.currentDirectory)?.absolutePath
 }

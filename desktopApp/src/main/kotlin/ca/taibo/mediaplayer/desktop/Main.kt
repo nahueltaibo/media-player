@@ -53,6 +53,7 @@ import java.io.File
 import java.time.LocalDate
 import java.util.Locale
 import javax.swing.JFileChooser
+import javax.swing.plaf.basic.BasicFileChooserUI
 
 fun main() {
     val dataDir = File(System.getProperty("user.home"), ".media-player")
@@ -180,17 +181,19 @@ private suspend fun pickTextFile(): String? = withContext(Dispatchers.Main) {
 private const val MAX_TEXT_FILE = 64 * 1024L
 
 // Runs on Compose's main dispatcher, which is the Swing thread, as JFileChooser requires. Swing's
-// Open does nothing while the name box is empty, so going into a folder fills it with that folder:
-// "Use this folder" then picks the folder shown, or a folder selected in it.
+// Open does nothing while the name box is empty, so the box holds the folder shown, and "Use this
+// folder" picks it, or a folder selected in it. Setting the selected file instead would move the
+// chooser to that folder's parent, and round again.
 private suspend fun pickFolder(): String? = withContext(Dispatchers.Main) {
     val chooser = JFileChooser().apply {
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         isAcceptAllFileFilterUsed = false
         dialogTitle = "Choose a folder"
         approveButtonText = "Use this folder"
-        addPropertyChangeListener(JFileChooser.DIRECTORY_CHANGED_PROPERTY) { selectedFile = currentDirectory }
-        selectedFile = currentDirectory
     }
+    fun showFolder() = (chooser.ui as? BasicFileChooserUI)?.setFileName(chooser.currentDirectory.absolutePath)
+    chooser.addPropertyChangeListener(JFileChooser.DIRECTORY_CHANGED_PROPERTY) { showFolder() }
+    showFolder()
     if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return@withContext null
     (chooser.selectedFile ?: chooser.currentDirectory)?.absolutePath
 }

@@ -90,9 +90,9 @@ compose.desktop {
             modules("java.sql", "java.naming", "java.management", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "jdk.accessibility")
             appResourcesRootDir.set(layout.dir(libmpv.map { it.outputs.files.singleFile }))
             packageName = "MediaPlayer"
-            // Shown as the installer's notices page. It also keeps jpackage's wizard (Welcome, Install, Finish):
-            // without a folder page or a license, the MSI installs silently behind a bare progress box.
-            licenseFile.set(rootProject.file("THIRD_PARTY_NOTICES.md"))
+            // The installer's license page, in plain text (jpackage shows Markdown raw). It also keeps the wizard
+            // (license, progress, Finish): with no folder page and no license, the MSI installs behind a bare progress box.
+            licenseFile.set(project.file("installer/NOTICES.txt"))
             // CI passes the run number, as the APK's versionName does, so every MSI upgrades the last one.
             packageVersion = "0.2.${System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0}"
             windows {

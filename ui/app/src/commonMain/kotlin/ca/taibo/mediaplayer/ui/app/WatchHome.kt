@@ -1,6 +1,12 @@
 package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import ca.taibo.mediaplayer.model.VideoItem
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -78,6 +84,7 @@ import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.scaledWidth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -211,15 +218,38 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
     val episodes by remember(item.id) { if (item is Show) services.library.episodesOf(item.id) else flowOf(emptyList()) }
         .collectAsState(emptyList())
     val next = if (item is Show) nextToWatch(episodes, progress) else null
-    Box(
-        Modifier.padding(horizontal = Space.screen, vertical = Space.s).fillMaxWidth().aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp)),
-    ) {
+    val wide = AppTheme.window.wide
+    BoxWithConstraints(Modifier.padding(horizontal = Space.screen, vertical = Space.s).fillMaxWidth()) {
+    // A phone gets a 16:9 frame; a big screen a cinema-wide banner, as Netflix and Prime Video do,
+    // so the shelves still show below it.
+    val height = if (wide) (maxWidth * 0.42f).coerceAtMost(HERO_MAX_HEIGHT) else maxWidth * 9f / 16f
+    Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(if (wide) 16.dp else 12.dp))) {
         Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
-        Column(Modifier.align(Alignment.BottomStart).padding(Space.l)) {
-            Text(heroTitle(item), style = AppTheme.type.section, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (wide) {
+            // Darkens the left side, where the title and synopsis sit.
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.8f), 0.6f to Color.Transparent),
+                ),
+            )
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(if (wide) Space.xxl else Space.l).widthIn(max = 560.dp),
+        ) {
+            Text(
+                heroTitle(item), style = if (wide) AppTheme.type.display else AppTheme.type.section, color = Color.White,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
             cardLine(item, saved)?.let { Text(it, style = AppTheme.type.caption, color = Color.White.copy(alpha = 0.8f)) }
+            val overview = (item as? VideoItem)?.overview
+            if (wide && overview != null) {
+                Text(
+                    overview, style = AppTheme.type.body, color = Color.White.copy(alpha = 0.85f), maxLines = 3,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Button(
                 onClick = {
                     when {
@@ -240,9 +270,24 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
                     },
                 )
             }
+            // Big screens add the way to the page, beside Play, as Netflix's "More info".
+            if (wide && (item is Playable || next != null)) {
+                OutlinedButton(
+                    onClick = { open(item, navigator) },
+                    modifier = Modifier.padding(top = Space.s),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                ) {
+                    Icon(Icons.Outlined.Info, contentDescription = null)
+                    Text("Details", modifier = Modifier.padding(start = Space.xs))
+                }
+            }
+            }
         }
     }
+    }
 }
+
+private val HERO_MAX_HEIGHT = 520.dp
 
 private fun heroTitle(item: CatalogItem) = when (item) {
     is Movie -> item.year?.let { "${item.title} ($it)" } ?: item.title
@@ -278,7 +323,7 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
     val c = AppTheme.colors
     val style = CardStyle.Wide
     Column(
-        Modifier.width(style.width).clip(RoundedCornerShape(8.dp)).combinedClickable(
+        Modifier.width(style.scaledWidth).clip(RoundedCornerShape(8.dp)).combinedClickable(
             onClick = {
                 if (item is Episode || (item is Movie && saved != null && !saved.played && saved.positionMs > 0)) {
                     navigator.playVideo(item as Playable, saved?.takeIf { !it.played }?.positionMs ?: 0)

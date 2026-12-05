@@ -60,7 +60,7 @@ fun MediaCard(
 ) {
     val c = AppTheme.colors
     Column(
-        modifier.width(style.width).clip(cardCorner).clickable(onClick = onClick),
+        modifier.width(style.scaledWidth).clip(cardCorner).clickable(onClick = onClick),
         horizontalAlignment = if (style == CardStyle.Circle) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Box(
@@ -92,10 +92,11 @@ fun MediaCard(
 @Composable
 fun SkeletonCard(style: CardStyle, modifier: Modifier = Modifier) {
     val c = AppTheme.colors
-    Column(modifier.width(style.width)) {
+    val width = style.scaledWidth
+    Column(modifier.width(width)) {
         Box(Modifier.fillMaxWidth().aspectRatio(style.aspect).clip(style.shape()).background(c.skeleton))
-        Box(Modifier.padding(top = Space.s).width(style.width * 0.7f).height(12.dp).clip(CircleShape).background(c.skeleton))
-        Box(Modifier.padding(top = Space.xs).width(style.width * 0.45f).height(10.dp).clip(CircleShape).background(c.skeleton))
+        Box(Modifier.padding(top = Space.s).width(width * 0.7f).height(12.dp).clip(CircleShape).background(c.skeleton))
+        Box(Modifier.padding(top = Space.xs).width(width * 0.45f).height(10.dp).clip(CircleShape).background(c.skeleton))
     }
 }
 

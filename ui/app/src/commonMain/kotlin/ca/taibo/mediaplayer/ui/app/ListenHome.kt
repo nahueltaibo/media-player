@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -121,6 +122,8 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
         }
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val columns = bookColumns(maxWidth)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item { ScreenHeader("Listen", onSettings) }
         if (scan is ScanState.Scanning) item { ScanProgress(scan as ScanState.Scanning) }
@@ -129,7 +132,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             item { BookSearchBox(query, catalogOn, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
         }
         if (submitted.isNotEmpty()) {
-            search?.takeIf { it.query == submitted }?.let { bookResults(it, localFound, loaded, navigator) } ?: item { LoadingRow("Searching…") }
+            search?.takeIf { it.query == submitted }?.let { bookResults(it, localFound, loaded, navigator, columns) } ?: item { LoadingRow("Searching…") }
             return@LazyColumn
         }
         if (loaded.isEmpty()) {
@@ -150,8 +153,9 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             return@LazyColumn
         }
         continueShelf(continuing, services)
-        booksGrid(loaded, navigator)
+        booksGrid(loaded, navigator, columns)
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
+    }
     }
 }
 
@@ -169,7 +173,7 @@ internal fun SectionTitle(title: String) {
 private data class BookSearch(val query: String, val load: Load<BookResults>)
 
 /** The library's books in the grid, then Open Library's as rows, with its progress or why it's missing. */
-private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>?, books: List<BookRow>, navigator: Navigator) {
+private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>?, books: List<BookRow>, navigator: Navigator, columns: Int) {
     when (val load = search.load) {
         Load.Loading -> item { LoadingRow("Searching…") }
         is Load.Failed -> item { MessageRow(load.message) }
@@ -179,7 +183,7 @@ private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>
             val local = (localFound ?: found.local).map { rows[it.id] ?: BookRow(it, null) }
             val listed = local.map { it.book.id }.toSet()
             val catalog = found.catalog.filter { CatalogIds.book(it.workId) !in listed }
-            booksGrid(local, navigator)
+            booksGrid(local, navigator, columns)
             if (catalog.isNotEmpty()) {
                 item { SectionTitle("From Open Library") }
                 items(catalog, key = { "ol-" + it.workId }) { hit ->

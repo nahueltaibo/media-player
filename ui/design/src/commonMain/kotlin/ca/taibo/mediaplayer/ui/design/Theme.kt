@@ -8,11 +8,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.taibo.mediaplayer.ui.design.resources.Res
@@ -87,8 +89,9 @@ object Space {
     val xl = 24.dp
     val xxl = 32.dp
 
-    /** Horizontal padding of screen content and shelves. */
-    val screen = 16.dp
+    /** Horizontal padding of screen content and shelves: wider on tablets and desktop windows. */
+    val screen: Dp
+        @Composable @ReadOnlyComposable get() = LocalWindowClass.current.gutter
 }
 
 private val LocalColors = staticCompositionLocalOf { DarkColors }
@@ -97,6 +100,7 @@ private val LocalType = staticCompositionLocalOf<AppType> { error("Wrap content 
 object AppTheme {
     val colors: AppColors @Composable get() = LocalColors.current
     val type: AppType @Composable get() = LocalType.current
+    val window: WindowClass @Composable get() = LocalWindowClass.current
 }
 
 @Composable

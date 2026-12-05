@@ -8,7 +8,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import ca.taibo.mediaplayer.playback.Player
+import java.awt.Dimension
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import org.jetbrains.skia.Image
@@ -114,7 +124,10 @@ fun main() {
     )
     val videoKeys = VideoKeys()
     application {
-        val window = rememberWindowState(width = 420.dp, height = 820.dp)
+        // Opens as a desktop window, centred, with the sidebar layout; it still narrows to the phone layout.
+        val window = rememberWindowState(
+            width = 1200.dp, height = 760.dp, position = WindowPosition(Alignment.Center),
+        )
         val fullscreen = remember { WindowFullscreen(window) }
         // Desktop paths need no access grant.
         val services = remember {
@@ -134,8 +147,12 @@ fun main() {
             icon = appIcon,
             state = window,
             onPreviewKeyEvent = videoKeys::handle,
+            onKeyEvent = { mediaKey(it, services.player) },
         ) {
-            LaunchedEffect(Unit) { fullscreen.window = this@Window.window }
+            LaunchedEffect(Unit) {
+                fullscreen.window = this@Window.window
+                this@Window.window.minimumSize = Dimension(360, 560)
+            }
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
             LaunchedEffect(Unit) {
                 about = withContext(Dispatchers.IO) {
@@ -153,6 +170,22 @@ fun main() {
             App(services, about)
         }
     }
+}
+
+/**
+ * The music keys Windows players share: Space plays or pauses, Ctrl+Right and Ctrl+Left skip, and
+ * a keyboard's media keys work too. Only keys nothing on screen took get here, so typing in a
+ * search box is never a play or pause.
+ */
+private fun mediaKey(event: KeyEvent, player: Player): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    when {
+        event.key == Key.MediaPlayPause || (event.key == Key.Spacebar && !event.isCtrlPressed) -> player.playPause()
+        event.key == Key.MediaNext || (event.isCtrlPressed && event.key == Key.DirectionRight) -> player.next()
+        event.key == Key.MediaPrevious || (event.isCtrlPressed && event.key == Key.DirectionLeft) -> player.previous()
+        else -> return false
+    }
+    return true
 }
 
 // Written into the jar by the build; empty without a key.

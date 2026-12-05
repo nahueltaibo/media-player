@@ -77,6 +77,14 @@ class Navigator {
         tab = target
     }
 
+    /** Goes straight to [route] in [target], as a desktop sidebar's library links do. */
+    fun jump(target: Tab, route: Route) {
+        nowPlayingOpen = false
+        queueOpen = false
+        tab = target
+        stacks[target] = listOf(route)
+    }
+
     fun open(route: Route) {
         nowPlayingOpen = false
         queueOpen = false

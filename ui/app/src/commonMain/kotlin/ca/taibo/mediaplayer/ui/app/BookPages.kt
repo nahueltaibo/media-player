@@ -48,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.widthIn
 import ca.taibo.mediaplayer.db.BookRow
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.db.PlaybackProgress
@@ -70,13 +72,16 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val BOOK_COLUMNS = 3
+/** How many books fit across [width]: three on a phone, more as the window grows. */
+internal fun bookColumns(width: Dp): Int = (width / BOOK_TILE_MIN).toInt().coerceAtLeast(3)
 
-/** The Books grid: cover, title, author and how far each was listened. */
-internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator) {
+private val BOOK_TILE_MIN = 150.dp
+
+/** The Books grid, [columns] across: cover, title, author and how far each was listened. */
+internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator, columns: Int) {
     if (books.isEmpty()) return
     item { SectionTitle("Books") }
-    items(books.distinctBy { it.book.id }.chunked(BOOK_COLUMNS), key = { row -> "books-" + row.first().book.id.value }) { row ->
+    items(books.distinctBy { it.book.id }.chunked(columns), key = { row -> "books-" + row.first().book.id.value }) { row ->
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.s),
             horizontalArrangement = Arrangement.spacedBy(Space.m),
@@ -84,7 +89,7 @@ internal fun LazyListScope.booksGrid(books: List<BookRow>, navigator: Navigator)
             row.forEach { r ->
                 Box(Modifier.weight(1f)) { BookTile(r) { navigator.open(Route.Book(r.book.id, r.book.title)) } }
             }
-            repeat(BOOK_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -186,9 +191,9 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
         }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.screen), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(shown?.artworkUrl, Modifier.size(140.dp), RoundedCornerShape(10.dp), placeholder = Icons.Filled.AutoStories)
+                Artwork(shown?.artworkUrl, Modifier.size(if (AppTheme.window.wide) 232.dp else 140.dp), RoundedCornerShape(10.dp), placeholder = Icons.Filled.AutoStories)
                 Column(Modifier.weight(1f).padding(start = Space.l)) {
-                    Text(shown?.title ?: route.title, style = AppTheme.type.section, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(shown?.title ?: route.title, style = pageTitle, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     shown?.author?.let { Text(it, style = AppTheme.type.body, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     val duration = (if (queued) state.bookDurationMs else null) ?: shown?.durationMs
                     val length = duration?.let(::runtime)
@@ -204,7 +209,14 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
                 }
             }
         }
-        shown?.overview?.let { item { Text(it, style = AppTheme.type.body, color = c.text, modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.s)) } }
+        shown?.overview?.let {
+            item {
+                Text(
+                    it, style = AppTheme.type.body, color = c.text,
+                    modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.s).widthIn(max = READABLE_WIDTH),
+                )
+            }
+        }
         item {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = Space.m),

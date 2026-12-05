@@ -252,9 +252,8 @@ private fun CatalogAlbumPage(
 @Composable
 private fun AlbumHeader(album: Album, availability: AlbumAvailability, navigator: Navigator, onRetry: () -> Unit) {
     val c = AppTheme.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = Space.screen), horizontalAlignment = Alignment.CenterHorizontally) {
-        Artwork(album.artworkUrl, Modifier.fillMaxWidth(0.7f).aspectRatio(1f), RoundedCornerShape(8.dp))
-        Text(album.title, style = AppTheme.type.section, color = c.text, modifier = Modifier.padding(top = Space.l))
+    CoverHeader(album.artworkUrl) {
+        Text(album.title, style = pageTitle, color = c.text, modifier = Modifier.padding(top = Space.l))
         val artist = album.artistId
         Text(
             album.label(),

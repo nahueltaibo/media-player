@@ -28,6 +28,7 @@ import ca.taibo.mediaplayer.playback.VideoState
 import ca.taibo.mediaplayer.playback.VideoTrackPicks
 import ca.taibo.mediaplayer.playback.chooseAudio
 import ca.taibo.mediaplayer.playback.chooseSubtitle
+import ca.taibo.mediaplayer.ui.app.ZoomControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +86,23 @@ class MpvVideoSession(
     private var playJob: Job? = null
     private var subtitleJob: Job? = null
     private var ticker: Job? = null
+    private var ticks = 0
+    private val bars = BlackBars()
+    private val _fill = MutableStateFlow(false)
+
+    /** Fit shows the whole picture; fill covers the screen and cuts off what overflows. Kept across videos. */
+    val zoom: ZoomControl = object : ZoomControl {
+        override val fill: StateFlow<Boolean> = _fill.asStateFlow()
+
+        override fun toggle() {
+            _fill.value = !_fill.value
+            scope.launch { applyZoom() }
+        }
+    }
+
+    private fun applyZoom() {
+        core?.set("panscan", if (_fill.value) "1.0" else "0.0")
+    }
 
     // The video's subtitle files: beside it or downloaded, and from its torrent.
     private var sidecars: List<MediaSource.Subtitle> = emptyList()
@@ -183,6 +201,7 @@ class MpvVideoSession(
             .onSuccess {
                 core = it
                 _renderer.value = it.renderer
+                applyZoom()
             }
             .onFailure {
                 log("mpv didn't start: $it")
@@ -197,6 +216,9 @@ class MpvVideoSession(
             Mpv.EVENT_FILE_LOADED -> {
                 // The start position was for this file only.
                 mpv.set("start", "none")
+                // A new file gets a fresh detector; the last one's crop goes.
+                bars.reset()
+                mpv.set("video-crop", BlackBars.NONE)
                 loaded = true
                 addSubtitles()
                 autoSelect()
@@ -425,6 +447,7 @@ class MpvVideoSession(
             while (isActive) {
                 delay(TICK_MS)
                 refresh()
+                if (++ticks % BARS_EVERY_TICKS == 0 && loaded && !onDevice) core?.let(bars::check)
             }
         }
     }
@@ -695,6 +718,9 @@ class MpvVideoSession(
 
     private companion object {
         const val TICK_MS = 250L
+
+        // Black bars are looked for once a second.
+        const val BARS_EVERY_TICKS = 4
         const val HANDOFF_WAIT_MS = 3_000L
         const val NOTICE_MS = 8_000L
     }

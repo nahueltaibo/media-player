@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -242,7 +244,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, castButton, fullscreen, onTouch = { lastTouch++ }, onMenu = {
+            Controls(item, video, navigator, castButton, fullscreen, services.videoUi?.zoom, onTouch = { lastTouch++ }, onMenu = {
                 menu = true
                 lastTouch++
             })
@@ -349,6 +351,7 @@ private fun Controls(
     navigator: Navigator,
     castButton: (@Composable () -> Unit)?,
     fullscreen: FullscreenControl?,
+    zoom: ZoomControl?,
     onTouch: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -365,6 +368,15 @@ private fun Controls(
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             castButton?.invoke()
+            zoom?.let { z ->
+                val fill by z.fill.collectAsState()
+                IconButton(onClick = { z.toggle(); onTouch() }) {
+                    Icon(
+                        if (fill) Icons.Filled.FitScreen else Icons.Filled.ZoomOutMap,
+                        contentDescription = if (fill) "Fit to screen" else "Fill screen", tint = Color.White,
+                    )
+                }
+            }
             fullscreen?.let { f ->
                 val on by f.on.collectAsState()
                 IconButton(onClick = { f.toggle(); onTouch() }) {

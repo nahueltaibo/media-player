@@ -150,6 +150,7 @@ fun main() {
                         castTo = session::castTo,
                         fullscreen = fullscreen,
                         hiddenPointer = blankPointer,
+                        zoom = session.zoom,
                     )
                 },
             )

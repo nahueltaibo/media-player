@@ -37,7 +37,17 @@ class VideoUi(
     val fullscreen: FullscreenControl? = null,
     /** The pointer shown over the video while its controls are hidden, as a blank one; null leaves it. */
     val hiddenPointer: PointerIcon? = null,
+    /** Fit or fill the screen with the picture: a button in the controls. Null where it can't. */
+    val zoom: ZoomControl? = null,
 )
+
+/** Shows the whole picture, with black bars where its shape differs from the screen's, or fills the screen. */
+interface ZoomControl {
+    /** True when the picture covers the screen and its edges are cut off. */
+    val fill: StateFlow<Boolean>
+
+    fun toggle()
+}
 
 /** Puts the app's window in full screen, without its title bar, and back. */
 interface FullscreenControl {

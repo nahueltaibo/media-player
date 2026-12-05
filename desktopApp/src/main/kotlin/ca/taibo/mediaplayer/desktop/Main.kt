@@ -65,6 +65,7 @@ import ca.taibo.mediaplayer.ui.app.VideoUi
 import ca.taibo.mediaplayer.ui.design.TextEntry
 import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
+import ca.taibo.mediaplayer.video.fallbackTmdbKey
 import ca.taibo.mediaplayer.video.sampleFile
 import java.io.File
 import java.time.LocalDate
@@ -99,7 +100,8 @@ fun main() {
             secrets = DpapiSecrets(File(dataDir, "secrets")),
             engineDir = File(dataDir, "engine").absolutePath,
             catalogDir = File(dataDir, "catalog").absolutePath,
-            tmdbKey = builtInTmdbKey(),
+            // A key saved in Settings still wins over this one.
+            tmdbKey = fallbackTmdbKey(System.getenv("TMDB_API_KEY"), builtInTmdbKey()),
             scope = scope,
             castScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             // A desktop can't tell mobile data from Wi-Fi.

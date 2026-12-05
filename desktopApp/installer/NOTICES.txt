@@ -1,6 +1,6 @@
 MediaPlayer - third-party notices
 
-MediaPlayer is free to use. This page lists open-source software that the Windows installer includes.
+This page lists open-source software that the Windows installer includes.
 
 libmpv (video playback)
 The installer includes libmpv-2.dll, an unmodified build of mpv by shinchiro (mpv-dev-x86_64-20261108-git-55d3feb45c). It links FFmpeg with GPL parts, so it is licensed under the GNU General Public License, version 3 or later. You can ask for the matching source code of mpv and the libraries in it; the mpv source is at https://github.com/mpv-player/mpv (commit 55d3feb45c) and the build scripts at https://github.com/shinchiro/mpv-winbuild-cmake. You may replace the DLL in the install folder with another libmpv build.

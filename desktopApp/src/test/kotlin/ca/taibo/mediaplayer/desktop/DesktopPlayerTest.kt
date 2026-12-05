@@ -96,7 +96,7 @@ class DesktopPlayerTest {
         files[book.id] = files.getValue(file.id)
         player.play(book, 500, 1.5f)
         waitFor { player.state.value.playing }
-        assertEquals(1f, player.state.value.speed)
+        assertEquals(1.5f, player.state.value.speed)
         player.skip(-15_000)
         waitFor { player.state.value.positionMs < 400 }
         assertTrue(player.state.value.positionMs < 400)

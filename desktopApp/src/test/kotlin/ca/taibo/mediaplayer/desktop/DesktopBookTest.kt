@@ -5,6 +5,7 @@ import ca.taibo.mediaplayer.engine.ffi.AudioStatus
 import ca.taibo.mediaplayer.engine.ffi.NoHandle
 import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -41,6 +42,12 @@ private class FakeOutput : AudioOutput(NoHandle) {
 
     override fun setVolume(volume: Float) = Unit
 
+    @Volatile var speed = 1f
+
+    override fun setSpeed(speed: Float) {
+        this.speed = speed
+    }
+
     override fun status() = AudioStatus(playing, positionMs.toULong(), 20_000uL, finished, false, null)
 
     /** The loaded part plays to its end. */
@@ -69,6 +76,8 @@ class DesktopBookTest {
         assertEquals("/book/1.mp3" to 5_000L, output.loads.single())
         assertEquals(1, player.state.value.index)
         assertEquals(25_000, player.state.value.bookPositionMs)
+        assertEquals(1.5f, output.speed)
+        assertEquals(1.5f, player.state.value.speed)
 
         output.finish()
         waitFor { player.state.value.index == 2 && player.state.value.playing }
@@ -120,5 +129,22 @@ class DesktopBookTest {
         player.skip(5_000)
         waitFor { player.state.value.positionMs == 13_000L }
         assertEquals(1, player.state.value.index)
+    }
+
+    @Test
+    fun aSpeedChangeCarriesIntoTheNextPartButNotIntoMusic() {
+        player.playParts(parts, 0, 1f)
+        waitFor { player.state.value.playing }
+        player.setSpeed(2f)
+        waitFor { output.speed == 2f }
+        assertEquals(2f, player.state.value.speed)
+        output.finish()
+        waitFor { player.state.value.index == 1 && player.state.value.playing }
+        assertEquals(2f, output.speed)
+
+        player.playAll(listOf(Track(MediaId("local:track:1"), "Song", null, null, null, null, durationMs = 20_000)), 0, false)
+        waitFor { player.state.value.current?.item is Track && player.state.value.playing }
+        assertEquals(1f, output.speed)
+        assertEquals(1f, player.state.value.speed)
     }
 }

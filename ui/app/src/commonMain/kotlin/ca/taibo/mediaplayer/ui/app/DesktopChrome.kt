@@ -52,6 +52,7 @@ import ca.taibo.mediaplayer.model.BookPart
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.BookControls
 import ca.taibo.mediaplayer.playback.RepeatMode
+import ca.taibo.mediaplayer.playback.speedKey
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
 
@@ -119,7 +120,7 @@ private fun SidebarItem(icon: ImageVector, label: String, selected: Boolean, onC
 
 /**
  * The desktop player bar: what plays on the left, the controls and seek bar in the middle, and
- * Like, the queue, casting and the full player on the right. Books get skips and chapters.
+ * Like, the queue, casting and the full player on the right. Books get skips, chapters and speed.
  */
 @Composable
 internal fun PlayerBar(services: AppServices, navigator: Navigator) {
@@ -195,8 +196,10 @@ internal fun PlayerBar(services: AppServices, navigator: Navigator) {
                 InlineSeek(state.positionMs, state.durationMs ?: 0L, player::seekTo)
             }
         }
-        // Like, the queue, casting and the full player.
+        // Like, the queue, casting and the full player; books get their speed instead.
         Row(Modifier.weight(0.3f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            val bookKey = speedKey(entry.item)
+            if (spoken && player.speedSupported && bookKey != null) SpeedChip(services, bookKey, compact = true)
             if (!spoken) {
                 LikeButton(services, entry)
                 IconButton(onClick = { navigator.queueOpen = !navigator.queueOpen }) {

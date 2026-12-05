@@ -13,6 +13,8 @@ mod audio;
 mod audio_stream;
 mod network;
 mod stream;
+#[cfg(not(target_os = "android"))]
+mod tempo;
 mod torrent_subtitles;
 pub use audio::{AudioError, AudioOutput, AudioStatus};
 pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};

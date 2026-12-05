@@ -10,6 +10,7 @@ import ca.taibo.mediaplayer.playback.BookTimeline
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.UNSUPPORTED_FORMAT_MESSAGE
+import ca.taibo.mediaplayer.playback.isSpoken
 import ca.taibo.mediaplayer.playback.PlayerState
 import ca.taibo.mediaplayer.playback.QueueEntry
 import ca.taibo.mediaplayer.playback.QueueSnapshot
@@ -59,6 +60,8 @@ class DesktopPlayer(
     private var unshuffled: List<QueueEntry> = emptyList()
     // The sleep timer's "end of chapter": the next part loads paused instead of playing.
     private var pauseAtEnd = false
+    // The speed books play at; music always plays at 1.
+    private var bookSpeed = 1f
 
     init {
         scope.launch {
@@ -196,7 +199,7 @@ class DesktopPlayer(
     override fun play(item: Playable, startMs: Long, speed: Float) = change {
         val queue = listOf(QueueEntry(nextKey++, item))
         unshuffled = queue
-        // Desktop audio has no speed control, so it plays at 1.
+        bookSpeed = speed
         _state.value = PlayerState(queue, 0)
         load(startMs, play = true)
     }
@@ -206,7 +209,7 @@ class DesktopPlayer(
         val queue = parts.map { QueueEntry(nextKey++, it) }
         unshuffled = queue
         val at = BookTimeline(parts.map { it.durationMs ?: 0 }, emptyList()).locate(startMs)
-        // Desktop audio has no speed control, so it plays at 1.
+        bookSpeed = speed
         _state.value = PlayerState(queue, at.part)
         load(at.offsetMs, play = true)
     }
@@ -238,11 +241,14 @@ class DesktopPlayer(
         seek(duration?.let { target.coerceAtMost(it) } ?: target)
     }
 
-    override fun setSpeed(speed: Float) = Unit
+    override fun setSpeed(speed: Float) = change {
+        bookSpeed = speed
+        if (_state.value.current?.item?.isSpoken == true) applySpeed(speed)
+    }
 
     override fun setSkipSilence(on: Boolean) = Unit
 
-    override val speedSupported = false
+    override val speedSupported = true
 
     override val skipSilenceSupported = false
 
@@ -272,6 +278,7 @@ class DesktopPlayer(
                 }
                 null -> throw IllegalStateException("the file is no longer in your folders")
             }
+            applySpeed(if (entry.item.isSpoken) bookSpeed else 1f)
             if (play) output.play()
             _state.value = _state.value.copy(error = null, ended = false)
         } catch (e: AudioException.UnsupportedFormat) {
@@ -283,6 +290,12 @@ class DesktopPlayer(
             _state.value = _state.value.copy(error = e.message, playing = false)
         }
         poll()
+    }
+
+    /** The engine keeps voices at their pitch at any speed. */
+    private fun applySpeed(speed: Float) {
+        output.setSpeed(speed)
+        _state.value = _state.value.copy(speed = speed)
     }
 
     private fun seek(positionMs: Long) {

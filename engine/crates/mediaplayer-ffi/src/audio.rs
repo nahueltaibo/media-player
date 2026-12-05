@@ -106,6 +106,7 @@ enum Command {
         reply: mpsc::Sender<Result<(), AudioError>>,
     },
     SetVolume(f32),
+    SetSpeed(f32),
     Status(mpsc::Sender<AudioStatus>),
 }
 
@@ -202,6 +203,12 @@ impl AudioOutput {
         let _ = self.send(Command::SetVolume(volume.clamp(0.0, 1.0)));
     }
 
+    /// Sets the playback speed, from 0.5 to 3; voices keep their pitch. It applies to what's
+    /// loaded now and to everything loaded after.
+    pub fn set_speed(&self, speed: f32) {
+        let _ = self.send(Command::SetSpeed(speed));
+    }
+
     /// Where playback is now.
     #[must_use]
     pub fn status(&self) -> AudioStatus {
@@ -243,6 +250,7 @@ impl AudioOutput {
 mod device {
     use super::{AudioError, AudioStatus, Command, failed};
     use crate::audio_stream::{self, AHEAD_CHUNKS, Format, Media, Shared, StreamSource};
+    use crate::tempo::{Position, Speed, Tempo};
     use rodio::{DeviceSinkBuilder, Player, Source};
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
@@ -288,6 +296,8 @@ mod device {
         File {
             player: Player,
             duration: Option<Duration>,
+            /// Where the file is: the player's own clock counts time played, not file time.
+            position: Arc<Position>,
         },
         Stream(Stream),
     }
@@ -296,6 +306,7 @@ mod device {
         sink: rodio::MixerDeviceSink,
         loaded: Option<Loaded>,
         volume: f32,
+        speed: Arc<Speed>,
         next_id: u64,
         events: mpsc::Sender<Ready>,
     }
@@ -319,6 +330,7 @@ mod device {
             sink,
             loaded: None,
             volume: 1.0,
+            speed: Speed::new(),
             next_id: 1,
             events,
         };
@@ -375,6 +387,7 @@ mod device {
                         None => {}
                     }
                 }
+                Command::SetSpeed(speed) => self.speed.set(speed),
                 Command::Status(reply) => {
                     let _ = reply.send(self.status());
                 }
@@ -390,6 +403,8 @@ mod device {
         fn open(&self, path: &str, start_ms: u64) -> Result<Loaded, AudioError> {
             let source = super::decode_file(path)?;
             let duration = source.total_duration();
+            let position = Arc::new(Position::default());
+            let source = Tempo::new(source, Arc::clone(&self.speed), Arc::clone(&position));
             let player = Player::connect_new(self.sink.mixer());
             player.set_volume(self.volume);
             player.pause();
@@ -398,7 +413,11 @@ mod device {
                 // A format that can't seek still plays, from the start.
                 let _ = player.try_seek(Duration::from_millis(start_ms));
             }
-            Ok(Loaded::File { player, duration })
+            Ok(Loaded::File {
+                player,
+                duration,
+                position,
+            })
         }
 
         /// Starts a decoder thread; the stream joins the output when its header is read.
@@ -455,7 +474,13 @@ mod device {
                     let player = Player::connect_new(self.sink.mixer());
                     player.set_volume(self.volume);
                     player.pause();
-                    player.append(StreamSource::new(Arc::clone(&s.shared), chunks, format));
+                    // The stream counts its own position as the tempo reads it, so this one's
+                    // is unused.
+                    player.append(Tempo::new(
+                        StreamSource::new(Arc::clone(&s.shared), chunks, format),
+                        Arc::clone(&self.speed),
+                        Arc::new(Position::default()),
+                    ));
                     if s.playing {
                         player.play();
                     }
@@ -512,9 +537,13 @@ mod device {
 
         fn status(&self) -> AudioStatus {
             match &self.loaded {
-                Some(Loaded::File { player, duration }) => AudioStatus {
+                Some(Loaded::File {
+                    player,
+                    duration,
+                    position,
+                }) => AudioStatus {
                     playing: !player.is_paused() && !player.empty(),
-                    position_ms: millis(player.get_pos()),
+                    position_ms: position.ms(),
                     duration_ms: duration.map(millis),
                     finished: player.empty(),
                     buffering: false,

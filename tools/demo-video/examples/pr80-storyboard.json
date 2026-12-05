@@ -1,0 +1,16 @@
+{
+  "title": "Lay the app out for tablets and desktop windows",
+  "subtitle": "PR 80 · Windows desktop app, main at 2f70d7f",
+  "pr_url": "https://github.com/nahueltaibo/media-player/pull/80",
+  "intro": "Pull request eighty gives the media player a real desktop layout. Here is the Windows app, built from main.",
+  "voice": "af_heart",
+  "scenes": [
+    {"clip": "music.mp4", "say": "On a wide window, the phone's bottom tabs become a sidebar, with Music, Watch and Listen on top and your library shortcuts below."},
+    {"clip": "album.mp4", "say": "Album pages put the cover beside the title, so Play and the track list are visible right away, and a desktop player bar runs along the bottom."},
+    {"clip": "nowplaying.mp4", "say": "Now Playing shows the artwork next to the controls, instead of a cover that fills the window and hides them."},
+    {"clip": "watch.mp4", "say": "When the watch folder is set but has no videos, Watch now says so, names the folder, and offers a Rescan button."},
+    {"clip": "settings.mp4", "say": "On wide screens, Settings opens as a dialog over the app rather than a full page."},
+    {"clip": "listen.mp4", "say": "And Listen shows audiobooks at a normal cover size, with Continue listening at the top."}
+  ],
+  "notes": "Recorded with ffmpeg gdigrab on the Windows PC while QA drove the app. Not shown: the navigation rail and phone tabs at narrower widths (the window could not be resized from the test tool), and the native Windows folder picker."
+}

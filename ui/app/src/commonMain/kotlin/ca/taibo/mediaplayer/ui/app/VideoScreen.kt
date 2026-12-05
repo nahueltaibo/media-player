@@ -546,6 +546,7 @@ private fun OnlineHit(hit: SubtitleHit, downloading: Boolean, enabled: Boolean, 
         Column {
             val notes = listOfNotNull(
                 "in sync".takeIf { hit.hashMatch },
+                "same release".takeIf { hit.sameRelease && !hit.hashMatch },
                 "for the hard of hearing".takeIf { hit.hearingImpaired },
                 "machine translated".takeIf { hit.machineTranslated },
             )

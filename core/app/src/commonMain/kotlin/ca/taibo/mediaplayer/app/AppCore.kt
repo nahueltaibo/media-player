@@ -41,6 +41,7 @@ import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.music.OfflineKeeper
 import ca.taibo.mediaplayer.video.OnlineSubtitles
+import ca.taibo.mediaplayer.video.releaseNameOf
 import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SecretStore
@@ -284,6 +285,9 @@ fun buildAppCore(p: Platform): AppCore {
             library, setup.openSubtitlesKey, ::openSubtitleSearch, subtitleLanguages!!, tmdb::catalog,
             sample = setup.sample, hash = { subtitleHash(it.size, it.head, it.tail) },
             dir = setup.subtitleDir, now = now, forceQuotaOut = setup.forceQuotaOut,
+            // A torrent stream is hashed through its loopback URL, so OpenSubtitles can say which subtitles are in sync.
+            locate = { id -> sources.uri(id) },
+            releaseName = { id -> releaseNameOf(library, engine, id) },
         )
         val nextEpisodes = NextEpisodes(
             library, setup.today, tmdb::catalog, videoResolver, streaming?.follower,

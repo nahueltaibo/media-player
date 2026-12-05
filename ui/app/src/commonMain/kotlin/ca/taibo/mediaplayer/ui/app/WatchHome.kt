@@ -1,18 +1,11 @@
 package ca.taibo.mediaplayer.ui.app
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import ca.taibo.mediaplayer.model.VideoItem
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -36,11 +30,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,20 +69,22 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.Show
+import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.timeLeft
-import ca.taibo.mediaplayer.video.WatchBrowse
-import ca.taibo.mediaplayer.video.WatchEntry
-import ca.taibo.mediaplayer.video.WatchResults
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MediaCard
 import ca.taibo.mediaplayer.ui.design.Shelf
 import ca.taibo.mediaplayer.ui.design.Space
+import ca.taibo.mediaplayer.ui.design.itemClicks
 import ca.taibo.mediaplayer.ui.design.scaledWidth
 import ca.taibo.mediaplayer.ui.design.textEntry
+import ca.taibo.mediaplayer.video.WatchBrowse
+import ca.taibo.mediaplayer.video.WatchEntry
+import ca.taibo.mediaplayer.video.WatchResults
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -314,15 +313,15 @@ private fun LazyListScope.videoShelf(
 /**
  * A 16:9 card with the item's frame, a progress bar when it is part watched and a check when
  * watched. Episodes and continue-watching items play; movies and shows open their page.
- * Long-press marks a movie or an episode watched or unwatched.
+ * A long press or a right-click opens its menu.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: AppServices, navigator: Navigator) {
     val c = AppTheme.colors
     val style = CardStyle.Wide
+    val menu = rememberMenuState()
     Column(
-        Modifier.width(style.scaledWidth).clip(RoundedCornerShape(8.dp)).combinedClickable(
+        Modifier.width(style.scaledWidth).clip(RoundedCornerShape(8.dp)).itemClicks(
             onClick = {
                 if (item is Episode || (item is Movie && saved != null && !saved.played && saved.positionMs > 0)) {
                     navigator.playVideo(item as Playable, saved?.takeIf { !it.played }?.positionMs ?: 0)
@@ -330,11 +329,10 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
                     open(item, navigator)
                 }
             },
-            onLongClick = {
-                if (item is Playable) services.actions.setPlayed(listOf(item.id), saved?.played != true)
-            },
+            onMenu = menu::show,
         ),
     ) {
+        ItemMenu(item, menu, services, navigator, played = if (item is Playable) saved?.played == true else null)
         Box(Modifier.fillMaxWidth().aspectRatio(style.aspect).clip(RoundedCornerShape(8.dp))) {
             Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
             if (saved?.played == true) {

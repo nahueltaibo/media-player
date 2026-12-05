@@ -23,6 +23,8 @@ class Pickers(
      * Android shows the folder picker on it; elsewhere access is never missing.
      */
     val grantDelete: suspend (folder: String) -> Boolean = { true },
+    /** Shows a file in the system's file manager, selected; null where there is none to open. */
+    val reveal: ((path: String) -> Unit)? = null,
 )
 
 /** What the video screen needs from the platform's player. */

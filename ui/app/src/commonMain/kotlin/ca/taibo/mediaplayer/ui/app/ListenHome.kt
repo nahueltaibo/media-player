@@ -133,7 +133,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             item { BookSearchBox(query, catalogOn, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
         }
         if (submitted.isNotEmpty()) {
-            search?.takeIf { it.query == submitted }?.let { bookResults(it, localFound, loaded, navigator, columns) } ?: item { LoadingRow("Searching…") }
+            search?.takeIf { it.query == submitted }?.let { bookResults(it, localFound, loaded, services, navigator, columns) } ?: item { LoadingRow("Searching…") }
             return@LazyColumn
         }
         if (loaded.isEmpty()) {
@@ -149,7 +149,7 @@ fun ListenHome(services: AppServices, navigator: Navigator, padding: PaddingValu
             return@LazyColumn
         }
         continueShelf(continuing, services)
-        booksGrid(loaded, navigator, columns)
+        booksGrid(loaded, services, navigator, columns)
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
     }
     }
@@ -169,7 +169,7 @@ internal fun SectionTitle(title: String) {
 private data class BookSearch(val query: String, val load: Load<BookResults>)
 
 /** The library's books in the grid, then Open Library's as rows, with its progress or why it's missing. */
-private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>?, books: List<BookRow>, navigator: Navigator, columns: Int) {
+private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>?, books: List<BookRow>, services: AppServices, navigator: Navigator, columns: Int) {
     when (val load = search.load) {
         Load.Loading -> item { LoadingRow("Searching…") }
         is Load.Failed -> item { MessageRow(load.message) }
@@ -179,7 +179,7 @@ private fun LazyListScope.bookResults(search: BookSearch, localFound: List<Book>
             val local = (localFound ?: found.local).map { rows[it.id] ?: BookRow(it, null) }
             val listed = local.map { it.book.id }.toSet()
             val catalog = found.catalog.filter { CatalogIds.book(it.workId) !in listed }
-            booksGrid(local, navigator, columns)
+            booksGrid(local, services, navigator, columns)
             if (catalog.isNotEmpty()) {
                 item { SectionTitle("From Open Library") }
                 items(catalog, key = { "ol-" + it.workId }) { hit ->

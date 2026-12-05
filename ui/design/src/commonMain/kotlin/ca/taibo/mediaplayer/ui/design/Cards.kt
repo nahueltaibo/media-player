@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 
 /** Card shapes, each matching what the market leader uses for that kind of item. */
@@ -57,10 +58,13 @@ fun MediaCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     artwork: (@Composable () -> Unit)? = null,
+    /** Opens the card's menu, on a long press or a right-click; see [itemClicks]. */
+    onMenu: ((DpOffset?) -> Unit)? = null,
 ) {
     val c = AppTheme.colors
+    val clicks = if (onMenu != null) Modifier.itemClicks(onClick, onMenu) else Modifier.clickable(onClick = onClick)
     Column(
-        modifier.width(style.scaledWidth).clip(cardCorner).clickable(onClick = onClick),
+        modifier.width(style.scaledWidth).clip(cardCorner).then(clicks),
         horizontalAlignment = if (style == CardStyle.Circle) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Box(

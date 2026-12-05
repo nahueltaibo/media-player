@@ -5,6 +5,7 @@ import ca.taibo.mediaplayer.app.AppCore
 import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.BookPlayer
+import kotlinx.coroutines.flow.StateFlow
 
 /** How the user hands the app folders and files. */
 class Pickers(
@@ -22,15 +23,27 @@ class Pickers(
 class VideoUi(
     /** Draws the video's picture full screen. */
     val surface: @Composable (VideoPlayback) -> Unit,
-    /** Plays the open video on a cast device. */
-    val castTo: (CastDevice) -> Unit,
+    /** Plays the open video on a cast device; null where video can't be cast yet, as on desktop. */
+    val castTo: ((CastDevice) -> Unit)? = null,
+    /** Full screen for a window: a button in the controls, and double-click toggles it. Null on a phone. */
+    val fullscreen: FullscreenControl? = null,
 )
+
+/** Puts the app's window in full screen, without its title bar, and back. */
+interface FullscreenControl {
+    val on: StateFlow<Boolean>
+
+    fun toggle()
+
+    /** Leaves full screen; nothing when not in it. */
+    fun exit()
+}
 
 /** What the screens need: the shared services and the platform's own pieces. */
 class AppServices(
     val core: AppCore,
     val pickers: Pickers,
-    /** Null where video can't play yet, as on desktop. */
+    /** Null where video can't play. */
     val videoUi: VideoUi? = null,
     /** Reads the open-source notices the app ships; null where it ships none. */
     val licences: (suspend () -> String)? = null,

@@ -88,7 +88,7 @@ class Platform(
     val castFinders: (CoroutineScope) -> List<DeviceFinder>,
     val publisher: (SourceResolver, Streaming?) -> MediaPublisher,
     val now: () -> Long,
-    /** Movies and episodes; null where video can't play yet, as on desktop. */
+    /** Movies and episodes; null where video can't play. */
     val video: VideoSetup? = null,
     val log: (tag: String, message: String) -> Unit = { _, _ -> },
     val listenLog: (String) -> Unit = {},

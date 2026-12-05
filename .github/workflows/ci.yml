@@ -64,11 +64,12 @@ jobs:
       - uses: actions/checkout@v5
 
       # Rust needs a C compiler and linker, desktop audio output needs ALSA's headers, and FFmpeg needs make and xz.
+      # libmpv plays desktop video, and the ffmpeg command makes the clip its test plays.
       - name: Install native build dependencies
         if: env.TOOLS_IN_IMAGE != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev xz-utils
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libasound2-dev xz-utils libmpv2 ffmpeg
 
       - uses: actions/setup-java@v5
         if: env.TOOLS_IN_IMAGE != 'true'

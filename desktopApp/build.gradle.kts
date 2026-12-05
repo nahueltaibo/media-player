@@ -1,4 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.net.URI
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -24,23 +26,66 @@ dependencies {
     testImplementation(libs.kotlin.test)
 }
 
-// The TMDB key ships in the jar as the APK ships it in BuildConfig.
-val tmdbKeyResource = tasks.register("tmdbKeyResource") {
-    val key = tmdbApiKey()
-    val dir = layout.buildDirectory.dir("generated/tmdb")
-    // A hash, so the key itself stays out of Gradle's task history.
-    inputs.property("keyHash", key.map(::sha256))
+// The service keys ship in the jar as the APK ships them in BuildConfig.
+val keyResources = tasks.register("keyResources") {
+    val keys = mapOf("tmdb.key" to tmdbApiKey(), "opensubtitles.key" to openSubtitlesApiKey())
+    val dir = layout.buildDirectory.dir("generated/keys")
+    // Hashes, so the keys themselves stay out of Gradle's task history.
+    keys.forEach { (name, key) -> inputs.property("$name.hash", key.map(::sha256)) }
     outputs.dir(dir)
-    doLast { dir.get().file("tmdb.key").asFile.apply { parentFile.mkdirs() }.writeText(key.get()) }
+    doLast { keys.forEach { (name, key) -> dir.get().file(name).asFile.apply { parentFile.mkdirs() }.writeText(key.get()) } }
 }
 
-sourceSets.main { resources.srcDir(tmdbKeyResource) }
+sourceSets.main { resources.srcDir(keyResources) }
+
+// Video plays through libmpv. The Windows installer carries a pinned build of it beside the app;
+// elsewhere the system's libmpv is used, as from `apt install libmpv2`.
+val libmpvUrl = "https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20261108-git-55d3feb45c.7z"
+val libmpvSha256 = "7c147cb7ceaba717414e782ef4398de728f679db6e86daaa8aeb175670cb7994"
+val windowsHost = System.getProperty("os.name").lowercase().startsWith("windows")
+val libmpv = tasks.register("libmpv") {
+    val dir = layout.buildDirectory.dir("libmpv")
+    val archive = layout.buildDirectory.file("downloads/mpv-dev.7z")
+    val windows = windowsHost
+    val url = libmpvUrl
+    val expected = libmpvSha256
+    inputs.property("url", libmpvUrl)
+    inputs.property("windows", windows)
+    outputs.dir(dir)
+    doLast {
+        val out = dir.get().asFile.apply { deleteRecursively(); mkdirs() }
+        if (!windows) return@doLast
+        val file = archive.get().asFile
+        fun sum() = MessageDigest.getInstance("SHA-256").let { md ->
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    md.update(buffer, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (!file.isFile || sum() != expected) {
+            file.parentFile.mkdirs()
+            URI(url).toURL().openStream().use { input -> file.outputStream().use { input.copyTo(it) } }
+        }
+        val sum = sum()
+        check(sum == expected) { "libmpv download has SHA-256 $sum, expected $expected" }
+        // Windows' own tar is bsdtar, which reads 7z.
+        val target = File(out, "windows").apply { mkdirs() }
+        val tar = ProcessBuilder("tar", "-xf", file.absolutePath, "-C", target.absolutePath, "libmpv-2.dll").inheritIO().start()
+        check(tar.waitFor() == 0) { "tar couldn't extract libmpv-2.dll" }
+    }
+}
 
 compose.desktop {
     application {
         mainClass = "ca.taibo.mediaplayer.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
+            appResourcesRootDir.set(layout.dir(libmpv.map { it.outputs.files.singleFile }))
             packageName = "MediaPlayer"
             packageVersion = "0.2.0"
             windows.iconFile.set(project.file("icons/MediaPlayer.ico"))

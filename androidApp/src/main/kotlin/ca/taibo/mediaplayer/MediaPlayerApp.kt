@@ -32,6 +32,7 @@ import ca.taibo.mediaplayer.video.pruneSubtitleFiles
 import ca.taibo.mediaplayer.streaming.removeEpisodeFiles
 import ca.taibo.mediaplayer.video.sampleChannel
 import ca.taibo.mediaplayer.video.sampleFile
+import ca.taibo.mediaplayer.video.sampleSource
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,7 +107,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                     subtitleDefaults = SubtitleLanguages.defaultsFor(locale.language, locale.country),
                     openSubtitlesKey = BuildConfig.OPENSUBTITLES_API_KEY,
                     subtitleDir = subtitleDir.absolutePath,
-                    sample = ::sampleVideo,
+                    sample = { sampleSource(it, ::sampleVideo) },
                     // QA runs `adb shell run-as ca.taibo.mediaplayer.debug touch files/subtitles-quota-out` on a debug build.
                     forceQuotaOut = { BuildConfig.DEBUG && File(filesDir, "subtitles-quota-out").exists() },
                     today = { LocalDate.now().toEpochDay() },

@@ -360,6 +360,8 @@ data class SubtitleHit(
     val hashMatch: Boolean,
     val hearingImpaired: Boolean,
     val machineTranslated: Boolean,
+    /** Made for the same release as the video, such as the same YTS or BluRay encode, so likely in sync. */
+    val sameRelease: Boolean = false,
 )
 
 /** What a download left of today's quota; [resetTime] reads like `22 hours and 11 minutes`. */

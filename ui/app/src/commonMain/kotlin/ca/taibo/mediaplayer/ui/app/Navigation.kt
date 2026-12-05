@@ -53,6 +53,9 @@ sealed interface Route {
 
     /** The hidden screen for torrents: paste a magnet, watch peers and pieces. */
     data object Diagnostics : Route
+
+    /** Everything on the device, per folder and in the downloads, to clean up. */
+    data object Storage : Route
 }
 
 class Navigator {

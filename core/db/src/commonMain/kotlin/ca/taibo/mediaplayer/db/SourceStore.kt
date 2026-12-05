@@ -1,7 +1,15 @@
 package ca.taibo.mediaplayer.db
 
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/** A file on the device that [item] plays from. [folder] is the user's folder it is in; null for a download. */
+data class StoredFile(val item: MediaId, val path: String, val folder: String?, val sizeBytes: Long)
 
 /** Where each item's bytes and subtitles are. */
 interface SourceStore {
@@ -19,6 +27,9 @@ interface SourceStore {
 
     /** Replaces [id]'s sidecar subtitle sources with [paths]; downloaded ones stay. */
     fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long)
+
+    /** Every file on the device the library plays from, for the Storage page. */
+    fun storedFiles(): Flow<List<StoredFile>>
 }
 
 internal class SqlSources(rows: LibraryRows) : SqlStore(rows), SourceStore {
@@ -54,6 +65,10 @@ internal class SqlSources(rows: LibraryRows) : SqlStore(rows), SourceStore {
     override fun setSubtitles(id: MediaId, paths: List<String>, nowMs: Long): Unit = db.transaction {
         playback.removeSourcesOfKind(id.value, MediaLibrary.SUBTITLE_SOURCE)
         paths.forEach { addSource(id, StoredSource(MediaSource.Subtitle(it), null, pinned = false, nowMs)) }
+    }
+
+    override fun storedFiles(): Flow<List<StoredFile>> = playback.storedFiles().asFlow().mapToList(Dispatchers.Default).map { rows ->
+        rows.map { StoredFile(MediaId(it.item_id), it.location, it.folder_uri, it.size_bytes) }
     }
 
     private fun MediaSource.columns(): Triple<String, String, Long?> = when (this) {

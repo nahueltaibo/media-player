@@ -67,6 +67,7 @@ import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
 import ca.taibo.mediaplayer.video.fallbackTmdbKey
 import ca.taibo.mediaplayer.video.sampleFile
+import ca.taibo.mediaplayer.video.sampleSource
 import java.io.File
 import java.time.LocalDate
 import java.util.Locale
@@ -119,7 +120,7 @@ fun main() {
                 subtitleDefaults = Locale.getDefault().let { SubtitleLanguages.defaultsFor(it.language, it.country) },
                 openSubtitlesKey = builtInKey("opensubtitles.key"),
                 subtitleDir = subtitleDir.absolutePath,
-                sample = ::sampleFile,
+                sample = { sampleSource(it, ::sampleFile) },
                 today = { LocalDate.now().toEpochDay() },
                 session = { parts ->
                     MpvVideoSession(

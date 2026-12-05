@@ -67,8 +67,6 @@ abstract class UniffiBindgen : DefaultTask() {
 
     @get:Internal abstract val workspace: DirectoryProperty
 
-    @get:Input abstract val profile: Property<String>
-
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val library: RegularFileProperty
@@ -77,11 +75,13 @@ abstract class UniffiBindgen : DefaultTask() {
 
     @TaskAction
     fun generate() {
+        // The generator is a build tool, so it builds unoptimized. With the library's thin-LTO profile,
+        // rustc hung for an hour optimizing it on the Windows runner.
         fs.delete { delete(outputDir) }
         exec.exec {
             workingDir = workspace.get().asFile
             commandLine(
-                "cargo", "run", "--locked", "-q", "-p", "uniffi-bindgen", "--profile", profile.get(), "--",
+                "cargo", "run", "--locked", "-q", "-p", "uniffi-bindgen", "--profile", "dev", "--",
                 "generate", "--library", library.get().asFile.absolutePath, "--language", "kotlin",
                 "--out-dir", outputDir.get().asFile.absolutePath, "--no-format",
             )

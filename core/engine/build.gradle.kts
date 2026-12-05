@@ -17,7 +17,6 @@ val cargoBuildHost = tasks.register<CargoHostBuild>("cargoBuildHost") {
 val generateBindings = tasks.register<UniffiBindgen>("generateBindings") {
     description = "Generates the Kotlin bindings from the engine library."
     workspace.set(engineDir)
-    profile.set(rustProfile)
     library.set(cargoBuildHost.flatMap { it.library })
     outputDir.set(layout.buildDirectory.dir("generated/uniffi"))
 }

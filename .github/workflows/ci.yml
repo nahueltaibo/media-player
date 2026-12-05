@@ -145,10 +145,72 @@ jobs:
           name: media-player-apk
           path: androidApp/build/outputs/apk/release/androidApp-release.apk
 
-  # Publishes only once the engine checks and the app build both pass.
+  # jpackage builds an MSI only on Windows, so this job needs a Windows runner: a self-hosted one when
+  # CI_WINDOWS_RUNNER names its label, GitHub-hosted otherwise. GitHub-hosted Windows minutes cost double,
+  # so without a self-hosted runner the MSI is built only for releases, not for pull requests.
+  windows:
+    if: github.event_name == 'push' || vars.CI_WINDOWS_RUNNER != ''
+    runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+    timeout-minutes: 60
+    env:
+      # The homelab image's sccache wrapper is Linux only.
+      RUSTC_WRAPPER: ''
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A runner service's PATH finds WSL's bash.exe in System32 before Git's, and WSL may have no
+      # distribution. Put Git's bash first, for these steps and the actions that use bash. This runs in cmd,
+      # since a machine's execution policy can block PowerShell scripts.
+      - name: Use Git's bash
+        shell: cmd
+        run: for /f "delims=" %%G in ('where git') do >>"%GITHUB_PATH%" echo %%~dpG..\bin
+
+      - uses: actions/checkout@v5
+
+      # jpackage ships with the JDK. Compose downloads WiX itself.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Gradle configures the Android modules too, so it needs an SDK even though nothing Android is built.
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - uses: dtolnay/rust-toolchain@1.95.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Desktop MSI
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: ./gradlew :desktopApp:packageMsi
+
+      # jpackage, WiX and a crashed JVM write their errors to files, not to Gradle's output.
+      - name: Show packaging logs
+        if: failure()
+        run: |
+          tail -n 100 desktopApp/build/compose/logs/*/* || true
+          head -n 80 hs_err_pid*.log || true
+
+      - name: Keep the MSI
+        uses: actions/upload-artifact@v5
+        with:
+          name: media-player-msi
+          path: desktopApp/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
+
+  # Publishes only once the engine checks and both app builds pass.
   release:
     if: github.event_name == 'push'
-    needs: [engine, build]
+    needs: [engine, build, windows]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -156,8 +218,14 @@ jobs:
         with:
           name: media-player-apk
 
-      - name: Name the APK
-        run: mv androidApp-release.apk "media-player-v0.2.${{ github.run_number }}.apk"
+      - uses: actions/download-artifact@v5
+        with:
+          name: media-player-msi
+
+      - name: Name the APK and MSI
+        run: |
+          mv androidApp-release.apk "media-player-v0.2.${{ github.run_number }}.apk"
+          mv MediaPlayer-*.msi "media-player-v0.2.${{ github.run_number }}.msi"
 
       # The self-hosted image has no gh CLI.
       - name: Create release
@@ -165,5 +233,7 @@ jobs:
         with:
           tag_name: v0.2.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          files: media-player-v0.2.${{ github.run_number }}.apk
+          files: |
+            media-player-v0.2.${{ github.run_number }}.apk
+            media-player-v0.2.${{ github.run_number }}.msi
           generate_release_notes: true

@@ -778,13 +778,28 @@ mod tests {
 
     #[test]
     fn huge_single_line_is_linear() {
-        // A 4 MiB line of `<` must not take quadratic time.
-        let mut srt = "00:00:01,000 --> 00:00:02,000\n".to_owned();
-        srt.push_str(&"<".repeat(4 * 1024 * 1024));
-        let start = std::time::Instant::now();
-        let parsed = parse_subtitles(srt.as_bytes()).unwrap();
-        assert_eq!(parsed.cues[0].text.chars().count(), MAX_CUE_CHARS + 1);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        // A line of `<` must not take quadratic time. A wall-clock limit failed on a busy CI
+        // runner, so compare 4 MiB against 1 MiB instead: linear is about 4 times slower,
+        // quadratic about 16. Each takes its best of two runs to ride out scheduling noise.
+        fn best_of_two(mib: usize) -> std::time::Duration {
+            let mut srt = "00:00:01,000 --> 00:00:02,000\n".to_owned();
+            srt.push_str(&"<".repeat(mib * 1024 * 1024));
+            (0..2)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let parsed = parse_subtitles(srt.as_bytes()).unwrap();
+                    assert_eq!(parsed.cues[0].text.chars().count(), MAX_CUE_CHARS + 1);
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        }
+        let small = best_of_two(1);
+        let large = best_of_two(4);
+        assert!(
+            large < small * 10,
+            "4 MiB took {large:?}, 1 MiB took {small:?}"
+        );
     }
 
     proptest! {

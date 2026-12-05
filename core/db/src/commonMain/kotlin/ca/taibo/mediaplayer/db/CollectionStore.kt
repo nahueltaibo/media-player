@@ -10,6 +10,7 @@ import ca.taibo.mediaplayer.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
 /** Likes, playlists and what is kept offline. */
@@ -21,6 +22,7 @@ interface CollectionStore {
     /** With [playableOnly] false, tracks that can't play now stay in, for the app to grey out. */
     fun likedTracks(playableOnly: Boolean = false): Flow<List<Track>>
 
+    /** Every playlist, counting the songs that can play now. */
     fun playlists(): Flow<List<PlaylistSummary>>
 
     fun createPlaylist(name: String, nowMs: Long): Long
@@ -69,8 +71,9 @@ internal class SqlCollections(rows: LibraryRows) : SqlStore(rows), CollectionSto
     override fun likedTracks(playableOnly: Boolean): Flow<List<Track>> =
         if (playableOnly) live { collection.likedPlayable(it) } else collection.likedTracks().listFlow()
 
-    override fun playlists(): Flow<List<PlaylistSummary>> = collection.playlists().asFlow().mapToList(Dispatchers.Default)
-        .map { rows -> rows.map { PlaylistSummary(it.id, it.name, it.items) } }
+    override fun playlists(): Flow<List<PlaylistSummary>> = rows.streams.flatMapLatest { s ->
+        collection.playlists(if (s) 1L else 0L).asFlow().mapToList(Dispatchers.Default)
+    }.map { rows -> rows.map { PlaylistSummary(it.id, it.name, it.items, it.playable) } }
 
     override fun createPlaylist(name: String, nowMs: Long): Long = db.transactionWithResult {
         collection.createPlaylist(name, nowMs)

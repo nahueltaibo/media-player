@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.OfflineKey
+import ca.taibo.mediaplayer.db.PlaylistSummary
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.streaming.CatalogIds
@@ -291,7 +292,7 @@ private fun PlaylistsPage(services: AppServices, navigator: Navigator, padding: 
             }
         }
         items(playlists, key = { it.id }) { playlist ->
-            ListRow(playlist.name, "${playlist.items} songs", { navigator.open(Route.Playlist(playlist.id, playlist.name)) }) {
+            ListRow(playlist.name, playlistDetail(playlist), { navigator.open(Route.Playlist(playlist.id, playlist.name)) }) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = c.muted, modifier = Modifier.size(52.dp).padding(Space.m))
             }
         }
@@ -332,4 +333,11 @@ private fun PlaylistPage(route: Route.Playlist, services: AppServices, navigator
             navigator.back()
         }) { Icon(Icons.Filled.Delete, contentDescription = "Delete playlist", tint = AppTheme.colors.muted) }
     }
+}
+
+/** "12 songs", or "12 songs · 3 can't play now" when some are greyed out inside. */
+internal fun playlistDetail(playlist: PlaylistSummary): String {
+    val songs = if (playlist.items == 1L) "1 song" else "${playlist.items} songs"
+    val missing = playlist.items - playlist.playable
+    return if (missing > 0) "$songs · $missing can't play now" else songs
 }

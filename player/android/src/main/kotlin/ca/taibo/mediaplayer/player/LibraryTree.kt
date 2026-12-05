@@ -36,12 +36,14 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
         )
         parentId == ARTISTS -> library.artists().first().map(::artistNode)
         parentId == ALBUMS -> library.albums().first().map { albumNode(it, playable = true) }
-        parentId.startsWith(ARTIST) ->
-            library.albumsBy(MediaId(parentId.removePrefix(ARTIST))).first().map { albumNode(it, playable = true) }
-        parentId == PLAYLISTS -> listOf(folder(LIKED, "Liked songs", MediaMetadata.MEDIA_TYPE_PLAYLIST)) +
-            library.playlists().first().map {
-                folder("$PLAYLIST${it.id}", it.name, MediaMetadata.MEDIA_TYPE_PLAYLIST)
-            }
+        parentId.startsWith(ARTIST) -> artistChildren(parentId)
+        // A playlist with nothing to play now would open to an empty list, so it stays out.
+        parentId == PLAYLISTS -> listOfNotNull(
+            folder(LIKED, "Liked songs", MediaMetadata.MEDIA_TYPE_PLAYLIST)
+                .takeIf { library.likedTracks(playableOnly = true).first().isNotEmpty() },
+        ) + library.playlists().first().filter { it.playable > 0 }.map {
+            folder("$PLAYLIST${it.id}", it.name, MediaMetadata.MEDIA_TYPE_PLAYLIST)
+        }
         else -> tracksIn(parentId).map { trackNode(parentId, it) }
     }
 
@@ -98,6 +100,19 @@ class LibraryTree(private val library: MediaLibrary, private val queueItems: Que
             is Track -> listOf(top) + hits.filterIsInstance<Track>().drop(1)
             else -> emptyList()
         }
+    }
+
+    /**
+     * An artist's playable albums, then their playable songs on no such album: loose files, or
+     * songs on someone else's album. Without the songs, an artist listed for them alone would
+     * open to nothing.
+     */
+    private suspend fun artistChildren(node: String): List<MediaItem> {
+        val artist = MediaId(node.removePrefix(ARTIST))
+        val albums = library.albumsBy(artist).first()
+        val onAlbums = albums.map { it.id }.toSet()
+        val loose = library.tracksBy(artist).first().filter { it.albumId !in onAlbums }
+        return albums.map { albumNode(it, playable = true) } + loose.map { trackNode(node, it) }
     }
 
     private suspend fun tracksIn(container: String): List<Track> = when {

@@ -193,10 +193,12 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: ./gradlew :desktopApp:packageMsi
 
-      # jpackage and WiX write their errors to files, not to Gradle's output.
+      # jpackage, WiX and a crashed JVM write their errors to files, not to Gradle's output.
       - name: Show packaging logs
         if: failure()
-        run: tail -n 100 desktopApp/build/compose/logs/*/* || true
+        run: |
+          tail -n 100 desktopApp/build/compose/logs/*/* || true
+          head -n 80 hs_err_pid*.log || true
 
       - name: Keep the MSI
         uses: actions/upload-artifact@v5

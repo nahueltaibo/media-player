@@ -80,6 +80,7 @@ import ca.taibo.mediaplayer.playback.UpNextCountdown
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.video.OnlineSubtitles
+import ca.taibo.mediaplayer.video.timingMessage
 import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
@@ -528,16 +529,25 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
     fun download(found: Online.Found, hit: SubtitleHit) = scope.launch {
         state = found.copy(downloading = hit)
         message = null
-        message = attempt { subtitles.download(item, hit) }.fold(
-            onSuccess = { done ->
-                val language = languageName(done.language)
-                val added = if (video.showSubtitle(done.path)) "$language added." else "$language saved; it shows next time the video plays."
-                val left = subtitles.quotaOut ?: if (done.remaining in 1..10) "${done.remaining} downloads left today." else null
-                listOfNotNull(added, left).joinToString(" ")
-            },
-            onFailure = { it.message ?: "The download didn't work." },
-        )
+        val done = attempt { subtitles.download(item, hit) }.getOrElse {
+            message = it.message ?: "The download didn't work."
+            state = found.copy(downloading = null)
+            return@launch
+        }
+        val language = languageName(done.language)
+        val shown = video.showSubtitle(done.path)
+        val added = if (shown) "$language added." else "$language saved; it shows next time the video plays."
+        val left = subtitles.quotaOut ?: if (done.remaining in 1..10) "${done.remaining} downloads left today." else null
         state = found.copy(downloading = null)
+        if (!subtitles.checksTiming) {
+            message = listOfNotNull(added, left).joinToString(" ")
+            return@launch
+        }
+        // The subtitle shows right away; its timing is checked against the voices meanwhile.
+        message = "$added Checking its timing…"
+        val fix = subtitles.fixTiming(item, done.path)
+        if (fix?.fixed == true && shown) video.showSubtitle(done.path)
+        message = listOfNotNull(added, timingMessage(fix), left).joinToString(" ")
     }
 
     when (val s = state) {

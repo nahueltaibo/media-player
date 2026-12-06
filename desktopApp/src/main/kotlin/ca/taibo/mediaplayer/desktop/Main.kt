@@ -56,6 +56,7 @@ import ca.taibo.mediaplayer.engine.StreamException
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.app.VideoSetup
+import ca.taibo.mediaplayer.desktop.video.MpvSpeechAudio
 import ca.taibo.mediaplayer.desktop.video.MpvVideoReader
 import ca.taibo.mediaplayer.desktop.video.MpvVideoSession
 import ca.taibo.mediaplayer.desktop.video.VideoKeys
@@ -128,6 +129,7 @@ fun main() {
                         streamUri = parts.streamUri, torrentSubtitles = parts.torrentSubtitles,
                     ).also { video = it }
                 },
+                speechAudio = MpvSpeechAudio { System.err.println("SpeechAudio: $it") },
             ),
             log = { tag, message -> System.err.println("$tag: $message") },
         ),

@@ -1,0 +1,136 @@
+package ca.taibo.mediaplayer.video
+
+import ca.taibo.mediaplayer.engine.SpeechTrack
+import ca.taibo.mediaplayer.engine.SubtitleSync
+import ca.taibo.mediaplayer.engine.SubtitleTiming
+import ca.taibo.mediaplayer.engine.retimeSubtitle
+import ca.taibo.mediaplayer.engine.speechTrack
+import ca.taibo.mediaplayer.model.MediaId
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Where decoded audio goes: [format] once, then [pcm] with interleaved signed 16-bit little-endian samples. */
+interface PcmSink {
+    fun format(sampleRate: Int, channels: Int)
+
+    /** The first [size] bytes of [bytes]; the array may be reused after the call. */
+    fun pcm(bytes: ByteArray, size: Int)
+}
+
+/** Decodes a video's audio on this platform: mpv on the desktop, MediaCodec on Android. */
+fun interface SpeechAudio {
+    /**
+     * Decodes the first audio track of [location], a file path or a loopback stream URL, from its
+     * start for at most [lengthMs], into [sink]. False when it can't decode it. Blocks.
+     */
+    fun decode(location: String, lengthMs: Long, sink: PcmSink): Boolean
+}
+
+/** What checking a subtitle's timing found and did. */
+data class TimingFix(
+    /** The verdict before any fix. */
+    val timing: SubtitleTiming,
+    /** True when the file was re-timed, by [offsetSeconds] and [scale]. */
+    val fixed: Boolean,
+    val offsetSeconds: Double,
+    /** 1 unless the subtitle was made for another frame rate. */
+    val scale: Double,
+)
+
+/**
+ * Checks a subtitle's timing against the video's speech and fixes the file when it is off by a
+ * constant shift or a frame-rate mistake. The speech comes from the first [FILE_MS] of a file or
+ * [STREAM_MS] of a stream (which still has to download), decoded once per video and kept.
+ */
+class SubtitleTimingFixer(
+    private val audio: SpeechAudio,
+    /** Where the video plays from: a path or a loopback stream URL. */
+    private val locate: (MediaId) -> String?,
+    private val newTrack: (sampleRate: Int, channels: Int) -> SpeechTrack = { rate, channels -> speechTrack(rate, channels) },
+    private val retime: (source: String, dest: String, scale: Double, offsetSeconds: Double) -> Unit = ::retimeSubtitle,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val log: (String) -> Unit = {},
+) {
+    private val lock = Mutex()
+    private var cached: Pair<MediaId, SpeechTrack>? = null
+
+    /**
+     * Checks the subtitle at [path] for [id] and re-times the file in place when it is fixable.
+     * Null when the video's audio couldn't be decoded or the file couldn't be read.
+     */
+    suspend fun fix(id: MediaId, path: String): TimingFix? = lock.withLock {
+        withContext(io) {
+            val track = speechOf(id) ?: return@withContext null
+            val sync = runCatching { track.check(path) }.getOrElse {
+                log("Couldn't check $path: ${it.message}")
+                return@withContext null
+            }
+            log("Timing of $path: $sync after ${track.seconds.toInt()} s of audio")
+            val fixed = sync.timing == SubtitleTiming.Fixable && runCatching { retime(path, path, sync.scale, sync.offsetSeconds) }
+                .onFailure { log("Couldn't re-time $path: ${it.message}") }.isSuccess
+            TimingFix(sync.timing, fixed, sync.offsetSeconds, sync.scale)
+        }
+    }
+
+    private fun speechOf(id: MediaId): SpeechTrack? {
+        cached?.takeIf { it.first == id }?.let { return it.second }
+        val location = runCatching { locate(id) }.getOrNull() ?: return null
+        val stream = location.startsWith("http://") || location.startsWith("https://")
+        var track: SpeechTrack? = null
+        val ok = runCatching {
+            audio.decode(
+                location, if (stream) STREAM_MS else FILE_MS,
+                object : PcmSink {
+                    override fun format(sampleRate: Int, channels: Int) {
+                        track = newTrack(sampleRate, channels)
+                    }
+
+                    override fun pcm(bytes: ByteArray, size: Int) {
+                        track?.push(bytes, size)
+                    }
+                },
+            )
+        }.onFailure { log("Couldn't decode the audio: ${it.message}") }.getOrDefault(false)
+        val heard = track?.takeIf { ok && it.seconds >= MIN_SECONDS } ?: return null
+        cached = id to heard
+        return heard
+    }
+
+    /** Forgets the kept speech, as when the video closes. */
+    suspend fun forget() = lock.withLock { cached = null }
+
+    companion object {
+        /** Twenty minutes holds enough dialogue in every film tried, and decodes in seconds. */
+        const val FILE_MS = 20 * 60_000L
+
+        /** Ten minutes of a stream: enough for most films, without downloading far ahead. */
+        const val STREAM_MS = 10 * 60_000L
+
+        /** Less audio than this can't tell anything. */
+        const val MIN_SECONDS = 60.0
+    }
+}
+
+/** A sentence for what [fix] found, after "<Language> added." */
+fun timingMessage(fix: TimingFix?): String? = when {
+    fix == null -> null
+    fix.timing == SubtitleTiming.InSync -> "Its timing matches the video."
+    fix.timing == SubtitleTiming.Fixable && fix.fixed -> "Its timing was off" + describe(fix) + "; it's fixed now."
+    fix.timing == SubtitleTiming.NoMatch -> "Its timing doesn't match this video; try another one."
+    else -> null
+}
+
+private fun describe(fix: TimingFix): String {
+    val parts = mutableListOf<String>()
+    if (fix.scale != 1.0) parts += " (made for another frame rate)"
+    val seconds = kotlin.math.abs(fix.offsetSeconds)
+    if (fix.scale == 1.0 && seconds >= 0.05) {
+        val text = ((seconds * 10).toLong() / 10.0).toString().removeSuffix(".0")
+        parts += " by $text s"
+    }
+    return parts.joinToString("")
+}

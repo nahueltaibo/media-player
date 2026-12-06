@@ -37,7 +37,7 @@ class MpvSpeechAudio(private val log: (String) -> Unit = {}) : SpeechAudio {
                 ),
             )
             try {
-                if (!run(mpv, handle, location)) return false
+                if (!run(mpv, handle, location, out, sink)) return false
             } finally {
                 mpv.mpv_terminate_destroy(handle)
             }
@@ -57,8 +57,11 @@ class MpvSpeechAudio(private val log: (String) -> Unit = {}) : SpeechAudio {
         }
     }
 
-    /** Loads [location] paused, picks the dialogue channel, then plays it to the end or [TIMEOUT_MS]. */
-    private fun run(mpv: MpvLibrary, handle: Pointer, location: String): Boolean {
+    /**
+     * Loads [location] paused, picks the dialogue channel, then plays it to the end or [TIMEOUT_MS],
+     * telling [sink] how much of it is in [out] as it goes. False when [sink] asks it to stop.
+     */
+    private fun run(mpv: MpvLibrary, handle: Pointer, location: String, out: File, sink: PcmSink): Boolean {
         if (mpv.command(handle, "loadfile", location) < 0) return false
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
         var playing = false
@@ -66,7 +69,8 @@ class MpvSpeechAudio(private val log: (String) -> Unit = {}) : SpeechAudio {
             val left = deadline - System.currentTimeMillis()
             // Out of time, as with a slow stream: what was decoded so far still counts.
             if (left <= 0) return playing
-            val event = MpvEvent(mpv.mpv_wait_event(handle, left / 1000.0))
+            val event = MpvEvent(mpv.mpv_wait_event(handle, minOf(left, POLL_MS) / 1000.0))
+            if (playing && !sink.decoded(out.length() / (SAMPLE_RATE * 2.0))) return false
             when (event.id) {
                 Mpv.EVENT_FILE_LOADED -> {
                     val channels = audioChannels(mpv, handle) ?: return false
@@ -91,6 +95,9 @@ class MpvSpeechAudio(private val log: (String) -> Unit = {}) : SpeechAudio {
     private companion object {
         const val SAMPLE_RATE = 16_000
         const val CHUNK = 64 * 1024
+
+        /** How often the decoded length is passed on. */
+        const val POLL_MS = 250L
 
         /** A stream that downloads slowly gives up here, keeping what it decoded. */
         const val TIMEOUT_MS = 5 * 60_000L

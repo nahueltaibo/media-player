@@ -6,9 +6,12 @@ import ca.taibo.mediaplayer.engine.SubtitleTiming
 import ca.taibo.mediaplayer.engine.retimeSubtitle
 import ca.taibo.mediaplayer.engine.speechTrack
 import ca.taibo.mediaplayer.model.MediaId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -19,6 +22,12 @@ interface PcmSink {
 
     /** The first [size] bytes of [bytes]; the array may be reused after the call. */
     fun pcm(bytes: ByteArray, size: Int)
+
+    /**
+     * How many seconds of audio are decoded so far, for a decoder that writes them elsewhere before
+     * passing them on. False asks it to stop, and then it returns false.
+     */
+    fun decoded(seconds: Double): Boolean = true
 }
 
 /** Decodes a video's audio on this platform: mpv on the desktop, MediaCodec on Android. */
@@ -61,11 +70,14 @@ class SubtitleTimingFixer(
 
     /**
      * Checks the subtitle at [path] for [id] and re-times the file in place when it is fixable.
-     * Null when the video's audio couldn't be decoded or the file couldn't be read.
+     * Null when the video's audio couldn't be decoded or the file couldn't be read. [progress] hears
+     * how far it is, from 0 to 1, out of [durationMs] (the video's length, when known).
      */
-    suspend fun fix(id: MediaId, path: String): TimingFix? = lock.withLock {
+    suspend fun fix(id: MediaId, path: String, durationMs: Long? = null, progress: (Float) -> Unit = {}): TimingFix? = lock.withLock {
+        val job = currentCoroutineContext()[Job]
         withContext(io) {
-            val track = speechOf(id) ?: return@withContext null
+            val track = speechOf(id, durationMs, job, progress) ?: return@withContext null
+            progress(CHECKING)
             val sync = runCatching { track.check(path) }.getOrElse {
                 log("Couldn't check $path: ${it.message}")
                 return@withContext null
@@ -73,25 +85,49 @@ class SubtitleTimingFixer(
             log("Timing of $path: $sync after ${track.seconds.toInt()} s of audio")
             val fixed = sync.timing == SubtitleTiming.Fixable && runCatching { retime(path, path, sync.scale, sync.offsetSeconds) }
                 .onFailure { log("Couldn't re-time $path: ${it.message}") }.isSuccess
+            progress(1f)
             TimingFix(sync.timing, fixed, sync.offsetSeconds, sync.scale)
         }
     }
 
-    private fun speechOf(id: MediaId): SpeechTrack? {
+    private fun speechOf(id: MediaId, durationMs: Long?, job: Job?, progress: (Float) -> Unit): SpeechTrack? {
         cached?.takeIf { it.first == id }?.let { return it.second }
         val location = runCatching { locate(id) }.getOrNull() ?: return null
         val stream = location.startsWith("http://") || location.startsWith("https://")
+        val lengthMs = if (stream) STREAM_MS else FILE_MS
+        // Decoding is most of the work, so it fills the bar up to the check.
+        val expected = minOf(lengthMs, durationMs?.takeIf { it > 0 } ?: lengthMs) / 1000.0
+        var shown = 0f
+        fun report(seconds: Double) {
+            val p = (seconds / expected).toFloat().coerceIn(0f, 1f) * CHECKING
+            if (p >= shown + STEP) {
+                shown = p
+                progress(p)
+            }
+        }
         var track: SpeechTrack? = null
+        var bytesPerSecond = 0.0
+        var received = 0L
         val ok = runCatching {
             audio.decode(
-                location, if (stream) STREAM_MS else FILE_MS,
+                location, lengthMs,
                 object : PcmSink {
                     override fun format(sampleRate: Int, channels: Int) {
                         track = newTrack(sampleRate, channels)
+                        bytesPerSecond = 2.0 * sampleRate * channels
                     }
 
                     override fun pcm(bytes: ByteArray, size: Int) {
+                        // A sync stopped, as when the video closed, stops decoding too.
+                        if (job?.isActive == false) throw CancellationException("Stopped")
                         track?.push(bytes, size)
+                        received += size
+                        if (bytesPerSecond > 0) report(received / bytesPerSecond)
+                    }
+
+                    override fun decoded(seconds: Double): Boolean {
+                        report(seconds)
+                        return job?.isActive != false
                     }
                 },
             )
@@ -113,6 +149,12 @@ class SubtitleTimingFixer(
 
         /** Less audio than this can't tell anything. */
         const val MIN_SECONDS = 60.0
+
+        /** Where the bar stands once decoding is done and the check runs. */
+        const val CHECKING = 0.95f
+
+        // Progress is passed on in steps, not for every block of samples.
+        private const val STEP = 0.01f
     }
 }
 

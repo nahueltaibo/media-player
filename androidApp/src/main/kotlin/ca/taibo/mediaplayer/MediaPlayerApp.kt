@@ -28,6 +28,7 @@ import ca.taibo.mediaplayer.player.cast.GoogleCastFinder
 import ca.taibo.mediaplayer.streaming.FileCache
 import ca.taibo.mediaplayer.video.FileSample
 import ca.taibo.mediaplayer.video.SubtitleLanguages
+import ca.taibo.mediaplayer.video.FileTimingRecords
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
 import ca.taibo.mediaplayer.streaming.removeEpisodeFiles
 import ca.taibo.mediaplayer.video.sampleChannel
@@ -118,6 +119,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                         ).also { video = it }
                     },
                     speechAudio = MediaCodecSpeechAudio(this) { Log.i("SpeechAudio", it) },
+                    timingRecords = FileTimingRecords(File(subtitleDir, "timing.properties")),
                 ),
                 log = { tag, message -> Log.i(tag, message) },
                 listenLog = ListenLog::log,

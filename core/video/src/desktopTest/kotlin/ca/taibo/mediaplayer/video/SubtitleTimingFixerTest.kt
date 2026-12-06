@@ -86,6 +86,18 @@ class SubtitleTimingFixerTest {
     }
 
     @Test
+    fun progressRisesToTheEndOverTheVideosLength() = runTest {
+        val seen = mutableListOf<Float>()
+        val fixer = fixer(FakeAudio(seconds = 600), FakeTrack(late), mutableListOf(), StandardTestDispatcher(testScheduler))
+        // A 20-minute video: half of it decoded is half the bar, short of the check.
+        fixer.fix(MediaId("movie"), "/subs/a.srt", durationMs = 1_200_000) { seen += it }
+        assertEquals(seen.sorted(), seen)
+        assertTrue(seen.any { it in 0.45f..0.5f })
+        assertTrue(seen.none { it in 0.5f..0.94f })
+        assertEquals(1f, seen.last())
+    }
+
+    @Test
     fun messagesSayWhatHappened() {
         assertEquals("Its timing matches the video.", timingMessage(TimingFix(SubtitleTiming.InSync, false, 0.1, 1.0)))
         assertEquals("Its timing was off by 2.5 s; it's fixed now.", timingMessage(TimingFix(SubtitleTiming.Fixable, true, -2.54, 1.0)))
@@ -100,5 +112,97 @@ class SubtitleTimingFixerTest {
         )
         assertNull(timingMessage(null))
         assertNull(timingMessage(TimingFix(SubtitleTiming.TooFewLines, false, 0.0, 1.0)))
+    }
+}
+
+class SubtitleSyncerTest {
+    private val late = SubtitleSync(SubtitleTiming.Fixable, 2.5, 1.0, 0.1, 0.6, 12.0)
+
+    @Test
+    fun aSyncRunsOnceShowsTheFixedFileAndIsKept() = runTest {
+        val audio = FakeAudio()
+        val d = StandardTestDispatcher(testScheduler)
+        val fixer = SubtitleTimingFixer(
+            audio, locate = { "/videos/${it.value}.mkv" }, newTrack = { rate, _ -> FakeTrack(late).also { it.rate = rate } },
+            retime = { _, _, _, _ -> }, io = d,
+        )
+        val records = MemoryTimingRecords()
+        val reloaded = mutableListOf<String>()
+        val syncer = SubtitleSyncer(fixer, records, backgroundScope, reload = { _, path -> reloaded += path })
+        syncer.sync(MediaId("movie"), "/subs/a.srt", 600_000)
+        assertEquals(false, syncer.status.value?.done)
+        // Asked again while it runs, it doesn't start over.
+        syncer.sync(MediaId("movie"), "/subs/a.srt", 600_000)
+        testScheduler.advanceUntilIdle()
+        val done = syncer.status.value!!
+        assertTrue(done.done && done.fits)
+        assertEquals(listOf("/subs/a.srt"), reloaded)
+        assertEquals(true, records.get("/subs/a.srt")?.fixed)
+        // A second time only shows what the first found.
+        syncer.dismiss()
+        assertNull(syncer.status.value)
+        syncer.sync(MediaId("movie"), "/subs/a.srt", 600_000)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, audio.asked.size)
+        assertEquals(listOf("/subs/a.srt"), reloaded)
+        assertTrue(syncer.status.value!!.fits)
+    }
+
+    @Test
+    fun aMismatchIsReportedAndNotReloaded() = runTest {
+        val d = StandardTestDispatcher(testScheduler)
+        val fixer = SubtitleTimingFixer(
+            FakeAudio(), locate = { "/videos/${it.value}.mkv" },
+            newTrack = { rate, _ -> FakeTrack(late.copy(timing = SubtitleTiming.NoMatch)).also { it.rate = rate } },
+            retime = { _, _, _, _ -> error("not fixable") }, io = d,
+        )
+        val reloaded = mutableListOf<String>()
+        val syncer = SubtitleSyncer(fixer, MemoryTimingRecords(), backgroundScope, reload = { _, path -> reloaded += path })
+        syncer.sync(MediaId("movie"), "/subs/a.srt", null)
+        testScheduler.advanceUntilIdle()
+        val done = syncer.status.value!!
+        assertTrue(done.done && !done.fits)
+        assertEquals(SubtitleTiming.NoMatch, done.fix?.timing)
+        assertTrue(reloaded.isEmpty())
+    }
+
+    @Test
+    fun stoppingClearsTheStatus() = runTest {
+        val d = StandardTestDispatcher(testScheduler)
+        val fixer = SubtitleTimingFixer(
+            FakeAudio(), locate = { "/videos/${it.value}.mkv" }, newTrack = { rate, _ -> FakeTrack(late).also { it.rate = rate } },
+            retime = { _, _, _, _ -> }, io = d,
+        )
+        val syncer = SubtitleSyncer(fixer, MemoryTimingRecords(), backgroundScope, reload = { _, _ -> })
+        syncer.sync(MediaId("movie"), "/subs/a.srt", null)
+        syncer.stop()
+        testScheduler.advanceUntilIdle()
+        assertNull(syncer.status.value)
+    }
+
+    @Test
+    fun onlySrtFilesSync() {
+        assertTrue(syncable("/subs/a.en.SRT"))
+        assertEquals(false, syncable("/subs/a.vtt"))
+        assertEquals(false, syncable(null))
+    }
+}
+
+class FileTimingRecordsTest {
+    @Test
+    fun aRecordHoldsUntilTheFileChanges() {
+        val dir = java.nio.file.Files.createTempDirectory("records").toFile()
+        try {
+            val subtitle = java.io.File(dir, "a.srt").apply { writeText("1\n00:00:01,000 --> 00:00:02,000\nHi\n") }
+            val records = FileTimingRecords(java.io.File(dir, "timing.properties"))
+            val fix = TimingFix(SubtitleTiming.Fixable, fixed = true, offsetSeconds = -1.25, scale = 25 / 23.976)
+            records.put(subtitle.path, fix)
+            assertEquals(fix, FileTimingRecords(java.io.File(dir, "timing.properties")).get(subtitle.path))
+            subtitle.appendText("\n2\n00:00:03,000 --> 00:00:04,000\nBye\n")
+            assertNull(records.get(subtitle.path))
+            assertNull(records.get(java.io.File(dir, "other.srt").path))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

@@ -292,13 +292,17 @@ class MpvVideoSession(
     private fun audioLanguage(tracks: List<MpvTrack>): String? = tracks.firstOrNull { it.type == "audio" && it.selected }?.language
 
     // The menu's options for mpv's tracks of [type], with what the app knows of the files it added.
-    private fun options(tracks: List<MpvTrack>, type: String): List<MediaTrackOption> = trackOptions(
-        tracks.filter { it.type == type }.map { t ->
-            val file = t.externalFile?.let { added[it] }
-            t.copy(language = t.language ?: file?.language, forced = t.forced || file?.forced == true)
-        },
-        if (type == "audio") "Track" else "Subtitles",
-    )
+    private fun options(tracks: List<MpvTrack>, type: String): List<MediaTrackOption> {
+        val ofType = tracks.filter { it.type == type }
+        val files = sidecars.map { it.path }.toSet()
+        return trackOptions(
+            ofType.map { t ->
+                val file = t.externalFile?.let { added[it] }
+                t.copy(language = t.language ?: file?.language, forced = t.forced || file?.forced == true)
+            },
+            if (type == "audio") "Track" else "Subtitles",
+        ).mapIndexed { n, option -> option.copy(path = ofType[n].externalFile?.takeIf { it in files }) }
+    }
 
     private suspend fun stopMusic() {
         val cast = casting

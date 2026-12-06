@@ -42,7 +42,10 @@ import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.music.OfflineKeeper
 import ca.taibo.mediaplayer.video.OnlineSubtitles
 import ca.taibo.mediaplayer.video.SpeechAudio
+import ca.taibo.mediaplayer.video.MemoryTimingRecords
+import ca.taibo.mediaplayer.video.SubtitleSyncer
 import ca.taibo.mediaplayer.video.SubtitleTimingFixer
+import ca.taibo.mediaplayer.video.TimingRecords
 import ca.taibo.mediaplayer.video.releaseNameOf
 import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
@@ -124,6 +127,8 @@ class VideoSetup(
     val session: (VideoSessionParts) -> VideoPlayback,
     /** Decodes a video's audio, to check subtitle timing against its speech; null where the platform can't. */
     val speechAudio: SpeechAudio? = null,
+    /** What subtitle syncs found, kept so a file is synced once. */
+    val timingRecords: TimingRecords = MemoryTimingRecords(),
 )
 
 /** What a platform's video player is built from. */
@@ -160,6 +165,8 @@ class VideoServices(
     /** Finds torrents for TMDB movies and episodes; null without the engine. */
     val resolver: VideoResolver?,
     val nextEpisodes: NextEpisodes,
+    /** Syncs subtitles to the video's voices; null where the platform can't decode audio. */
+    val sync: SubtitleSyncer? = null,
 )
 
 /** Everything behind the screens, wired the same way on every platform. */
@@ -292,16 +299,23 @@ fun buildAppCore(p: Platform): AppCore {
             // A torrent stream is hashed through its loopback URL, so OpenSubtitles can say which subtitles are in sync.
             locate = { id -> sources.uri(id) },
             releaseName = { id -> releaseNameOf(library, engine, id) },
-            timing = setup.speechAudio?.let { audio ->
-                SubtitleTimingFixer(audio, locate = { id -> sources.uri(id) }, log = { m -> p.log("SubtitleTiming", m) })
-            },
         )
+        val videoPlayer = playback!!
+        val sync = setup.speechAudio?.let { audio ->
+            val fixer = SubtitleTimingFixer(audio, locate = { id -> sources.uri(id) }, log = { m -> p.log("SubtitleTiming", m) })
+            SubtitleSyncer(
+                fixer, setup.timingRecords, scope,
+                // The fixed file replaces the shown one where it plays; the video doesn't stop.
+                reload = { id, path -> if (videoPlayer.state.value.item?.id == id) videoPlayer.showSubtitle(path) },
+                log = { m -> p.log("SubtitleTiming", m) },
+            )
+        }
         val nextEpisodes = NextEpisodes(
             library, setup.today, tmdb::catalog, videoResolver, streaming?.follower,
             log = { m -> p.log("NextEpisodes", m) },
         )
-        VideoProgress(library, now).follow(playback!!, scope)
-        VideoServices(playback, subtitleLanguages, subtitles.takeIf { it.available }, videoResolver, nextEpisodes)
+        VideoProgress(library, now).follow(videoPlayer, scope)
+        VideoServices(videoPlayer, subtitleLanguages, subtitles.takeIf { it.available }, videoResolver, nextEpisodes, sync)
     }
 
     PlayHistory(library, now).follow(player, scope)

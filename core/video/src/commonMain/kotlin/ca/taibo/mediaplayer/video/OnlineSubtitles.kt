@@ -52,8 +52,6 @@ class OnlineSubtitles(
     },
     /** The video's release name, such as a torrent's file path, to rank subtitles made for it first. */
     private val releaseName: (MediaId) -> String? = { null },
-    /** Checks and fixes a download's timing against the video's speech; null where the platform can't decode audio. */
-    private val timing: SubtitleTimingFixer? = null,
 ) {
     private var client: SubtitleSearch? = null
 
@@ -98,16 +96,6 @@ class OnlineSubtitles(
         }
         return DownloadedSubtitle(path, language, done.remaining)
     }
-
-    /** Whether [fixTiming] can work here. */
-    val checksTiming: Boolean get() = timing != null
-
-    /**
-     * Checks the timing of the subtitle at [path] against [item]'s speech, and re-times the file
-     * when it's off by a constant shift or a frame-rate mistake. Null when it couldn't check.
-     * Takes seconds: the video's audio is decoded the first time.
-     */
-    suspend fun fixTiming(item: Playable, path: String): TimingFix? = timing?.fix(item.id, path)
 
     private fun quota(e: SubtitleQuotaException): SubtitleQuotaException = e.also { quotaOut = it.message }
 

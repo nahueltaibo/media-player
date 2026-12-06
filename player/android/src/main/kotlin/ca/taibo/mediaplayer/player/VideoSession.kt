@@ -775,7 +775,10 @@ class VideoSession(
             if (type == C.TRACK_TYPE_AUDIO) "Track" else "Subtitles",
         )
         return found.mapIndexed { n, (g, i, group) ->
-            MediaTrackOption("$g:$i", labels[n], named[n].first, group.isTrackSelected(i), forced = named[n].third)
+            // Media3 prefixes the ids of added files, so a sidecar's format id ends with its path.
+            val id = group.getTrackFormat(i).id
+            val path = if (type == C.TRACK_TYPE_TEXT) sidecars.firstOrNull { id?.endsWith(it.path) == true }?.path else null
+            MediaTrackOption("$g:$i", labels[n], named[n].first, group.isTrackSelected(i), forced = named[n].third, path = path)
         }
     }
 

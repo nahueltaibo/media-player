@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -135,7 +134,7 @@ fun App(services: AppServices, about: List<String>) {
                         enter = slideInVertically { -it },
                         exit = slideOutVertically { -it },
                     ) {
-                        SelectionBar(selection, services, navigator, deleteSelection, Modifier.windowInsetsPadding(WindowInsets.statusBars))
+                        SelectionBar(selection, services, navigator, deleteSelection)
                     }
                     AnimatedVisibility(navigator.nowPlayingOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
                         NowPlaying(services, navigator)
@@ -172,6 +171,7 @@ fun App(services: AppServices, about: List<String>) {
                     )
                 }
                 DeleteDialog(deletions)
+                AccessDialog(deletions)
                 if (settingsOpen) {
                     SettingsSheet(
                         themeMode, onThemeMode = { themeMode = it }, services, about,

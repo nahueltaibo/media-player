@@ -7,6 +7,7 @@ import ca.taibo.mediaplayer.app.PlannedFile
 import ca.taibo.mediaplayer.model.MediaId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 class DeletionsTest {
@@ -69,5 +70,13 @@ class DeletionsTest {
         assertEquals("1.0 MB", bytesLabel(1000L * 1024))
         assertEquals("1.0 GB", bytesLabel(1000L * mb))
         assertEquals("15 MB", bytesLabel((14.6 * mb).toLong()))
+    }
+
+    @Test
+    fun folder_access_names_the_folders_and_what_to_tap() {
+        assertEquals("Movies and Camera", andList(listOf("Movies", "Camera")))
+        assertEquals("A, B and C", andList(listOf("A", "B", "C")))
+        val one = accessLine(listOf("Movies"))
+        assertTrue("Movies" in one && "Use this folder" in one && "Allow" in one, one)
     }
 }

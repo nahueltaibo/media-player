@@ -19,11 +19,15 @@ import ca.taibo.mediaplayer.app.DeleteResult
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import ca.taibo.mediaplayer.ui.design.Space
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Folders Android must be allowed to change, waiting on the user's go-ahead in [AccessDialog]. */
+internal class PendingAccess(val folders: List<String>, val answer: CompletableDeferred<Boolean>)
 
 /** A delete waiting on the user's yes in [DeleteDialog]. */
 internal class PendingDelete(val plan: DeletePlan, val what: String, val onDone: (DeleteResult) -> Unit)
@@ -40,6 +44,9 @@ class Deletions(private val services: AppServices, private val scope: CoroutineS
     internal var pending by mutableStateOf<PendingDelete?>(null)
         private set
 
+    internal var access by mutableStateOf<PendingAccess?>(null)
+        private set
+
     private val deleter get() = services.core.deleter
 
     /** What deleting [ids] would remove, for a menu to name its action. */
@@ -50,13 +57,22 @@ class Deletions(private val services: AppServices, private val scope: CoroutineS
         scope.launch {
             var plan = plan(ids)
             if (plan.needsAccess.isNotEmpty()) {
+                val pickers = services.pickers
+                val labels = plan.needsAccess.map(pickers.folderLabel)
+                // Android's picker opens with no word of why, so say what to tap first.
+                if (pickers.grantShowsPicker && !askAccess(labels)) return@launch
                 for (folder in plan.needsAccess) {
-                    if (!services.pickers.grantDelete(folder)) {
-                        notices.showSnackbar("To delete files in ${services.pickers.folderLabel(folder)}, pick that folder and allow access")
+                    if (!pickers.grantDelete(folder)) {
+                        val label = pickers.folderLabel(folder)
+                        notices.showSnackbar("Nothing was deleted: the app can't change $label yet. Try again and pick $label itself, then tap Allow.")
                         return@launch
                     }
                 }
                 plan = plan(ids)
+                if (pickers.grantShowsPicker && plan.needsAccess.isNotEmpty()) {
+                    notices.showSnackbar("Nothing was deleted: Android didn't allow changes to ${andList(plan.needsAccess.map(pickers.folderLabel))}")
+                    return@launch
+                }
             }
             when {
                 plan.isEmpty -> notices.showSnackbar("Nothing of $what is on this device")
@@ -69,6 +85,21 @@ class Deletions(private val services: AppServices, private val scope: CoroutineS
                 }
             }
         }
+    }
+
+    private suspend fun askAccess(labels: List<String>): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        access?.answer?.complete(false)
+        access = PendingAccess(labels, answer)
+        return try {
+            answer.await()
+        } finally {
+            access = null
+        }
+    }
+
+    internal fun answerAccess(go: Boolean) {
+        access?.answer?.complete(go)
     }
 
     internal fun confirm() {
@@ -114,6 +145,48 @@ internal fun DeleteDialog(deletions: Deletions) {
         confirmButton = { TextButton(onClick = deletions::confirm) { Text("Delete") } },
         dismissButton = { TextButton(onClick = deletions::cancel) { Text("Cancel") } },
     )
+}
+
+/** Explains the one-time Android folder grant before the picker opens. */
+@Composable
+internal fun AccessDialog(deletions: Deletions) {
+    val access = deletions.access ?: return
+    val c = AppTheme.colors
+    val folders = andList(access.folders)
+    AlertDialog(
+        onDismissRequest = { deletions.answerAccess(false) },
+        title = { Text("Allow deleting in $folders?") },
+        text = {
+            Text(
+                accessLine(access.folders),
+                style = AppTheme.type.body, color = c.text,
+            )
+        },
+        confirmButton = { TextButton(onClick = { deletions.answerAccess(true) }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = { deletions.answerAccess(false) }) { Text("Cancel") } },
+    )
+}
+
+/** What to tap in Android's folder picker to let the app delete in [folders]. */
+internal fun accessLine(folders: List<String>): String {
+    val first = if (folders.size == 1) {
+        "Android asks once before this app can delete files in a folder you added."
+    } else {
+        "Android asks once for each folder before this app can delete files in it."
+    }
+    val steps = if (folders.size == 1) {
+        "Next, the folder picker opens on ${folders[0]}: tap \"Use this folder\", then \"Allow\"."
+    } else {
+        "Next, the folder picker opens on each one in turn: tap \"Use this folder\", then \"Allow\"."
+    }
+    return "$first $steps"
+}
+
+/** "Movies", "Movies and Camera", "Movies, Camera and Downloads". */
+internal fun andList(names: List<String>): String = when (names.size) {
+    0 -> ""
+    1 -> names[0]
+    else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
 }
 
 /** "3 files (8.4 GB) will go to the Recycle Bin." or, without one, that it can't be undone. */

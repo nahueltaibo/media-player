@@ -15,7 +15,7 @@ class SafUserFiles(private val context: Context) : UserFiles {
     override val recycles = false
 
     override fun canDelete(folder: String) =
-        context.contentResolver.persistedUriPermissions.any { it.uri.toString() == folder && it.isWritePermission }
+        context.contentResolver.persistedUriPermissions.any { it.isWritePermission && sameFolder(it.uri.toString(), folder) }
 
     override fun delete(folder: String, uri: String): Removal {
         val resolver = context.contentResolver
@@ -67,4 +67,19 @@ class SafUserFiles(private val context: Context) : UserFiles {
         } ?: throw IOException("Couldn't list the folder")
         return out
     }
+}
+
+/**
+ * Whether two picked-folder (tree) URIs name the same folder. The picker can hand back the same
+ * folder spelled differently, such as `primary%3AMovies` against `primary:Movies`, so this
+ * compares the provider and the folder's document id rather than the text.
+ */
+fun sameFolder(a: String, b: String): Boolean {
+    if (a == b) return true
+    val x = Uri.parse(a)
+    val y = Uri.parse(b)
+    if (x.authority != y.authority) return false
+    val idX = runCatching { DocumentsContract.getTreeDocumentId(x) }.getOrNull() ?: return false
+    val idY = runCatching { DocumentsContract.getTreeDocumentId(y) }.getOrNull() ?: return false
+    return idX == idY
 }

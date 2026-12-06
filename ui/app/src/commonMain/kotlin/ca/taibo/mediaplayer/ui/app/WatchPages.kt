@@ -397,7 +397,7 @@ private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgr
             row.overview?.let { Overview(it) }
             AvailabilityBadge(availability)
         }
-        if (saved?.played == true) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
+        if (saved?.played == true && selected == null) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
         Box {
             IconButton(onClick = { menu.show(null) }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "More for ${row.title}", tint = c.muted)

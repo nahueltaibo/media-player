@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
+import ca.taibo.mediaplayer.library.sameFolder
 import ca.taibo.mediaplayer.ui.app.App
 import ca.taibo.mediaplayer.ui.app.AppServices
 import ca.taibo.mediaplayer.ui.app.Pickers
@@ -43,12 +45,12 @@ class MainActivity : ComponentActivity() {
         val (folder, request) = grantRequest ?: return@registerForActivityResult
         grantRequest = null
         // Another folder picked by mistake gets no grant: only a persisted one outlives the picker.
-        if (uri == null || uri.toString() != folder) {
+        if (uri == null || !sameFolder(uri.toString(), folder)) {
             request.complete(false)
             return@registerForActivityResult
         }
         keepAccess(uri)
-        request.complete(contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission })
+        request.complete(contentResolver.persistedUriPermissions.any { it.isWritePermission && sameFolder(it.uri.toString(), folder) })
     }
 
     // Read and write: write lets the user delete files from the app. A provider that grants only
@@ -83,7 +85,7 @@ class MainActivity : ComponentActivity() {
         val app = application as MediaPlayerApp
         val services = AppServices(
             core = app.core,
-            pickers = Pickers(::pickFolder, app.folders::label, ::releaseFolder, ::pickTextFile, grantDelete = ::grantDelete),
+            pickers = Pickers(::pickFolder, app.folders::label, ::releaseFolder, ::pickTextFile, grantDelete = ::grantDelete, grantShowsPicker = true),
             videoUi = VideoUi(surface = { VideoSurface(app.video) }, castTo = app.video::castTo),
             licences = { withContext(Dispatchers.IO) { readLicences() } },
         )
@@ -123,7 +125,10 @@ class MainActivity : ComponentActivity() {
         val request = CompletableDeferred<Boolean>()
         grantRequest?.second?.complete(false)
         grantRequest = folder to request
-        grantPicker.launch(Uri.parse(folder))
+        // The picker wants a document to open on; the folder's own document is that.
+        val tree = Uri.parse(folder)
+        val start = runCatching { DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)) }.getOrDefault(tree)
+        grantPicker.launch(start)
         return request.await()
     }
 

@@ -1,0 +1,5 @@
+numpy>=1.24
+onnxruntime>=1.16      # Silero VAD (the model is fetched from the silero-vad wheel on first use)
+webrtcvad-wheels>=2.0  # optional: the WebRTC VAD
+# synth.py only:
+# kokoro-onnx

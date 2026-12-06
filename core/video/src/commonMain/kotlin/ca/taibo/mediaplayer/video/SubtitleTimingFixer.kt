@@ -43,8 +43,9 @@ data class TimingFix(
 
 /**
  * Checks a subtitle's timing against the video's speech and fixes the file when it is off by a
- * constant shift or a frame-rate mistake. The speech comes from the first [FILE_MS] of a file or
- * [STREAM_MS] of a stream (which still has to download), decoded once per video and kept.
+ * constant shift or a frame-rate mistake. The speech comes from the whole of a file, so a subtitle
+ * for another cut shows up wherever it drifts, or the first [STREAM_MS] of a stream (which still
+ * has to download). It's decoded once per video and kept.
  */
 class SubtitleTimingFixer(
     private val audio: SpeechAudio,
@@ -104,8 +105,8 @@ class SubtitleTimingFixer(
     suspend fun forget() = lock.withLock { cached = null }
 
     companion object {
-        /** Twenty minutes holds enough dialogue in every film tried, and decodes in seconds. */
-        const val FILE_MS = 20 * 60_000L
+        /** All of a file: longer than any film. A two-hour film decodes in under a minute. */
+        const val FILE_MS = 6 * 3600_000L
 
         /** Ten minutes of a stream: enough for most films, without downloading far ahead. */
         const val STREAM_MS = 10 * 60_000L
@@ -121,6 +122,7 @@ fun timingMessage(fix: TimingFix?): String? = when {
     fix.timing == SubtitleTiming.InSync -> "Its timing matches the video."
     fix.timing == SubtitleTiming.Fixable && fix.fixed -> "Its timing was off" + describe(fix) + "; it's fixed now."
     fix.timing == SubtitleTiming.NoMatch -> "Its timing doesn't match this video; try another one."
+    fix.timing == SubtitleTiming.OtherCut -> "It was made for another cut of the film and drifts partway through; try another one."
     else -> null
 }
 

@@ -94,6 +94,10 @@ class SubtitleTimingFixerTest {
             timingMessage(TimingFix(SubtitleTiming.Fixable, true, 1.0, 25 / 23.976)),
         )
         assertEquals("Its timing doesn't match this video; try another one.", timingMessage(TimingFix(SubtitleTiming.NoMatch, false, 0.0, 1.0)))
+        assertEquals(
+            "It was made for another cut of the film and drifts partway through; try another one.",
+            timingMessage(TimingFix(SubtitleTiming.OtherCut, false, 4.0, 1.0)),
+        )
         assertNull(timingMessage(null))
         assertNull(timingMessage(TimingFix(SubtitleTiming.TooFewLines, false, 0.0, 1.0)))
     }

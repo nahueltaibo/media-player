@@ -222,8 +222,11 @@ pub enum SyncVerdict {
     InSync,
     /// Matches this video once shifted by `offset_seconds` and scaled by `scale`.
     Fixable,
-    /// Doesn't match: made for another cut or another movie, or not enough speech heard yet.
+    /// Doesn't match: made for another movie, or not enough speech heard yet.
     NoMatch,
+    /// Fits part of the video but drifts away elsewhere: made for another cut, with scenes
+    /// added or removed, so no single shift fixes it.
+    OtherCut,
     /// Too few lines of dialogue to judge.
     TooFewCues,
 }
@@ -451,7 +454,9 @@ pub fn align(speech: &SpeechCurve, cues: &[Cue]) -> SyncFit {
     let matches = z >= 6.0 || (z >= 4.5 && fixed >= 0.3);
     let verdict = if !matches {
         SyncVerdict::NoMatch
-    } else if offset.abs() < 0.3 && (scale - 1.0).abs() < 1e-6 {
+    } else if another_cut(speech, &cues, scale, offset) {
+        SyncVerdict::OtherCut
+    } else if offset.abs() < IN_SYNC_SECONDS && (scale - 1.0).abs() < 1e-6 {
         SyncVerdict::InSync
     } else {
         SyncVerdict::Fixable
@@ -464,6 +469,51 @@ pub fn align(speech: &SpeechCurve, cues: &[Cue]) -> SyncFit {
         fixed,
         confidence: z,
     }
+}
+
+/// Closer than this counts as in sync: nobody sees a third of a second, and the speech
+/// detector's own error is about a tenth.
+const IN_SYNC_SECONDS: f64 = 0.5;
+
+/// Whether the cues, placed by the global fit, drift away from the speech somewhere: each
+/// five-minute stretch is re-aligned within ±15 s, and two stretches that clearly fit better
+/// elsewhere (by more than a second) mean a different cut of the film.
+fn another_cut(speech: &SpeechCurve, cues: &[Cue], scale: f64, offset: f64) -> bool {
+    const WINDOW: usize = 300 * FRAMES_PER_SECOND as usize;
+    let mut off = 0;
+    let mut a = 0;
+    while a + WINDOW / 2 <= speech.frames.len() {
+        let b = (a + WINDOW).min(speech.frames.len());
+        let seg = &speech.frames[a..b];
+        let origin = speech.start_seconds + a as f64 / RATE;
+        let end = speech.start_seconds + b as f64 / RATE;
+        let local: Vec<Cue> = cues
+            .iter()
+            .filter(|c| {
+                let t = c.start_ms as f64 / 1000.0 * scale + offset;
+                t >= origin && t < end
+            })
+            .cloned()
+            .collect();
+        if local.len() >= 10 {
+            let at = |d: f64| {
+                pearson(
+                    seg,
+                    &cue_curve(&local, seg.len(), scale, offset + d, origin),
+                )
+            };
+            let here = at(0.0);
+            let (best_d, best) = (-150..=150)
+                .map(|step| f64::from(step) / 10.0)
+                .map(|d| (d, at(d)))
+                .fold((0.0, f64::MIN), |acc, x| if x.1 > acc.1 { x } else { acc });
+            if best_d.abs() > 1.0 && best > 0.15 && best - here > 0.08 {
+                off += 1;
+            }
+        }
+        a += WINDOW;
+    }
+    off >= 2
 }
 
 /// `cues` as an SRT file with every time `t` moved to `t × scale + offset_seconds`. Cues that would
@@ -738,6 +788,36 @@ mod tests {
         let fit = align(&part, &misplaced(&cues, 1.0, 12.0));
         assert_eq!(fit.verdict, SyncVerdict::Fixable, "{fit:?}");
         assert!((fit.offset_seconds - 12.0).abs() < 0.1, "{fit:?}");
+    }
+
+    #[test]
+    fn a_subtitle_for_another_cut_is_not_fixed() {
+        // The video has 9 s more than the subtitle's cut from 10 minutes in.
+        let cues = dialogue(1800.0, 6);
+        let speech = speech_for(&cues, 1800.0);
+        let other: Vec<Cue> = cues
+            .iter()
+            .map(|c| {
+                let back = |ms: u64| if ms >= 600_000 { ms - 9_000 } else { ms };
+                Cue {
+                    start_ms: back(c.start_ms),
+                    end_ms: back(c.end_ms),
+                    text: c.text.clone(),
+                }
+            })
+            .collect();
+        let fit = align(&speech, &other);
+        assert_eq!(fit.verdict, SyncVerdict::OtherCut, "{fit:?}");
+        // The same subtitle with one constant shift is still fixable.
+        let fit = align(&speech, &misplaced(&cues, 1.0, 9.0));
+        assert_eq!(fit.verdict, SyncVerdict::Fixable, "{fit:?}");
+    }
+
+    #[test]
+    fn a_fraction_of_a_second_counts_as_in_sync() {
+        let cues = dialogue(600.0, 8);
+        let fit = align(&speech_for(&cues, 600.0), &misplaced(&cues, 1.0, 0.3));
+        assert_eq!(fit.verdict, SyncVerdict::InSync, "{fit:?}");
     }
 
     #[test]

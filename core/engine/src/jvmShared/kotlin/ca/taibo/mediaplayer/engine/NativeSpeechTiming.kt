@@ -19,6 +19,7 @@ private class NativeSpeechTrack(private val track: FfiSpeechTrack) : SpeechTrack
                 FfiSubtitleTiming.IN_SYNC -> SubtitleTiming.InSync
                 FfiSubtitleTiming.FIXABLE -> SubtitleTiming.Fixable
                 FfiSubtitleTiming.NO_MATCH -> SubtitleTiming.NoMatch
+                FfiSubtitleTiming.OTHER_CUT -> SubtitleTiming.OtherCut
                 FfiSubtitleTiming.TOO_FEW_LINES -> SubtitleTiming.TooFewLines
             },
             r.offsetSeconds, r.scale, r.scoreAsIs, r.scoreFixed, r.confidence,

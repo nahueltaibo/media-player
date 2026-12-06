@@ -558,10 +558,17 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
         }
         is Online.Found -> {
             if (s.hits.isNotEmpty()) MenuSection("Online")
+            // Above the list, which can run long, so what a download did is in view.
+            message?.let { OnlineMessage(it) }
             s.hits.forEach { hit -> OnlineHit(hit, downloading = s.downloading == hit, enabled = s.downloading == null) { download(s, hit) } }
         }
     }
-    message?.let { Text(it, color = Color.White.copy(alpha = 0.8f), style = AppTheme.type.caption, modifier = Modifier.padding(vertical = Space.xs)) }
+    if (state !is Online.Found) message?.let { OnlineMessage(it) }
+}
+
+@Composable
+private fun OnlineMessage(text: String) {
+    Text(text, color = Color.White.copy(alpha = 0.8f), style = AppTheme.type.caption, modifier = Modifier.padding(vertical = Space.xs))
 }
 
 /** Runs [block] off the main thread; a failure comes back as a result, but cancellation still cancels. */

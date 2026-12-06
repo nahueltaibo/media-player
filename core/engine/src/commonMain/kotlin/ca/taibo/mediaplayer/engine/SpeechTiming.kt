@@ -11,6 +11,9 @@ enum class SubtitleTiming {
     /** Doesn't match this video, or not enough of its audio was heard to tell. */
     NoMatch,
 
+    /** Fits part of the video but not the rest: made for another cut, so no single shift fixes it. */
+    OtherCut,
+
     /** Too few lines of dialogue to judge. */
     TooFewLines,
 }

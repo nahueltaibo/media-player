@@ -20,6 +20,8 @@ pub enum SubtitleTiming {
     Fixable,
     /// Doesn't match this video, or not enough of its audio was heard to tell.
     NoMatch,
+    /// Fits part of the video but not the rest: made for another cut.
+    OtherCut,
     /// Too few lines of dialogue to judge.
     TooFewLines,
 }
@@ -129,6 +131,7 @@ impl SpeechTrack {
                 SyncVerdict::InSync => SubtitleTiming::InSync,
                 SyncVerdict::Fixable => SubtitleTiming::Fixable,
                 SyncVerdict::NoMatch => SubtitleTiming::NoMatch,
+                SyncVerdict::OtherCut => SubtitleTiming::OtherCut,
                 SyncVerdict::TooFewCues => SubtitleTiming::TooFewLines,
             },
             offset_seconds: fit.offset_seconds,

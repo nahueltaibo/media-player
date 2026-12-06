@@ -192,11 +192,6 @@ private suspend fun play(services: AppServices, torrent: TorrentInfo, file: Torr
     services.player.playAll(listOf(track))
 }
 
-private fun bytes(n: Long): String = when {
-    n >= 1L shl 30 -> "${(n * 10 shr 30) / 10.0} GB"
-    n >= 1L shl 20 -> "${(n * 10 shr 20) / 10.0} MB"
-    n >= 1L shl 10 -> "${n shr 10} KB"
-    else -> "$n B"
-}
+private fun bytes(n: Long): String = if (n < 1024) "$n B" else bytesLabel(n)
 
 private const val OPEN_TIMEOUT_SECS = 90

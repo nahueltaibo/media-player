@@ -160,7 +160,4 @@ private fun describe(v: TorrentCandidate): String = when (v.state) {
 
 private fun songs(n: Int?) = if (n == 1) "1 song" else "${n ?: 0} songs"
 
-private fun size(bytes: Long): String {
-    val mb = bytes / (1L shl 20)
-    return if (mb >= 1024) "${mb * 10 / 1024 / 10.0} GB" else "$mb MB"
-}
+private fun size(bytes: Long): String = bytesLabel(bytes)

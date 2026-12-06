@@ -125,7 +125,8 @@ fun TrackRow(
             )
         }
         if (selected != null) {
-            SelectMark(selected, Modifier.padding(Space.s))
+            // Same 48dp slot as the ⋮ button, so rows keep their height.
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { SelectMark(selected) }
         } else {
             Box {
                 IconButton(onClick = { menu.show(null) }) {

@@ -552,8 +552,7 @@ internal fun codecLabel(codec: String) = when (codec) {
 /** The video file's size, such as "8.4 GB", from its source row. */
 internal fun fileSize(sources: List<StoredSource>): String? {
     val bytes = sources.firstOrNull { it.source is MediaSource.UserFile }?.sizeBytes ?: return null
-    val gb = bytes / 1_000_000_000.0
-    return if (gb >= 1) "${(gb * 10).toLong() / 10.0} GB" else "${bytes / 1_000_000} MB"
+    return bytesLabel(bytes)
 }
 
 private fun subtitleLine(sources: List<StoredSource>): String? {

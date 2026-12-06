@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
@@ -20,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -114,9 +117,13 @@ internal fun CastSheet(casting: Casting, onPick: ((CastDevice) -> Unit)?, onDism
     // Why a pick was refused, such as a book playing.
     val notices = remember { SnackbarHostState() }
     LaunchedEffect(casting) { casting.notices.collect { notices.showSnackbar(it) } }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.surface) {
+    // Opens all the way and scrolls: on a phone in landscape a home with a few speakers and TVs
+    // fills the sheet, and the TVs, which sort last, were cut off below the fold.
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = c.surface) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.screen).padding(bottom = Space.xxl),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.screen).padding(bottom = Space.xxl),
             verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

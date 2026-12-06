@@ -128,7 +128,7 @@ class SubtitleSyncerTest {
         )
         val records = MemoryTimingRecords()
         val reloaded = mutableListOf<String>()
-        val syncer = SubtitleSyncer(fixer, records, backgroundScope, reload = { _, path -> reloaded += path })
+        val syncer = SubtitleSyncer(fixer, records, this, reload = { _, path -> reloaded += path })
         syncer.sync(MediaId("movie"), "/subs/a.srt", 600_000)
         assertEquals(false, syncer.status.value?.done, "${syncer.status.value}")
         // Asked again while it runs, it doesn't start over.
@@ -157,7 +157,7 @@ class SubtitleSyncerTest {
             retime = { _, _, _, _ -> error("not fixable") }, io = d,
         )
         val reloaded = mutableListOf<String>()
-        val syncer = SubtitleSyncer(fixer, MemoryTimingRecords(), backgroundScope, reload = { _, path -> reloaded += path })
+        val syncer = SubtitleSyncer(fixer, MemoryTimingRecords(), this, reload = { _, path -> reloaded += path })
         syncer.sync(MediaId("movie"), "/subs/a.srt", null)
         testScheduler.advanceUntilIdle()
         val done = syncer.status.value!!
@@ -173,7 +173,7 @@ class SubtitleSyncerTest {
             FakeAudio(), locate = { "/videos/${it.value}.mkv" }, newTrack = { rate, _ -> FakeTrack(late).also { it.rate = rate } },
             retime = { _, _, _, _ -> }, io = d,
         )
-        val syncer = SubtitleSyncer(fixer, MemoryTimingRecords(), backgroundScope, reload = { _, _ -> })
+        val syncer = SubtitleSyncer(fixer, MemoryTimingRecords(), this, reload = { _, _ -> })
         syncer.sync(MediaId("movie"), "/subs/a.srt", null)
         syncer.stop()
         testScheduler.advanceUntilIdle()

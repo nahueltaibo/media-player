@@ -130,12 +130,12 @@ class SubtitleSyncerTest {
         val reloaded = mutableListOf<String>()
         val syncer = SubtitleSyncer(fixer, records, backgroundScope, reload = { _, path -> reloaded += path })
         syncer.sync(MediaId("movie"), "/subs/a.srt", 600_000)
-        assertEquals(false, syncer.status.value?.done)
+        assertEquals(false, syncer.status.value?.done, "${syncer.status.value}")
         // Asked again while it runs, it doesn't start over.
         syncer.sync(MediaId("movie"), "/subs/a.srt", 600_000)
         testScheduler.advanceUntilIdle()
         val done = syncer.status.value!!
-        assertTrue(done.done && done.fits)
+        assertTrue(done.done && done.fits, "$done")
         assertEquals(listOf("/subs/a.srt"), reloaded)
         assertEquals(true, records.get("/subs/a.srt")?.fixed)
         // A second time only shows what the first found.
@@ -145,7 +145,7 @@ class SubtitleSyncerTest {
         testScheduler.advanceUntilIdle()
         assertEquals(1, audio.asked.size)
         assertEquals(listOf("/subs/a.srt"), reloaded)
-        assertTrue(syncer.status.value!!.fits)
+        assertTrue(syncer.status.value!!.fits, "${syncer.status.value}")
     }
 
     @Test
@@ -161,7 +161,7 @@ class SubtitleSyncerTest {
         syncer.sync(MediaId("movie"), "/subs/a.srt", null)
         testScheduler.advanceUntilIdle()
         val done = syncer.status.value!!
-        assertTrue(done.done && !done.fits)
+        assertTrue(done.done && !done.fits, "$done")
         assertEquals(SubtitleTiming.NoMatch, done.fix?.timing)
         assertTrue(reloaded.isEmpty())
     }

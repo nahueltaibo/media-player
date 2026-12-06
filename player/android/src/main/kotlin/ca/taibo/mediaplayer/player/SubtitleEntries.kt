@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.player
 
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.StreamSubtitle
+import ca.taibo.mediaplayer.playback.subtitleTitle
 
 /** One subtitle file as the player's item lists it. [shown] ones are selected by default. */
 internal data class SubtitleEntry(
@@ -28,7 +29,7 @@ internal fun subtitleEntries(
 ): List<SubtitleEntry> =
     sidecars.map { s ->
         SubtitleEntry(
-            s.path, s.path, s.path.lowercase().endsWith(".vtt"), s.language, if (s.online) "Online" else "File",
+            s.path, s.path, s.path.lowercase().endsWith(".vtt"), s.language, subtitleTitle(s.path, s.online),
             shown = s.path == shown, forced = false,
         )
     } + streamed.map { s ->

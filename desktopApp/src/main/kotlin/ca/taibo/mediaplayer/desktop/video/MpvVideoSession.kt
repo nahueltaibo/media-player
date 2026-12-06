@@ -21,6 +21,7 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.StreamSubtitle
+import ca.taibo.mediaplayer.playback.subtitleTitle
 import ca.taibo.mediaplayer.playback.TrackChoice
 import ca.taibo.mediaplayer.playback.TrackPreference
 import ca.taibo.mediaplayer.playback.VideoPlayback
@@ -237,7 +238,7 @@ class MpvVideoSession(
         val mpv = core ?: return
         if (!loaded) return
         sidecars.filter { it.path !in added }.forEach { s ->
-            val code = mpv.command("sub-add", s.path, "auto", if (s.online) "Online" else "File", s.language ?: "")
+            val code = mpv.command("sub-add", s.path, "auto", subtitleTitle(s.path, s.online), s.language ?: "")
             if (code >= 0) added[s.path] = Added(s.language, forced = false, preferred = false) else log("Subtitle ${s.path} didn't load")
         }
         streamed.filter { it.url !in added }.forEach { s ->
@@ -294,14 +295,15 @@ class MpvVideoSession(
     // The menu's options for mpv's tracks of [type], with what the app knows of the files it added.
     private fun options(tracks: List<MpvTrack>, type: String): List<MediaTrackOption> {
         val ofType = tracks.filter { it.type == type }
-        val files = sidecars.map { it.path }.toSet()
+        // mpv may spell a path apart from the library, as with mixed slashes on Windows.
+        val files = sidecars.associateBy({ samePath(it.path) }, { it.path })
         return trackOptions(
             ofType.map { t ->
                 val file = t.externalFile?.let { added[it] }
                 t.copy(language = t.language ?: file?.language, forced = t.forced || file?.forced == true)
             },
             if (type == "audio") "Track" else "Subtitles",
-        ).mapIndexed { n, option -> option.copy(path = ofType[n].externalFile?.takeIf { it in files }) }
+        ).mapIndexed { n, option -> option.copy(path = ofType[n].externalFile?.let { files[samePath(it)] }) }
     }
 
     private suspend fun stopMusic() {
@@ -391,16 +393,17 @@ class MpvVideoSession(
         val subtitle = subtitles.firstOrNull { it.path == path } ?: return@withContext false
         sidecars = subtitles
         if (path !in added) {
-            if (mpv.command("sub-add", path, "select", if (subtitle.online) "Online" else "File", subtitle.language ?: "") < 0) {
+            if (mpv.command("sub-add", path, "select", subtitleTitle(path, subtitle.online), subtitle.language ?: "") < 0) {
                 return@withContext false
             }
             added[path] = Added(subtitle.language, forced = false, preferred = false)
         } else {
-            // Read again, since the file may have changed, as when its timing was fixed.
-            mpv.tracks().firstOrNull { it.type == "sub" && it.externalFile == path }?.let {
-                mpv.command("sub-reload", it.id.toString())
-                mpv.set("sid", it.id.toString())
+            // Read again, since the file may have changed, as when its timing was fixed. Removed and
+            // added rather than reloaded, as sub-reload drops the track's title.
+            mpv.tracks().firstOrNull { it.type == "sub" && it.externalFile?.let(::samePath) == samePath(path) }?.let {
+                mpv.command("sub-remove", it.id.toString())
             }
+            mpv.command("sub-add", path, "select", subtitleTitle(path, subtitle.online), subtitle.language ?: "")
         }
         autoText = false
         subtitle.language?.let { language ->
@@ -693,7 +696,7 @@ class MpvVideoSession(
     /** The subtitle files a device can be given: sidecars and downloaded ones, then the torrent's. */
     private fun castSubtitles(): List<SubtitleSource> =
         sidecars.map { s ->
-            SubtitleSource(s.path, s.path, s.language, if (s.online) "Online" else "File", s.path.lowercase().endsWith(".vtt"))
+            SubtitleSource(s.path, s.path, s.language, subtitleTitle(s.path, s.online), s.path.lowercase().endsWith(".vtt"))
         } + streamed.map { s -> SubtitleSource(s.id, s.url, s.language, s.label, s.vtt, loopback = true) }
 
     // The id a cast knows a subtitle file by, from the path or URL mpv was given.
@@ -742,6 +745,9 @@ class MpvVideoSession(
         const val NOTICE_MS = 8_000L
     }
 }
+
+/** [path] in one spelling, to compare paths mpv reports with the library's. */
+internal fun samePath(path: String): String = runCatching { File(path).absoluteFile.normalize().path }.getOrDefault(path)
 
 /** mpv's track id from a menu option's id, such as `3` from `sub:3`. */
 internal fun trackId(optionId: String): String = optionId.substringAfter(':')

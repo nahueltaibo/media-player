@@ -291,11 +291,11 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             )
         }
         if (picker && castVideo != null) CastSheet(services.casting, castVideo, onDismiss = { picker = false })
-        // A sync runs beside the video; only a small badge says how it goes.
-        if (sync != null && state.castingTo == null) {
+        // A sync runs beside the video; only a small badge says how it goes. The open menu says it itself.
+        if (sync != null && state.castingTo == null && !menu) {
             SyncBadge(
                 item, sync,
-                Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(top = if (controls && !menu) 64.dp else Space.l, end = Space.l),
+                Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(top = if (controls) 64.dp else Space.l, end = Space.l),
             )
         }
         if (menu) TrackMenu(item, video, services.video?.subtitles, sync, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
@@ -527,10 +527,14 @@ private fun SyncOption(item: Playable, sync: SubtitleSyncer, path: String, onSyn
         running != null -> MenuOption(
             "Syncing to voices…", selected = false, note = "${(running.progress * 100).toInt()} % · the video keeps playing", enabled = false,
         ) {}
-        earlier != null -> MenuOption("Synced to voices", selected = false, note = syncSummary(earlier), enabled = false) {}
+        earlier != null -> MenuOption(
+            if (fits(earlier)) "Synced to voices" else "Timing doesn't match", selected = false, note = syncSummary(earlier), enabled = false,
+        ) {}
         else -> MenuOption("Sync to voices", selected = false, note = "Matches this subtitle to the dialogue") { onSync() }
     }
 }
+
+private fun fits(fix: TimingFix): Boolean = fix.timing == SubtitleTiming.InSync || fix.fixed
 
 /** What a sync found, in a line. */
 private fun syncSummary(fix: TimingFix?): String = timingMessage(fix)
@@ -648,9 +652,13 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
         // One made for this very file is in sync already; any other is synced in the background,
         // while it shows, and swapped for the fixed file if it was off.
         val checks = sync != null && !hit.hashMatch && syncable(done.path)
-        if (checks) sync!!.sync(item.id, done.path, video.state.value.durationMs ?: item.durationMs)
         val checking = "Its timing is being checked against the voices.".takeIf { checks }
         message = listOfNotNull(added, checking, left).joinToString(" ")
+        if (sync == null || !checks) return@launch
+        sync.sync(item.id, done.path, video.state.value.durationMs ?: item.durationMs)
+        // Once it's done, the line says what it found; another download meanwhile takes over the line.
+        val finished = sync.status.first { it == null || it.path != done.path || it.done }
+        if (finished?.path == done.path && finished.done) message = listOfNotNull(added, syncSummary(finished.fix), left).joinToString(" ")
     }
 
     when (val s = state) {

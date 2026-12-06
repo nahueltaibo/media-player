@@ -20,6 +20,13 @@ data class MediaTrackOption(
 )
 
 /**
+ * A subtitle file's title in the track menu: "Online" for a download, else its file name without
+ * the extension, so two files beside a video tell apart.
+ */
+fun subtitleTitle(path: String, online: Boolean): String =
+    if (online) "Online" else path.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.').ifEmpty { "File" }
+
+/**
  * A subtitle file from the video's torrent, served at a loopback [url] that holds a secret token.
  * [id] names it apart from the URL; [language] is a code such as `en`; [label] shows in the track
  * menu. The [preferred] one, in the user's first subtitle language, shows unless they pick another.

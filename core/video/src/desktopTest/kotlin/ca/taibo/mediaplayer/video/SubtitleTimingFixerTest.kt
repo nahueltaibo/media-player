@@ -6,6 +6,7 @@ import ca.taibo.mediaplayer.engine.SubtitleSync
 import ca.taibo.mediaplayer.engine.SubtitleTiming
 import ca.taibo.mediaplayer.model.MediaId
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,7 +44,7 @@ private class FakeAudio(val seconds: Int = 600, val works: Boolean = true) : Spe
 class SubtitleTimingFixerTest {
     private val late = SubtitleSync(SubtitleTiming.Fixable, 2.5, 1.0, 0.1, 0.6, 12.0)
 
-    private fun fixer(audio: SpeechAudio, track: FakeTrack, retimed: MutableList<Triple<String, Double, Double>>, scope: StandardTestDispatcher) =
+    private fun fixer(audio: SpeechAudio, track: FakeTrack, retimed: MutableList<Triple<String, Double, Double>>, scope: TestDispatcher) =
         SubtitleTimingFixer(
             audio,
             locate = { id -> if (id.value == "stream") "http://127.0.0.1:1/s/x" else "/videos/${id.value}.mkv" },

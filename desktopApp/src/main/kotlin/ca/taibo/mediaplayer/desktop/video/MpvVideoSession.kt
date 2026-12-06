@@ -392,7 +392,11 @@ class MpvVideoSession(
             }
             added[path] = Added(subtitle.language, forced = false, preferred = false)
         } else {
-            mpv.tracks().firstOrNull { it.type == "sub" && it.externalFile == path }?.let { mpv.set("sid", it.id.toString()) }
+            // Read again, since the file may have changed, as when its timing was fixed.
+            mpv.tracks().firstOrNull { it.type == "sub" && it.externalFile == path }?.let {
+                mpv.command("sub-reload", it.id.toString())
+                mpv.set("sid", it.id.toString())
+            }
         }
         autoText = false
         subtitle.language?.let { language ->

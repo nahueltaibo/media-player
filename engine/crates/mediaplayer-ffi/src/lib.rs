@@ -13,6 +13,7 @@ mod audio;
 mod audio_stream;
 mod network;
 mod stream;
+mod subtitle_sync;
 #[cfg(not(target_os = "android"))]
 mod tempo;
 mod torrent_subtitles;
@@ -21,6 +22,9 @@ pub use network::{NetworkHealth, NetworkSetup, WireGuardCheck, check_wireguard};
 pub use stream::{
     NetworkRules, SearchMode, StreamError, StreamStats, Streamer, TorrentFile, TorrentHit,
     TorrentSummary, TrackFileMatch, UploadPolicy, match_track_files,
+};
+pub use subtitle_sync::{
+    SpeechTrack, SubtitleSyncError, SubtitleSyncResult, SubtitleTiming, retime_subtitle,
 };
 pub use torrent_subtitles::{SubtitleStream, TorrentSubtitle};
 

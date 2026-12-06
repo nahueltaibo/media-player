@@ -117,6 +117,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                             streamUri = parts.streamUri, torrentSubtitles = parts.torrentSubtitles,
                         ).also { video = it }
                     },
+                    speechAudio = MediaCodecSpeechAudio(this) { Log.i("SpeechAudio", it) },
                 ),
                 log = { tag, message -> Log.i(tag, message) },
                 listenLog = ListenLog::log,

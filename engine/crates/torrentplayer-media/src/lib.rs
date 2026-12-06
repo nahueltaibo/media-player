@@ -42,6 +42,7 @@ mod mkv;
 mod mp4;
 mod probe;
 mod sparse;
+mod subsync;
 mod tracks;
 
 pub use audio::{AudioCodec, AudioTrack};
@@ -57,4 +58,8 @@ pub use language::{Language, language};
 pub use layout::{MAX_LAYOUT_READS, MAX_SEEK_POINTS, MediaLayout, SeekPoint, probe_layout};
 pub use matching::{MAX_SUBTITLE_FILES, SUBTITLE_EXTENSIONS, SubtitleFile, subtitle_files};
 pub use probe::{MAX_READS, ProbeError, probe_tracks};
+pub use subsync::{
+    FRAMES_PER_SECOND, MAX_SHIFT_SECONDS, MIN_CUES, SpeechCurve, SpeechDetector, SyncFit,
+    SyncVerdict, align, retime_srt,
+};
 pub use tracks::{Container, MAX_DURATION_MS, SubtitleCodec, SubtitleTrack, TrackReport};

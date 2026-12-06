@@ -41,6 +41,8 @@ import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.music.OfflineKeeper
 import ca.taibo.mediaplayer.video.OnlineSubtitles
+import ca.taibo.mediaplayer.video.SpeechAudio
+import ca.taibo.mediaplayer.video.SubtitleTimingFixer
 import ca.taibo.mediaplayer.video.releaseNameOf
 import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
@@ -120,6 +122,8 @@ class VideoSetup(
     val forceQuotaOut: () -> Boolean = { false },
     val today: () -> Long,
     val session: (VideoSessionParts) -> VideoPlayback,
+    /** Decodes a video's audio, to check subtitle timing against its speech; null where the platform can't. */
+    val speechAudio: SpeechAudio? = null,
 )
 
 /** What a platform's video player is built from. */
@@ -288,6 +292,9 @@ fun buildAppCore(p: Platform): AppCore {
             // A torrent stream is hashed through its loopback URL, so OpenSubtitles can say which subtitles are in sync.
             locate = { id -> sources.uri(id) },
             releaseName = { id -> releaseNameOf(library, engine, id) },
+            timing = setup.speechAudio?.let { audio ->
+                SubtitleTimingFixer(audio, locate = { id -> sources.uri(id) }, log = { m -> p.log("SubtitleTiming", m) })
+            },
         )
         val nextEpisodes = NextEpisodes(
             library, setup.today, tmdb::catalog, videoResolver, streaming?.follower,

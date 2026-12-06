@@ -65,6 +65,7 @@ import ca.taibo.mediaplayer.desktop.video.WindowFullscreen
 import ca.taibo.mediaplayer.ui.app.VideoUi
 import ca.taibo.mediaplayer.ui.design.TextEntry
 import ca.taibo.mediaplayer.video.SubtitleLanguages
+import ca.taibo.mediaplayer.video.FileTimingRecords
 import ca.taibo.mediaplayer.video.pruneSubtitleFiles
 import ca.taibo.mediaplayer.video.fallbackTmdbKey
 import ca.taibo.mediaplayer.video.sampleFile
@@ -130,6 +131,7 @@ fun main() {
                     ).also { video = it }
                 },
                 speechAudio = MpvSpeechAudio { System.err.println("SpeechAudio: $it") },
+                timingRecords = FileTimingRecords(File(subtitleDir, "timing.properties")),
             ),
             log = { tag, message -> System.err.println("$tag: $message") },
         ),

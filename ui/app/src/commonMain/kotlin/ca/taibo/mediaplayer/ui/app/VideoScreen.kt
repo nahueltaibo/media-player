@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,7 +81,12 @@ import ca.taibo.mediaplayer.playback.UpNext
 import ca.taibo.mediaplayer.playback.UpNextCountdown
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.code
+import ca.taibo.mediaplayer.engine.SubtitleTiming
 import ca.taibo.mediaplayer.video.OnlineSubtitles
+import ca.taibo.mediaplayer.video.SubtitleSyncStatus
+import ca.taibo.mediaplayer.video.SubtitleSyncer
+import ca.taibo.mediaplayer.video.TimingFix
+import ca.taibo.mediaplayer.video.syncable
 import ca.taibo.mediaplayer.video.timingMessage
 import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
@@ -154,9 +161,11 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
 
     LaunchedEffect(item, navigator.videoStartMs) { video.play(item, navigator.videoStartMs) }
     val fullscreen = services.videoUi?.fullscreen
+    val sync = services.video?.sync
     DisposableEffect(Unit) {
         onDispose {
             fullscreen?.exit()
+            sync?.stop()
             video.close()
             // The screen's own scope is gone by now.
             services.background.launch(Dispatchers.IO) { episodes.release() }
@@ -282,7 +291,14 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             )
         }
         if (picker && castVideo != null) CastSheet(services.casting, castVideo, onDismiss = { picker = false })
-        if (menu) TrackMenu(item, video, services.video?.subtitles, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
+        // A sync runs beside the video; only a small badge says how it goes.
+        if (sync != null && state.castingTo == null) {
+            SyncBadge(
+                item, sync,
+                Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(top = if (controls && !menu) 64.dp else Space.l, end = Space.l),
+            )
+        }
+        if (menu) TrackMenu(item, video, services.video?.subtitles, sync, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
         state.error?.let {
             Text(
                 it, color = Color.White, style = AppTheme.type.body,
@@ -437,7 +453,14 @@ private fun Controls(
 
 /** Audio tracks, subtitles (embedded, sidecar files and downloaded) and speeds, in a panel over the picture. */
 @Composable
-private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtitles?, onClose: () -> Unit, modifier: Modifier) {
+private fun TrackMenu(
+    item: Playable,
+    video: VideoPlayback,
+    online: OnlineSubtitles?,
+    sync: SubtitleSyncer?,
+    onClose: () -> Unit,
+    modifier: Modifier,
+) {
     val state by video.state.collectAsState()
     Column(
         modifier.fillMaxHeight().width(300.dp).background(Color.Black.copy(alpha = 0.85f))
@@ -454,10 +477,21 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
         MenuSection("Subtitles")
         MenuOption("Off", state.subtitleTracks.none { it.selected }) { video.selectSubtitle(null) }
         state.subtitleTracks.forEach { t -> MenuOption(t.label, t.selected, t.note) { video.selectSubtitle(t.id) } }
-        if (video.subtitleDelaySupported && state.castingTo == null && state.subtitleTracks.any { it.selected }) {
-            SubtitleTiming(state.subtitleDelayMs, video::setSubtitleDelay)
+        val shownFile = state.subtitleTracks.firstOrNull { it.selected }?.path?.takeIf(::syncable)
+        val delay = video.subtitleDelaySupported && state.subtitleTracks.any { it.selected }
+        val syncs = sync != null && shownFile != null
+        if (state.castingTo == null && (delay || syncs)) {
+            MenuSection("Subtitle timing")
+            if (sync != null && shownFile != null) {
+                SyncOption(item, sync, shownFile) {
+                    sync.sync(item.id, shownFile, state.durationMs ?: item.durationMs)
+                    // It runs in the background; the menu gets out of the way of the video.
+                    onClose()
+                }
+            }
+            if (delay) SubtitleTiming(state.subtitleDelayMs, video::setSubtitleDelay)
         }
-        online?.let { SearchOnline(item, it, video) }
+        online?.let { SearchOnline(item, it, video, sync) }
         MenuSection("Speed")
         val castingTo = state.castingTo
         if (castingTo != null) {
@@ -472,7 +506,6 @@ private fun TrackMenu(item: Playable, video: VideoPlayback, online: OnlineSubtit
 /** Moves the shown subtitle earlier or later, for one that runs ahead of or behind the voices. */
 @Composable
 private fun SubtitleTiming(delayMs: Long, set: (Long) -> Unit) {
-    MenuSection("Subtitle timing")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { set(delayMs - SUBTITLE_STEP_MS) }) { Text("− Earlier", color = Color.White, style = AppTheme.type.body) }
         Text(
@@ -483,6 +516,79 @@ private fun SubtitleTiming(delayMs: Long, set: (Long) -> Unit) {
     }
     if (delayMs != 0L) MenuOption("Reset timing", selected = false) { set(0) }
 }
+
+/** "Sync to voices" for the shown subtitle file, or what syncing it found. */
+@Composable
+private fun SyncOption(item: Playable, sync: SubtitleSyncer, path: String, onSync: () -> Unit) {
+    val status by sync.status.collectAsState()
+    val running = status?.takeIf { it.id == item.id && it.path == path && !it.done }
+    val earlier = remember(path, status?.done) { sync.synced(path) }
+    when {
+        running != null -> MenuOption(
+            "Syncing to voices…", selected = false, note = "${(running.progress * 100).toInt()} % · the video keeps playing", enabled = false,
+        ) {}
+        earlier != null -> MenuOption("Synced to voices", selected = false, note = syncSummary(earlier), enabled = false) {}
+        else -> MenuOption("Sync to voices", selected = false, note = "Matches this subtitle to the dialogue") { onSync() }
+    }
+}
+
+/** What a sync found, in a line. */
+private fun syncSummary(fix: TimingFix?): String = timingMessage(fix)
+    ?: if (fix?.timing == SubtitleTiming.Fixable) "Its timing is off, but the fixed file couldn't be saved." else "Its timing couldn't be checked."
+
+/**
+ * A small badge in the corner while a subtitle syncs: a ring around a subtitles icon that fills as
+ * it goes, then a check that fades, or a warning that says why when tapped.
+ */
+@Composable
+private fun SyncBadge(item: Playable, sync: SubtitleSyncer, modifier: Modifier) {
+    val status = sync.status.collectAsState().value?.takeIf { it.id == item.id }
+    // The last one stays drawn while it fades out.
+    var last by remember { mutableStateOf<SubtitleSyncStatus?>(null) }
+    if (status != null) last = status
+    var explain by remember(status?.path, status?.done) { mutableStateOf(false) }
+    LaunchedEffect(status?.path, status?.done, explain) {
+        if (status?.done != true) return@LaunchedEffect
+        delay(if (status.fits) SYNC_CHECK_MS else if (explain) SYNC_EXPLAIN_MS else SYNC_WARNING_MS)
+        sync.dismiss()
+    }
+    AnimatedVisibility(status != null, modifier, enter = fadeIn(), exit = fadeOut()) {
+        val shown = status ?: last ?: return@AnimatedVisibility
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            if (explain) {
+                Text(
+                    syncSummary(shown.fix), color = Color.White, style = AppTheme.type.caption,
+                    modifier = Modifier.width(240.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.8f))
+                        .clickable { sync.dismiss() }.padding(Space.m),
+                )
+            }
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
+                    .then(if (shown.done && !shown.fits) Modifier.clickable { explain = !explain } else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    !shown.done -> {
+                        CircularProgressIndicator(
+                            progress = { shown.progress }, modifier = Modifier.size(36.dp), color = Color.White,
+                            strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.25f),
+                        )
+                        Icon(Icons.Filled.Subtitles, contentDescription = "Syncing subtitles", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    shown.fits -> Icon(Icons.Filled.Check, contentDescription = syncSummary(shown.fix), tint = AppTheme.colors.accent)
+                    else -> Icon(Icons.Filled.Warning, contentDescription = syncSummary(shown.fix), tint = Color(0xFFFFC107))
+                }
+            }
+        }
+    }
+}
+
+/** How long the check shows after a sync that worked. */
+private const val SYNC_CHECK_MS = 2_500L
+
+/** How long a warning waits to be tapped, and its explanation to be read. */
+private const val SYNC_WARNING_MS = 20_000L
+private const val SYNC_EXPLAIN_MS = 12_000L
 
 /** Each press moves subtitles this much; a tenth of a second is too fine to notice, half a second too coarse. */
 private const val SUBTITLE_STEP_MS = 250L
@@ -508,7 +614,7 @@ private sealed interface Online {
  * downloaded and shown. Problems, a spent quota among them, show as a line here, not a dialog.
  */
 @Composable
-private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: VideoPlayback) {
+private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: VideoPlayback, sync: SubtitleSyncer?) {
     var state by remember(item) { mutableStateOf<Online>(Online.Idle) }
     var message by remember(item) { mutableStateOf(subtitles.quotaOut) }
     val scope = rememberCoroutineScope()
@@ -539,15 +645,12 @@ private fun SearchOnline(item: Playable, subtitles: OnlineSubtitles, video: Vide
         val added = if (shown) "$language added." else "$language saved; it shows next time the video plays."
         val left = subtitles.quotaOut ?: if (done.remaining in 1..10) "${done.remaining} downloads left today." else null
         state = found.copy(downloading = null)
-        if (!subtitles.checksTiming) {
-            message = listOfNotNull(added, left).joinToString(" ")
-            return@launch
-        }
-        // The subtitle shows right away; its timing is checked against the voices meanwhile.
-        message = "$added Checking its timing…"
-        val fix = subtitles.fixTiming(item, done.path)
-        if (fix?.fixed == true && shown) video.showSubtitle(done.path)
-        message = listOfNotNull(added, timingMessage(fix), left).joinToString(" ")
+        // One made for this very file is in sync already; any other is synced in the background,
+        // while it shows, and swapped for the fixed file if it was off.
+        val checks = sync != null && !hit.hashMatch && syncable(done.path)
+        if (checks) sync!!.sync(item.id, done.path, video.state.value.durationMs ?: item.durationMs)
+        val checking = "Its timing is being checked against the voices.".takeIf { checks }
+        message = listOfNotNull(added, checking, left).joinToString(" ")
     }
 
     when (val s = state) {

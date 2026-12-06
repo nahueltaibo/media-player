@@ -98,6 +98,24 @@ class SubtitleTimingFixerTest {
     }
 
     @Test
+    fun aDecoderThatWritesAsideFillsHalfTheBarFirst() = runTest {
+        val seen = mutableListOf<Float>()
+        val aside = SpeechAudio { _, _, sink ->
+            (1..600).forEach { sink.decoded(it.toDouble()) }
+            sink.format(16_000, 1)
+            val second = ByteArray(32_000)
+            repeat(600) { sink.pcm(second, second.size) }
+            true
+        }
+        val fixer = fixer(aside, FakeTrack(late), mutableListOf(), StandardTestDispatcher(testScheduler))
+        fixer.fix(MediaId("movie"), "/subs/a.srt", durationMs = 600_000) { seen += it }
+        assertEquals(seen.sorted(), seen)
+        assertTrue(seen.any { it in 0.45f..0.48f })
+        assertTrue(seen.any { it in 0.7f..0.75f })
+        assertEquals(1f, seen.last())
+    }
+
+    @Test
     fun messagesSayWhatHappened() {
         assertEquals("Its timing matches the video.", timingMessage(TimingFix(SubtitleTiming.InSync, false, 0.1, 1.0)))
         assertEquals("Its timing was off by 2.5 s; it's fixed now.", timingMessage(TimingFix(SubtitleTiming.Fixable, true, -2.54, 1.0)))

@@ -98,8 +98,16 @@ class SubtitleTimingFixer(
         // Decoding is most of the work, so it fills the bar up to the check.
         val expected = minOf(lengthMs, durationMs?.takeIf { it > 0 } ?: lengthMs) / 1000.0
         var shown = 0f
-        fun report(seconds: Double) {
-            val p = (seconds / expected).toFloat().coerceIn(0f, 1f) * CHECKING
+        // A decoder that writes the audio aside first (mpv) reports that as the first half; reading
+        // it into the speech detector takes about as long.
+        var aside = false
+        fun report(seconds: Double, reading: Boolean) {
+            val done = (seconds / expected).toFloat().coerceIn(0f, 1f)
+            val p = CHECKING * when {
+                !aside -> done
+                reading -> 0.5f + done / 2
+                else -> done / 2
+            }
             if (p >= shown + STEP) {
                 shown = p
                 progress(p)
@@ -122,11 +130,12 @@ class SubtitleTimingFixer(
                         if (job?.isActive == false) throw CancellationException("Stopped")
                         track?.push(bytes, size)
                         received += size
-                        if (bytesPerSecond > 0) report(received / bytesPerSecond)
+                        if (bytesPerSecond > 0) report(received / bytesPerSecond, reading = true)
                     }
 
                     override fun decoded(seconds: Double): Boolean {
-                        report(seconds)
+                        aside = true
+                        report(seconds, reading = false)
                         return job?.isActive != false
                     }
                 },

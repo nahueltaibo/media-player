@@ -346,7 +346,8 @@ internal fun VideoCard(item: CatalogItem, saved: PlaybackProgress?, services: Ap
         Box(Modifier.fillMaxWidth().aspectRatio(style.aspect).clip(RoundedCornerShape(8.dp))) {
             Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
             if (selected != null) SelectMark(selected, Modifier.align(Alignment.TopStart).padding(Space.xs))
-            if (saved?.played == true) {
+            // The watched check looks like a picked mark, so it steps aside while picking.
+            if (saved?.played == true && selected == null) {
                 Icon(
                     Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent,
                     modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs),

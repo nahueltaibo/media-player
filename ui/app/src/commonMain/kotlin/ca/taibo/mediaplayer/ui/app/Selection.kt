@@ -4,8 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.CheckCircle
@@ -147,7 +152,11 @@ internal fun SelectionBar(selection: Selection, services: AppServices, navigator
     val scope = rememberCoroutineScope()
     val items = selection.items
     Row(
-        modifier.fillMaxWidth().background(c.surface2).padding(horizontal = Space.xs, vertical = Space.xs),
+        modifier.fillMaxWidth().background(c.surface2)
+            // Fills in behind the status bar, and keeps its buttons clear of the system bars and
+            // camera cutout, which sit at the side in landscape.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(horizontal = Space.xs, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = selection::clear) { Icon(Icons.Filled.Close, contentDescription = "Clear selection", tint = c.text) }

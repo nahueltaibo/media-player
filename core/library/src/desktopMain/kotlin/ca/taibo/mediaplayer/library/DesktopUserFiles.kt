@@ -94,3 +94,20 @@ class DesktopUserFiles(private val trash: ((File) -> Boolean)? = systemTrash()) 
         }
     }
 }
+
+/**
+ * Where the engine keeps torrents on the desktop: a hidden [TORRENT_FOLDER_NAME] folder inside
+ * the user's first media folder it can write to (Watch first), so downloads fill the drive the
+ * user picked rather than the one holding their profile. [fallback] when there is none.
+ */
+fun torrentDir(folders: List<ca.taibo.mediaplayer.db.LibraryFolder>, fallback: File): File {
+    val folder = folders.sortedBy { torrentFolderOrder(it.kind) }
+        .map { File(it.uri) }
+        .firstOrNull { it.isDirectory && it.canWrite() }
+        ?: return fallback
+    val dir = File(folder, TORRENT_FOLDER_NAME)
+    if (!dir.isDirectory && !dir.mkdirs()) return fallback
+    // A leading dot hides it elsewhere; Windows needs the attribute.
+    runCatching { Files.setAttribute(dir.toPath(), "dos:hidden", true) }
+    return dir
+}

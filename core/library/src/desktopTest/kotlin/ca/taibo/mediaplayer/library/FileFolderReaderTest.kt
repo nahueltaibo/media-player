@@ -18,6 +18,30 @@ class FileFolderReaderTest {
     }
 
     @Test
+    fun theTorrentFolderIsSkipped() {
+        touch("song.mp3")
+        touch(".torrents/swarm/half.mkv")
+        touch(".torrents/Album/done.mp3")
+        assertEquals(listOf("song.mp3"), reader.audioFiles(root.path).map { it.name })
+    }
+
+    @Test
+    fun torrentsGoInTheFirstWritableWatchFolderElseTheFallback() {
+        val music = File(root, "Music").apply { mkdirs() }
+        val watch = File(root, "Movies").apply { mkdirs() }
+        val fallback = File(root, "profile/engine")
+        val folders = listOf(
+            ca.taibo.mediaplayer.db.LibraryFolder(music.path, ca.taibo.mediaplayer.model.FolderKind.Music),
+            ca.taibo.mediaplayer.db.LibraryFolder(watch.path, ca.taibo.mediaplayer.model.FolderKind.Watch),
+        )
+        assertEquals(File(watch, ".torrents"), torrentDir(folders, fallback))
+        assertEquals(true, File(watch, ".torrents").isDirectory)
+        assertEquals(File(music, ".torrents"), torrentDir(folders.take(1), fallback))
+        assertEquals(fallback, torrentDir(emptyList(), fallback))
+        assertEquals(fallback, torrentDir(listOf(ca.taibo.mediaplayer.db.LibraryFolder(File(root, "gone").path, ca.taibo.mediaplayer.model.FolderKind.Watch)), fallback))
+    }
+
+    @Test
     fun m4bFilesAreFoundOnlyWhenAskedFor() {
         touch("Dune.m4b")
         touch("song.mp3")

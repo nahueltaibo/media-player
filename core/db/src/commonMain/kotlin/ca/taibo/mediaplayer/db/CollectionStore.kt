@@ -51,6 +51,9 @@ interface CollectionStore {
     /** TMDB movies and episodes kept on their own, by id. */
     fun keptVideos(): List<MediaId>
 
+    /** Whether [collection] is kept, read now. */
+    fun keptNow(collection: String): Boolean
+
     /** Which of [collections] are kept, as a flow that follows changes. */
     fun keptAmong(collections: Collection<String>): Flow<Set<String>>
 
@@ -132,6 +135,8 @@ internal class SqlCollections(rows: LibraryRows) : SqlStore(rows), CollectionSto
     override fun keptTracks(): List<Track> = collection.keptTracks().executeAsList().map { it.toItem() as Track }
 
     override fun keptVideos(): List<MediaId> = collection.keptVideos().executeAsList().map(::MediaId)
+
+    override fun keptNow(collection: String): Boolean = this.collection.isKept(collection).executeAsOne() > 0
 
     override fun keptAmong(collections: Collection<String>): Flow<Set<String>> =
         if (collections.isEmpty()) {

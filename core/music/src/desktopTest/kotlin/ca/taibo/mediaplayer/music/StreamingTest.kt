@@ -396,6 +396,7 @@ class StreamingTest {
             "tv", "Show S01",
             listOf(TorrentFileInfo(4, "Show S01/E02.mkv", 100, audio = false, video = true)),
         )
+        // Smaller than the episode: kept, it downloads anyway.
         val cache = MediaCache(library, engine, files, { clock }, limitBytes = 50)
         val follower = StreamFollower(engine, sources, cache, { clock })
         val asked = mutableListOf<MediaId>()
@@ -414,9 +415,12 @@ class StreamingTest {
         engine.progress["tv" to 4] = 100
         files.files["/engine/tv/4.flac"] = 100
         follower.collect()
-        // 100 bytes against a 50 limit, kept.
-        cache.enforce(playing = null, playingHash = null)
         assertTrue(keeper.itemsProgress(listOf(episode)).complete)
+        // Kept by its own id, so the cache never evicts it.
+        assertTrue(library.cacheEntries().single { it.itemId == episode }.pinned)
+        keeper.setKept(listOf(OfflineKey.item(episode)), false)
+        assertFalse(library.cacheEntries().single { it.itemId == episode }.pinned)
+        keeper.setKept(listOf(OfflineKey.item(episode)), true)
 
         // Found once: the next sync only downloads.
         keeper.sync()

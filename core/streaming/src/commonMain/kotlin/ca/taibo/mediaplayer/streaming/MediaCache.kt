@@ -89,9 +89,10 @@ class MediaCache(
      */
     fun admit(id: MediaId, savedPath: String, pinned: Boolean): Boolean {
         if (library.sources(id).any { it.source is MediaSource.CachedFile }) return false
-        // A file over the limit would evict everything else and still not fit, so it keeps streaming.
+        // A file over the limit would evict everything else and still not fit, so it keeps streaming,
+        // unless the user asked to download it.
         val bytes = files.size(savedPath)
-        if (!pinned && bytes > limitBytes) {
+        if (!pinned && bytes > limitBytes && !library.keptNow(id.value)) {
             log("Not caching $id: ${bytes / MB} MB is over the ${limitBytes / MB} MB limit")
             return false
         }

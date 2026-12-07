@@ -394,7 +394,7 @@ class StreamingTest {
         val episode = MediaId("tmdb:episode:9:1:2")
         engine.torrentsByLink["magnet:tv"] = TorrentInfo(
             "tv", "Show S01",
-            listOf(TorrentFileInfo(4, "Show S01/E02.mkv", 100, audio = false, video = true)),
+            listOf(TorrentFileInfo(0, "Show S01/E02.mkv", 100, audio = false, video = true)),
         )
         // Smaller than the episode: kept, it downloads anyway.
         val cache = MediaCache(library, engine, files, { clock }, limitBytes = 50)
@@ -403,17 +403,17 @@ class StreamingTest {
         val keeper = OfflineKeeper(library, resolver, follower, sources, now = { clock }, findVideo = { id ->
             asked += id
             sources.open("magnet:tv")
-            library.addSource(id, StoredSource(MediaSource.TorrentFile("tv", 4), 100, false, clock))
+            library.addSource(id, StoredSource(MediaSource.TorrentFile("tv", 0), 100, false, clock))
         })
 
         keeper.setKept(listOf(OfflineKey.item(episode)), true)
         keeper.sync()
         assertEquals(listOf(episode), asked)
-        assertTrue(("tv" to 4) in engine.downloads)
+        assertTrue(("tv" to 0) in engine.downloads)
         assertEquals(OfflineProgress(0, 1), keeper.itemsProgress(listOf(episode)))
 
-        engine.progress["tv" to 4] = 100
-        files.files["/engine/tv/4.flac"] = 100
+        engine.progress["tv" to 0] = 100
+        files.files["/engine/tv/0.flac"] = 100
         follower.collect()
         assertTrue(keeper.itemsProgress(listOf(episode)).complete)
         // Kept by its own id, so the cache never evicts it.

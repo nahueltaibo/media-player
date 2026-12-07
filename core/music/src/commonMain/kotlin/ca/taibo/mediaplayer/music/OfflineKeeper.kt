@@ -58,6 +58,9 @@ class OfflineKeeper(
     /** Which of [keys] are kept, following changes. */
     fun keptAmong(keys: Collection<String>) = library.keptAmong(keys)
 
+    /** Which of [ids] are on the device, downloaded or the user's own files. */
+    fun onDevice(ids: Collection<MediaId>): Set<MediaId> = ids.filter { sources.playable(it) is PlaySource.Local }.toSet()
+
     /** How many of [ids] are on the device, of all of them: for videos and lone tracks, which may wait on a source. */
     fun itemsProgress(ids: List<MediaId>): OfflineProgress =
         OfflineProgress(ids.count { sources.playable(it) is PlaySource.Local }, ids.size)

@@ -193,7 +193,7 @@ private fun DownloadEntry(item: CatalogItem, services: AppServices, close: () ->
     val kept by remember(key) { keeper.isKept(key) }.collectAsState(false)
     // Albums and books show their progress on their pages; a lone item shows it here.
     val single = item is Track || item is Movie || item is Episode
-    val (_, progress) = rememberKeptProgress(if (single) listOf(item.id) else emptyList(), services)
+    val progress = rememberKeptProgress(if (single) listOf(item.id) else emptyList(), services).progress
     val deletions = LocalDeletions.current
     val scope = rememberCoroutineScope()
     fun keep(on: Boolean) {
@@ -224,7 +224,8 @@ internal fun DeleteEntries(item: CatalogItem, open: Boolean, services: AppServic
         val p = deletions.plan(listOf(item.id))
         // Torrent data counts only while the engine holds some of it.
         val live = withContext(Dispatchers.IO) { services.streaming?.engine?.torrents()?.toSet().orEmpty() }
-        streamed = p.torrents.any { it in live }
+        // A TMDB video shares its season pack with the other episodes: only its own download counts.
+        streamed = !TmdbIds.isVideo(item.id) && p.torrents.any { it in live }
         plan = p
     }
     val p = plan ?: return

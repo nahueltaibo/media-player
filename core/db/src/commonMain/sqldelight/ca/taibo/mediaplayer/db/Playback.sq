@@ -96,9 +96,11 @@ WHERE progress.played = 0 AND progress.position_ms > 0 AND item.kind IN ('movie'
 ORDER BY progress.updated_at DESC
 LIMIT :limit;
 
+-- TMDB movies and episodes stream with no item row: their ids say what they are.
 videoProgress:
-SELECT progress.* FROM progress JOIN item ON item.id = progress.item_id
-WHERE item.kind IN ('movie', 'episode');
+SELECT progress.* FROM progress LEFT JOIN item ON item.id = progress.item_id
+WHERE item.kind IN ('movie', 'episode')
+   OR progress.item_id LIKE 'tmdb:movie:%' OR progress.item_id LIKE 'tmdb:episode:%';
 
 -- Marking watched or unwatched starts the item over either way.
 setPlayed:

@@ -104,22 +104,26 @@ internal fun offlineKeyOf(item: CatalogItem): String? = when (item) {
     else -> null
 }
 
+/** Which of some items are kept offline, which are on the device, and how far the kept ones got. */
+internal data class KeptState(val kept: Set<MediaId>, val onDevice: Set<MediaId>, val progress: OfflineProgress?)
+
 /**
- * Where kept [ids] are: "Downloading 3 of 10", or "Downloaded" once all are on the device. Null
- * while none of them is kept. Follows each new download.
+ * Where kept [ids] are: "Downloading 3 of 10", or "Downloaded" once all are on the device; no
+ * progress while none of them is kept. Follows each new download.
  */
 @Composable
-internal fun rememberKeptProgress(ids: List<MediaId>, services: AppServices): Pair<Set<MediaId>, OfflineProgress?> {
-    val keeper = services.streaming?.keeper ?: return emptySet<MediaId>() to null
+internal fun rememberKeptProgress(ids: List<MediaId>, services: AppServices): KeptState {
+    val keeper = services.streaming?.keeper ?: return KeptState(emptySet(), emptySet(), null)
     val keys = remember(ids) { ids.map { OfflineKey.item(it) } }
     val keptKeys by remember(keys) { keeper.keptAmong(keys) }.collectAsState(emptySet())
     val kept = remember(keptKeys, ids) { ids.filter { OfflineKey.item(it) in keptKeys }.toSet() }
     val changes by remember { services.library.sourcesChanged() }.collectAsState(0L)
-    var progress by remember(kept) { mutableStateOf<OfflineProgress?>(null) }
-    LaunchedEffect(kept, changes) {
-        progress = if (kept.isEmpty()) null else withContext(Dispatchers.IO) { keeper.itemsProgress(kept.toList()) }
+    var onDevice by remember(ids) { mutableStateOf(emptySet<MediaId>()) }
+    LaunchedEffect(ids, changes) {
+        onDevice = if (ids.isEmpty()) emptySet() else withContext(Dispatchers.IO) { keeper.onDevice(ids) }
     }
-    return kept to progress
+    val progress = if (kept.isEmpty()) null else OfflineProgress(kept.count { it in onDevice }, kept.size)
+    return KeptState(kept, onDevice, progress)
 }
 
 /** "Downloading 3 of 10" or "Downloaded", as [OfflineStatus] says it. */

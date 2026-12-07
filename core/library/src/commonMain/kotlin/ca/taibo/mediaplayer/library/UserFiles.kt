@@ -37,6 +37,19 @@ interface UserFiles {
         throw UnsupportedOperationException("Saving into folders isn't supported here")
 }
 
+/**
+ * The folder inside one of the user's media folders where the engine keeps torrents while they
+ * download. Scans skip it, so half-saved files never show up as media.
+ */
+const val TORRENT_FOLDER_NAME = ".torrents"
+
+/** The media folders to keep torrents in, best first: videos are the largest downloads, then music, then books. */
+fun torrentFolderOrder(kind: ca.taibo.mediaplayer.model.FolderKind): Int = when (kind) {
+    ca.taibo.mediaplayer.model.FolderKind.Watch -> 0
+    ca.taibo.mediaplayer.model.FolderKind.Music -> 1
+    ca.taibo.mediaplayer.model.FolderKind.Listen -> 2
+}
+
 /** A file written into one of the user's folders, as a scan reports it. */
 data class SavedFile(val uri: String, val sizeBytes: Long, val modifiedAtMs: Long)
 

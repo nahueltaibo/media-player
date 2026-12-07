@@ -10,7 +10,7 @@ class FileFolderReader : FolderReader {
     override fun audioFiles(folder: String, extraExtensions: Set<String>): List<AudioFile> {
         val root = File(folder)
         val out = mutableListOf<AudioFile>()
-        root.walkTopDown().filter { it.isDirectory }.forEach { dir ->
+        root.walkTopDown().onEnter { it == root || it.name != TORRENT_FOLDER_NAME }.filter { it.isDirectory }.forEach { dir ->
             val files = dir.listFiles()?.filter { it.isFile } ?: return@forEach
             val names = files.map { it.name }
             val cover = pickCover(names)?.let { File(dir, it).path }

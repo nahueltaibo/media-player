@@ -56,6 +56,7 @@ class SafFolderReader(private val context: Context) : FolderReader {
             ?.let { name -> uriOf(children.first { it.name == name }) }
         for (child in children) {
             if (child.mime == Document.MIME_TYPE_DIR) {
+                if (child.name == TORRENT_FOLDER_NAME) continue
                 walk(tree, child.id, path + child.name, ownImage, extraExtensions, out)
                 continue
             }

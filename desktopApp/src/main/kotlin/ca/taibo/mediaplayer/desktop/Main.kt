@@ -36,6 +36,7 @@ import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerChapterReader
 import ca.taibo.mediaplayer.library.JaudiotaggerTagReader
 import ca.taibo.mediaplayer.library.LibraryScanner
+import ca.taibo.mediaplayer.library.torrentDir
 import ca.taibo.mediaplayer.engine.ffi.AudioOutput
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.streaming.FileCache
@@ -90,9 +91,14 @@ fun main() {
         now = System::currentTimeMillis,
     )
     val files = FileCache(File(dataDir, "media-cache"))
+    // Torrents download inside the user's media folder, on the drive they picked. Read at launch.
+    val engineDir = torrentDir(library.folderList(), File(dataDir, "engine"))
+    System.err.println("Storage: torrents work in $engineDir")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     // Clears episode downloads left by builds before #65; can go once no install predates it.
     scope.launch(Dispatchers.IO) { files.removeEpisodeFiles() }
+    // Torrents part-downloaded in the profile folder start over in the media folder: their space comes back now.
+    if (engineDir != File(dataDir, "engine")) scope.launch(Dispatchers.IO) { File(dataDir, "engine").deleteRecursively() }
     // Without an audio device the library still browses; Settings says why nothing plays.
     val output = runCatching { AudioOutput() }
     val core = buildAppCore(
@@ -101,7 +107,7 @@ fun main() {
             scanner = scanner,
             files = files,
             secrets = DpapiSecrets(File(dataDir, "secrets")),
-            engineDir = File(dataDir, "engine").absolutePath,
+            engineDir = engineDir.absolutePath,
             catalogDir = File(dataDir, "catalog").absolutePath,
             // A key saved in Settings still wins over this one.
             tmdbKey = fallbackTmdbKey(System.getenv("TMDB_API_KEY"), builtInTmdbKey()),

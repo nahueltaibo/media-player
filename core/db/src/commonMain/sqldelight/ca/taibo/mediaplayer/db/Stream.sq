@@ -73,7 +73,7 @@ ORDER BY last_used ASC;
 -- don't count: they are added again when played.
 torrentsInUse:
 SELECT DISTINCT location FROM source WHERE kind = 'torrent'
-AND item_id NOT IN (SELECT item_id FROM source WHERE kind = 'cache')
+AND item_id NOT IN (SELECT item_id FROM source WHERE kind IN ('cache', 'user'))
 AND item_id NOT IN (SELECT t.id FROM item t JOIN suggestion g ON g.album_id = t.parent_id);
 
 candidates:

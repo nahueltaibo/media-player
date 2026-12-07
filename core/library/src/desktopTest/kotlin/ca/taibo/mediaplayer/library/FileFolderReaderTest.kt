@@ -59,3 +59,13 @@ class FileFolderReaderTest {
         assertEquals(null, files.getValue("Herbert/Children").bookCoverUri)
     }
 }
+
+class SafeFileNameTest {
+    @Test
+    fun reservedCharactersAndTrailingDotsGo() {
+        kotlin.test.assertEquals("AC DC", safeFileName("AC/DC"))
+        kotlin.test.assertEquals("What Now", safeFileName("What: Now?..."))
+        kotlin.test.assertEquals("Untitled", safeFileName("  ..  "))
+        kotlin.test.assertEquals(120, safeFileName("x".repeat(300)).length)
+    }
+}

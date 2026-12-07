@@ -4,6 +4,8 @@ import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Deletes files in folders picked on the desktop. With a [trash], as on Windows, they go to the
@@ -30,6 +32,43 @@ class DesktopUserFiles(private val trash: ((File) -> Boolean)? = systemTrash()) 
             dir = dir.parentFile
         }
         return how
+    }
+
+    // A rename on the same drive; across drives a copy to a temporary name first, so a scan or
+    // player never sees half a file under the real one.
+    override fun save(folder: String, dirs: List<String>, name: String, from: String): SavedFile {
+        val root = File(folder).canonicalFile
+        if (!root.isDirectory) throw IOException("$folder isn't there")
+        // Built on the folder as added, so the path matches what a scan of it reports.
+        val dir = dirs.fold(File(folder)) { d, part -> File(d, safeFileName(part)) }
+        if (dir.canonicalFile != root && !isInside(dir.canonicalFile, root)) throw IOException("$name would land outside $folder")
+        val source = File(from)
+        if (!source.isFile) throw IOException("${source.name} isn't there")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Couldn't make ${dir.name}")
+        val target = freeName(dir, name)
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            val part = File(dir, ".${target.name}.part")
+            try {
+                Files.copy(source.toPath(), part.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                Files.move(part.toPath(), target.toPath())
+            } catch (copy: IOException) {
+                part.delete()
+                throw copy
+            }
+            source.delete()
+        }
+        return SavedFile(target.path, target.length(), target.lastModified())
+    }
+
+    private fun freeName(dir: File, name: String): File {
+        val base = name.substringBeforeLast('.')
+        val ext = name.substringAfterLast('.', "").let { if (it.isEmpty() || it == name) "" else ".$it" }
+        var n = 1
+        var file = File(dir, name)
+        while (file.exists()) file = File(dir, "$base (${++n})$ext")
+        return file
     }
 
     private fun isInside(file: File, root: File) = file != root && file.toPath().startsWith(root.toPath())

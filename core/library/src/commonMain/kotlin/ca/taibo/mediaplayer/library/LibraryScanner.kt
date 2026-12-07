@@ -86,15 +86,17 @@ class LibraryScanner(
                         FolderKind.Watch -> it.isVideo && video != null
                     }
                 }
-            val changed = found.filter { file ->
+            val gone = known.keys - found.map { it.uri }.toSet()
+            // A download the app saved here belongs to its catalog item: the scan only notices it gone.
+            val own = found.filter { file -> known[file.uri]?.trackId?.let(::isSavedDownload) != true }
+            val changed = own.filter { file ->
                 val seen = known[file.uri]
                 seen == null || seen.sizeBytes != file.sizeBytes || seen.modifiedAtMs != file.modifiedAtMs
             }
-            val gone = known.keys - found.map { it.uri }.toSet()
             if (kind == FolderKind.Listen) {
-                FolderWork(folder, found, emptyList(), gone, booksToRead(folder, found, changed.map { it.uri }.toSet(), known))
+                FolderWork(folder, own, emptyList(), gone, booksToRead(folder, own, changed.map { it.uri }.toSet(), known))
             } else {
-                FolderWork(folder, found, changed, gone)
+                FolderWork(folder, own, changed, gone)
             }
         }
         val toRead = work.sumOf { w -> w.changed.size + w.books.sumOf { it.files.size } }
@@ -342,6 +344,9 @@ class LibraryScanner(
 
         /** A scanned file's track id when the file was skipped: no item has it, so nothing treats it as one. */
         private const val SKIPPED_PREFIX = "skipped:"
+
+        /** Whether a scanned file is a download saved for a catalog item, rather than one the scan read. */
+        internal fun isSavedDownload(id: MediaId) = !id.value.startsWith("local:") && !id.value.startsWith(SKIPPED_PREFIX)
 
         /** A book's id: its directory, or its file when it is one loose file. Renaming the folder makes a new book. */
         internal fun bookId(folder: String, book: BookGroup) = MediaId("local:book:${key(book.key(folder))}")

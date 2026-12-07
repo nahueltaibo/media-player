@@ -27,6 +27,7 @@ interface FolderStore {
 
     fun saveScannedFile(folder: String, file: ScannedFile)
 
+    /** Forgets [uri], and the item's source in it, as for a download saved into the folder. */
     fun forgetScannedFile(uri: String)
 
     /** The added folder a scanned file came from; null for a file no scan found. */
@@ -58,7 +59,7 @@ internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
         }
 
     override fun removeFolder(uri: String): Unit = db.transaction {
-        collection.scannedFiles(uri).executeAsList().forEach { collection.removeScannedFile(it.uri) }
+        collection.scannedFiles(uri).executeAsList().forEach { forgetScannedFile(it.uri) }
         collection.removeFolder(uri)
         pruneOrphans()
     }
@@ -74,8 +75,11 @@ internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
         )
     }
 
-    override fun forgetScannedFile(uri: String) {
+    // A download saved into the folder belongs to a catalog item, which stays: only its file goes.
+    override fun forgetScannedFile(uri: String): Unit = db.transaction {
+        val item = collection.scannedItemOf(uri).executeAsOneOrNull()
         collection.removeScannedFile(uri)
+        if (item != null) playback.removeSource(item, "user", uri)
     }
 
     override fun folderOf(uri: String): String? = collection.folderOfFile(uri).executeAsOneOrNull()

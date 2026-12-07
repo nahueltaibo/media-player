@@ -1,6 +1,8 @@
 package ca.taibo.mediaplayer.library
 
 import ca.taibo.mediaplayer.db.AddFolderResult
+import ca.taibo.mediaplayer.db.ScannedFile
+import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
@@ -53,6 +55,30 @@ class LibraryScannerTest {
         files.removeAll { it.uri == uri }
         files += AudioFile(uri, uri.substringAfterLast('/'), size, 1, cover)
         tagged[uri] = tags
+    }
+
+    @Test
+    fun aDownloadSavedIntoAFolderStaysWithItsCatalogItemUntilItGoes() = runTest {
+        addFolder("/music", FolderKind.Music)
+        val track = MediaId("mb:track:t1")
+        val uri = "/music/Artist/Album/01 - Song.mp3"
+        files += AudioFile(uri, "01 - Song.mp3", 10, 1, null)
+        library.addSource(track, StoredSource(MediaSource.UserFile(uri), 10, pinned = false, 0L))
+        library.saveScannedFile("/music", ScannedFile(uri, 10, 1, track))
+
+        val done = scanner.scan()
+
+        // Not read as a local track: no tags were read and no item was added.
+        assertEquals(0, reads)
+        assertEquals(0, done.added)
+        assertTrue(library.albums().first().isEmpty())
+        assertEquals(listOf<MediaSource>(MediaSource.UserFile(uri)), library.sources(track).map { it.source })
+
+        files.removeAll { it.uri == uri }
+        scanner.scan()
+
+        assertTrue(library.sources(track).isEmpty())
+        assertNull(library.folderOf(uri))
     }
 
     @Test

@@ -33,9 +33,9 @@ class OfflineKeeper(
     private val sources: SourceResolver,
     /** Finds copies of kept Open Library books; null leaves them waiting. */
     private val books: BookResolver? = null,
-    private val now: () -> Long,
     /** Finds a source for a kept TMDB movie or episode that has none; null leaves them waiting. */
     private val findVideo: (suspend (MediaId) -> Unit)? = null,
+    private val now: () -> Long,
 ) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
 

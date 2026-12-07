@@ -264,8 +264,9 @@ fun buildAppCore(p: Platform): AppCore {
         )
         followerRef = follower
         val keeper = OfflineKeeper(
-            library, resolver, follower, sources, bookResolver, now,
+            library, resolver, follower, sources, bookResolver,
             findVideo = { id -> TmdbIds.targetOf(id)?.let { videoResolver?.resolve(it) } },
+            now = now,
         )
         // Where mobile data can't be told from Wi-Fi, Wi-Fi only never pauses anything.
         val unmetered = p.unmetered ?: MutableStateFlow(true)

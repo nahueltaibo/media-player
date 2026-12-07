@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.ui.state.ToggleableState
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Movie
@@ -57,6 +58,30 @@ class SelectionTest {
         assertTrue(s.allPicked)
         s.clear()
         assertFalse(s.active)
+    }
+
+    @Test
+    fun the_all_box_selects_all_then_none() {
+        val s = selection()
+        assertEquals(ToggleableState.Off, s.allState)
+        s.pick(episodes[2], SelectGesture.Toggle)
+        assertEquals(ToggleableState.Indeterminate, s.allState)
+        s.toggleAll()
+        assertEquals(ToggleableState.On, s.allState)
+        assertEquals(5, s.size)
+        s.toggleAll()
+        assertFalse(s.active)
+        assertEquals(ToggleableState.Off, s.allState)
+    }
+
+    @Test
+    fun only_what_streams_can_be_downloaded() {
+        val local = episodes[0]
+        val tmdb = Episode(MediaId("tmdb:episode:1:1:1"), "Pilot", MediaId("tmdb:show:1"), 1, 1)
+        assertNull(offlineKeyOf(local))
+        assertEquals("tmdb:episode:1:1:1", offlineKeyOf(tmdb))
+        assertNull(offlineKeyOf(Movie(MediaId("local:movie:m"), "M")))
+        assertEquals("tmdb:movie:5", offlineKeyOf(Movie(MediaId("tmdb:movie:5"), "M")))
     }
 
     @Test

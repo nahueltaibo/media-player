@@ -262,6 +262,13 @@ class MediaLibraryTest {
         assertEquals(PlaybackProgress(0, 3_000_000, played = true, updatedAtMs = 40), library.progress(e1.id))
         assertEquals(setOf(movie.id, e1.id), library.videoProgress().first().keys)
 
+        // A TMDB episode with no item row counts too, as one marked watched before it streamed.
+        val tmdb = MediaId("tmdb:episode:9:1:2")
+        library.setPlayed(tmdb, played = true, nowMs = 45)
+        assertEquals(true, library.videoProgress().first()[tmdb]?.played)
+        library.setPlayed(song.id, played = true, nowMs = 45)
+        assertEquals(setOf(movie.id, e1.id, tmdb), library.videoProgress().first().keys)
+
         library.setPlayed(e1.id, played = false, nowMs = 50)
         assertEquals(PlaybackProgress(0, 3_000_000, played = false, updatedAtMs = 50), library.progress(e1.id))
         assertEquals(listOf(movie.id), library.continueWatching().first().map { it.id })

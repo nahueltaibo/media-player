@@ -243,6 +243,8 @@ private fun CatalogAlbumPage(
     }
     var versionsOpen by remember(route) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // Select all picks the album's tracks, to download or queue some of them.
+    SelectableItems(remember(saved) { (saved as? Load.Done)?.value?.second.orEmpty() })
     LazyColumn(contentPadding = padding) {
         item {
             PageBar("", navigator) {

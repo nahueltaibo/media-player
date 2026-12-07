@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** Likes, playlists and what is kept offline. */
@@ -44,8 +45,17 @@ interface CollectionStore {
 
     fun isKept(collection: String): Flow<Boolean>
 
-    /** Tracks of every kept album and playlist. */
+    /** Tracks of every kept album and playlist, and tracks kept on their own. */
     fun keptTracks(): List<Track>
+
+    /** TMDB movies and episodes kept on their own, by id. */
+    fun keptVideos(): List<MediaId>
+
+    /** Whether [collection] is kept, read now. */
+    fun keptNow(collection: String): Boolean
+
+    /** Which of [collections] are kept, as a flow that follows changes. */
+    fun keptAmong(collections: Collection<String>): Flow<Set<String>>
 
     /** The playlists that hold [id]. */
     fun playlistsWith(id: MediaId): List<Long>
@@ -123,6 +133,17 @@ internal class SqlCollections(rows: LibraryRows) : SqlStore(rows), CollectionSto
         this.collection.isKept(collection).asFlow().mapToOne(Dispatchers.Default).map { it > 0 }
 
     override fun keptTracks(): List<Track> = collection.keptTracks().executeAsList().map { it.toItem() as Track }
+
+    override fun keptVideos(): List<MediaId> = collection.keptVideos().executeAsList().map(::MediaId)
+
+    override fun keptNow(collection: String): Boolean = this.collection.isKept(collection).executeAsOne() > 0
+
+    override fun keptAmong(collections: Collection<String>): Flow<Set<String>> =
+        if (collections.isEmpty()) {
+            flowOf(emptySet())
+        } else {
+            collection.keptAmong(collections).asFlow().mapToList(Dispatchers.Default).map { it.toSet() }
+        }
 
     override fun playlistsWith(id: MediaId): List<Long> = collection.playlistsWithItem(id.value).executeAsList()
 

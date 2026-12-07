@@ -263,7 +263,11 @@ fun buildAppCore(p: Platform): AppCore {
             log = { m -> p.log("StreamFollower", m) },
         )
         followerRef = follower
-        val keeper = OfflineKeeper(library, resolver, follower, sources, bookResolver, now)
+        val keeper = OfflineKeeper(
+            library, resolver, follower, sources, bookResolver,
+            findVideo = { id -> TmdbIds.targetOf(id)?.let { videoResolver?.resolve(it) } },
+            now = now,
+        )
         // Where mobile data can't be told from Wi-Fi, Wi-Fi only never pauses anything.
         val unmetered = p.unmetered ?: MutableStateFlow(true)
         val rules = StreamRules(library, engine, unmetered, detectsMobileData = p.unmetered != null)

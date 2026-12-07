@@ -49,6 +49,11 @@ class Deletions(private val services: AppServices, private val scope: CoroutineS
 
     private val deleter get() = services.core.deleter
 
+    /** Shows [text] in the window's snackbar, outliving the bar or menu that asked. */
+    fun notify(text: String) {
+        scope.launch { notices.showSnackbar(text) }
+    }
+
     /** What deleting [ids] would remove, for a menu to name its action. */
     suspend fun plan(ids: List<MediaId>): DeletePlan = withContext(Dispatchers.IO) { deleter.plan(ids) }
 

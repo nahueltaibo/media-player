@@ -17,13 +17,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
@@ -54,6 +57,7 @@ import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
@@ -74,6 +78,7 @@ import ca.taibo.mediaplayer.video.VideoResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A movie's or a show's page. */
@@ -181,8 +186,25 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
     val rows = view.rows(seasonDetail)
     val title = show?.title ?: detail?.title.orEmpty()
     val year = show?.year ?: detail?.year
-    // Select all picks the season's episodes on this device.
-    SelectableItems(inSeason)
+    val tmdbShow = detail?.id ?: show?.tmdbId
+    // Each row's episode: the file on this device, else TMDB's, which streams and can download.
+    val rowItems = remember(rows, tmdbShow, season, title) {
+        rows.map { row ->
+            row.local ?: if (tmdbShow != null && season != null) {
+                TmdbIds.episodeItem(tmdbShow, title, season, row.number, row.title, row.runtimeMin, row.overview, row.stillUrl)
+            } else {
+                null
+            }
+        }
+    }
+    // Select all picks every episode the season lists, on this device or not.
+    SelectableItems(remember(rowItems) { rowItems.filterNotNull() })
+    val resolver = rememberVideoResolver(services)
+    // TMDB's episodes of the season, which Download season keeps offline.
+    val streamed = remember(rowItems) { rowItems.filterIsInstance<Episode>().filter { TmdbIds.isVideo(it.id) } }
+    val canDownload = resolver.streams && services.streaming?.keeper != null && streamed.isNotEmpty()
+    val keptState = rememberKeptProgress(remember(streamed) { streamed.map { it.id } }, services)
+    val keptProgress = keptState.progress
     LazyColumn(contentPadding = padding) {
         item { PageBar(title, navigator) { if (show != null) ItemMenuButton(show, services, navigator, onDeleted = navigator::back) } }
         item { Picture(show?.posterUrl ?: detail?.posterUrl, show?.let(::wideArtwork) ?: detail?.backdropUrl, show?.artworkUrl) }
@@ -208,6 +230,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
                 SeasonBar(
                     view.numbers, season, view.episodeCount(seasonDetail),
                     gaps = view.gaps(seasonDetail),
+                    downloads = keptProgress?.let(::keptText),
                     allWatched = view.allWatched,
                     onPick = { picked = it },
                     onMarkAll = if (inSeason.isEmpty()) {
@@ -216,6 +239,11 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
                         { watched -> services.actions.setPlayed(inSeason.map { it.id }, watched) }
                     },
                     menu = {
+                        if (canDownload) {
+                            SeasonDownloadButton(
+                                streamed, keptState.kept, keptState.onDevice, keptProgress?.complete == true, progress, services,
+                            )
+                        }
                         // Only a season with episodes on the device has anything to delete.
                         val local = seasons.firstOrNull { it.number == season }
                         if (local != null && inSeason.isNotEmpty()) ItemMenuButton(local, services, navigator)
@@ -223,13 +251,13 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
                 )
             }
         }
-        items(rows, key = { "${season}:${it.number}:${it.local?.id?.value}" }) { row ->
-            val target = VideoTarget(detail?.id ?: show?.tmdbId, row.local, season, row.number)
+        itemsIndexed(rows, key = { _, row -> "${season}:${row.number}:${row.local?.id?.value}" }) { i, row ->
+            val target = VideoTarget(tmdbShow, row.local, season, row.number)
             val local = row.local
             if (local != null) {
                 EpisodeRow(local, row, progress[local.id], target, services, navigator)
             } else {
-                CatalogEpisodeRow(row, target, title, services, navigator)
+                CatalogEpisodeRow(row, rowItems[i] as? Episode, target, title, progress, keptState, services, navigator)
             }
         }
         when (seasonLoad) {
@@ -317,6 +345,8 @@ private fun SeasonBar(
     season: Int,
     count: Int,
     gaps: List<String>,
+    /** "Downloading 3 of 10" while kept episodes download, then "Downloaded". */
+    downloads: String? = null,
     allWatched: Boolean,
     onPick: (Int) -> Unit,
     onMarkAll: ((Boolean) -> Unit)?,
@@ -350,7 +380,7 @@ private fun SeasonBar(
             menu()
         }
         Text(
-            (listOf(plural(count, "episode")) + gaps.map { "Missing $it" }).joinToString(" · "),
+            (listOf(plural(count, "episode")) + gaps.map { "Missing $it" } + listOfNotNull(downloads)).joinToString(" · "),
             style = AppTheme.type.caption, color = c.muted, modifier = Modifier.padding(vertical = Space.xs),
         )
     }
@@ -408,41 +438,160 @@ private fun EpisodeRow(episode: Episode, row: EpisodeEntry, saved: PlaybackProgr
     ItemMenu(episode, pointerMenu, services, navigator, played = saved?.played == true) }
 }
 
-/** An episode only TMDB has: a tap finds it a source and plays it, where streaming is set up. */
+/**
+ * An episode only TMDB has: a tap finds it a source and plays it, where streaming is set up.
+ * [item] is the episode as it streams, which can be picked, kept offline or marked watched.
+ */
 @Composable
-private fun CatalogEpisodeRow(row: EpisodeEntry, target: VideoTarget, showTitle: String, services: AppServices, navigator: Navigator) {
+private fun CatalogEpisodeRow(
+    row: EpisodeEntry,
+    item: Episode?,
+    target: VideoTarget,
+    showTitle: String,
+    progress: Map<MediaId, PlaybackProgress>,
+    kept: KeptState,
+    services: AppServices,
+    navigator: Navigator,
+) {
     val c = AppTheme.colors
     val resolver = rememberVideoResolver(services)
     val stream = rememberStreamPlay(target, resolver, services, navigator)
     val availability = stream.badge(availabilityOf(target, resolver, stream.revision, stream.playing))
     val show = target.tmdbId
     val season = target.season
-    val item = { TmdbIds.episodeItem(show!!, showTitle, season!!, row.number, row.title, row.runtimeMin, row.overview, row.stillUrl) }
     val playable = resolver.streams && show != null && season != null
-    Row(
-        Modifier.fillMaxWidth()
-            .clickable(enabled = playable && !stream.finding) { stream.play(stream.resumeMs ?: 0, item) }
-            .padding(horizontal = Space.screen, vertical = Space.s),
+    val saved = item?.let { progress[it.id] }
+    val play = { if (playable && !stream.finding && item != null) stream.play(stream.resumeMs ?: 0) { item } }
+    val menu = rememberMenuState()
+    val pointerMenu = rememberMenuState()
+    val selected = item?.let { LocalSelection.current.mark(it.id) }
+    // The badge is worked out as the row appears; these follow each download as it lands.
+    val onDevice = item != null && item.id in kept.onDevice
+    val downloading = item != null && item.id in kept.kept && !onDevice
+    val clicks = if (item != null) {
+        Modifier.selectableClicks(item, onClick = play, onMenu = { at -> if (at == null) menu.show(null) else pointerMenu.show(at) })
+    } else {
+        Modifier.clickable(enabled = playable && !stream.finding) { play() }
+    }
+    Box { Row(
+        Modifier.fillMaxWidth().then(clicks).selectedTint(selected)
+            .padding(start = Space.screen, end = Space.xs, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp))) {
             Artwork(row.stillUrl, Modifier.fillMaxSize())
+            if (selected != null) SelectMark(selected, Modifier.align(Alignment.TopStart).padding(Space.xs))
             if (stream.finding) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
+            fractionOf(saved, item?.durationMs)?.let { fraction ->
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp),
+                    color = c.accent,
+                )
+            }
         }
         Column(Modifier.weight(1f)) {
             Text("${row.number}. ${row.title}", style = AppTheme.type.title, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             row.runtimeMin?.let { Text(runtime(it * 60_000L), style = AppTheme.type.caption, color = c.muted) }
             row.overview?.let { Overview(it) }
-            AvailabilityBadge(availability)
+            when {
+                downloading -> Text("Downloading", style = AppTheme.type.caption, color = c.accentInk)
+                onDevice -> AvailabilityBadge(VideoAvailability.Downloaded)
+                else -> AvailabilityBadge(availability)
+            }
         }
-        if (playable && availability == VideoAvailability.ReadyToStream) {
+        if (saved?.played == true && selected == null) Icon(Icons.Filled.CheckCircle, contentDescription = "Watched", tint = c.accent)
+        if (playable && availability == VideoAvailability.ReadyToStream && selected == null) {
             IconButton(onClick = { stream.versionsOpen = true }) {
                 Icon(Icons.Filled.SwapHoriz, contentDescription = "Choose another version", tint = c.muted)
             }
         }
+        if (item != null) {
+            Box {
+                IconButton(onClick = { menu.show(null) }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More for ${row.title}", tint = c.muted)
+                }
+                ItemMenu(item, menu, services, navigator, played = saved?.played == true)
+            }
+        }
     }
+    if (item != null) ItemMenu(item, pointerMenu, services, navigator, played = saved?.played == true) }
     StreamVersions(stream, services)
+}
+
+/**
+ * Downloads a season's TMDB episodes, all of them or those not yet watched, to watch offline.
+ * While some are kept it offers to stop those that are still downloading.
+ */
+@Composable
+private fun SeasonDownloadButton(
+    episodes: List<Episode>,
+    kept: Set<MediaId>,
+    /** Already downloaded, as by a download cancelled after it finished: nothing to add. */
+    onDevice: Set<MediaId>,
+    complete: Boolean,
+    progress: Map<MediaId, PlaybackProgress>,
+    services: AppServices,
+) {
+    val keeper = services.streaming?.keeper ?: return
+    val colors = AppTheme.colors
+    val deletions = LocalDeletions.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    val unwatched = episodes.filter { progress[it.id]?.played != true }
+    fun keep(list: List<Episode>, kept: Boolean, message: String) {
+        open = false
+        scope.launch {
+            withContext(Dispatchers.IO) { keeper.setKept(list.mapNotNull(::offlineKeyOf), kept) }
+            deletions?.notify(message)
+        }
+    }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(
+                if (complete || episodes.all { it.id in onDevice }) Icons.Filled.OfflinePin else Icons.Filled.DownloadForOffline,
+                contentDescription = "Download season",
+                tint = if (kept.isNotEmpty()) colors.accentInk else colors.text,
+            )
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            val missing = episodes.filter { it.id !in kept && it.id !in onDevice }
+            if (missing.isNotEmpty()) {
+                // Once some are downloading, this adds the rest.
+                val label = if (missing.size == episodes.size) "Download season" else "Download the rest"
+                DropdownMenuItem(
+                    text = { Text("$label (${plural(missing.size, "episode")})") },
+                    leadingIcon = { Icon(Icons.Filled.DownloadForOffline, contentDescription = null) },
+                    onClick = { keep(missing, true, "Downloading ${plural(missing.size, "episode")}") },
+                )
+            }
+            val unwatchedMissing = unwatched.filter { it.id !in kept && it.id !in onDevice }
+            if (unwatchedMissing.isNotEmpty() && unwatchedMissing.size < missing.size) {
+                DropdownMenuItem(
+                    text = { Text("Download unwatched (${plural(unwatchedMissing.size, "episode")})") },
+                    leadingIcon = { Icon(Icons.Filled.DownloadForOffline, contentDescription = null) },
+                    onClick = { keep(unwatchedMissing, true, "Downloading ${plural(unwatchedMissing.size, "unwatched episode")}") },
+                )
+            }
+            if (kept.isNotEmpty() && !complete) {
+                val stopping = episodes.filter { it.id in kept }
+                DropdownMenuItem(
+                    text = { Text("Cancel downloads") },
+                    leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                    onClick = { keep(stopping, false, "Stopped downloading ${plural(stopping.size, "episode")}") },
+                )
+            }
+            if (missing.isEmpty() && (complete || kept.isEmpty())) {
+                DropdownMenuItem(
+                    text = { Text("Season downloaded") },
+                    leadingIcon = { Icon(Icons.Filled.OfflinePin, contentDescription = null) },
+                    enabled = false,
+                    onClick = {},
+                )
+            }
+        }
+    }
 }
 
 @Composable

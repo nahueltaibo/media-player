@@ -88,11 +88,37 @@ class MainActivity : ComponentActivity() {
             pickers = Pickers(::pickFolder, app.folders::label, ::releaseFolder, ::pickTextFile, grantDelete = ::grantDelete, grantShowsPicker = true),
             videoUi = VideoUi(surface = { VideoSurface(app.video) }, castTo = app.video::castTo),
             licences = { withContext(Dispatchers.IO) { readLicences() } },
+            updater = app.updater,
         )
+        handleUpdateIntent(intent)
         setContent {
             var about by remember { mutableStateOf(listOf("Checking the engine…")) }
             LaunchedEffect(Unit) { about = withContext(Dispatchers.IO) { aboutLines() } }
             App(services, about)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleUpdateIntent(intent)
+    }
+
+    // The update notification opens the app on its update: the download starts at once.
+    private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.action != ACTION_UPDATE) return
+        clearUpdateNotification(this)
+        (application as MediaPlayerApp).updater.update()
+    }
+
+    // Back from "Install unknown apps" with the switch on: the update that waited goes on.
+    override fun onResume() {
+        super.onResume()
+        val updater = (application as MediaPlayerApp).updater
+        val state = updater.state.value
+        if (state is ca.taibo.mediaplayer.app.update.UpdateState.Failed && state.needsPermission &&
+            packageManager.canRequestPackageInstalls()
+        ) {
+            updater.update()
         }
     }
 

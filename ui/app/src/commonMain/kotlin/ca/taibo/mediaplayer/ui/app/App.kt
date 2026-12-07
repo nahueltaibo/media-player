@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -164,6 +165,18 @@ fun App(services: AppServices, about: List<String>) {
                         }
                     }
                     if (navigator.video != null) VideoScreen(services, navigator)
+                    // Over the pages, never over a playing video.
+                    // Centred on the pages, clear of the rail or sidebar.
+                    if (navigator.video == null) services.updater?.let { updater ->
+                        val beside = when (window) {
+                            WindowClass.Compact -> 0.dp
+                            WindowClass.Medium -> 80.dp
+                            WindowClass.Expanded -> SIDEBAR_WIDTH + Space.s
+                        }
+                        Box(Modifier.fillMaxWidth().padding(start = beside), contentAlignment = Alignment.TopCenter) {
+                            UpdateBanner(updater)
+                        }
+                    }
                     // Above the tabs and the mini player, where they are.
                     SnackbarHost(
                         deletions.notices,

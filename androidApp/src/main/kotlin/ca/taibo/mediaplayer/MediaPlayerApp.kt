@@ -59,6 +59,9 @@ class MediaPlayerApp : Application(), LibraryHost {
     /** Plays movies and episodes, apart from the music player. */
     lateinit var video: VideoSession
         private set
+    /** Finds new releases on GitHub and installs them. */
+    lateinit var updater: ca.taibo.mediaplayer.app.update.Updater
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -133,6 +136,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                 bookChapters = Media3ChapterReader(this),
             ),
         )
+        updater = appUpdater(this, scope).also { it.start() }
         // Catches files added or changed while the app was closed; only those get read.
         scope.launch(Dispatchers.Default) {
             // A folder that couldn't be read drops its videos for now; their downloads wait for the next launch.

@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.runtime.Composable
 import ca.taibo.mediaplayer.app.AppCore
+import ca.taibo.mediaplayer.app.update.Updater
 import ca.taibo.mediaplayer.cast.CastDevice
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.streaming.BookPlayer
@@ -69,6 +70,8 @@ class AppServices(
     val videoUi: VideoUi? = null,
     /** Reads the open-source notices the app ships; null where it ships none. */
     val licences: (suspend () -> String)? = null,
+    /** Finds and installs new versions; null where the app can't update itself. */
+    val updater: Updater? = null,
 ) {
     val library get() = core.library
     val scanner get() = core.scanner

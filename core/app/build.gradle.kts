@@ -22,6 +22,13 @@ kotlin {
             api(project(":core:video"))
             api(libs.coroutines.core)
         }
+        // The update checker's HTTP client is plain java.net, shared by both targets.
+        androidMain {
+            kotlin.srcDir("src/jvmShared/kotlin")
+        }
+        getByName("desktopMain") {
+            kotlin.srcDir("src/jvmShared/kotlin")
+        }
         getByName("desktopTest").dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.coroutines.test)

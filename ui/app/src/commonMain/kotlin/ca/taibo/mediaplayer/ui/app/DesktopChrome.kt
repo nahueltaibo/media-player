@@ -256,5 +256,5 @@ private fun InlineSeek(positionMs: Long, durationMs: Long, onSeek: (Long) -> Uni
     }
 }
 
-private val SIDEBAR_WIDTH = 240.dp
+internal val SIDEBAR_WIDTH = 240.dp
 private val PLAYER_BAR_HEIGHT = 100.dp

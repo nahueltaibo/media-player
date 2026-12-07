@@ -62,6 +62,9 @@ INSERT OR REPLACE INTO scanned_file(uri, folder_uri, size_bytes, modified_at, tr
 removeScannedFile:
 DELETE FROM scanned_file WHERE uri = ?;
 
+scannedItemOf:
+SELECT track_id FROM scanned_file WHERE uri = ?;
+
 -- Local tracks, movies, episodes and book parts no scanned file points at any more.
 orphanTracks:
 SELECT id FROM item WHERE kind IN ('track', 'movie', 'episode', 'book_part') AND id LIKE 'local:%'

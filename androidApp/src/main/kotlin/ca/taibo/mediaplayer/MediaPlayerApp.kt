@@ -71,7 +71,14 @@ class MediaPlayerApp : Application(), LibraryHost {
             log = { Log.i("Library", it) },
             now = System::currentTimeMillis,
         )
-        val files = FileCache(File(noBackupFilesDir, "media-cache"))
+        // Torrents and finished streams go on the storage the user's folders are on, as an SD card.
+        val volume = mediaVolumeDir(this, library.folderList())
+        Log.i("Storage", "Downloads work in $volume")
+        val files = FileCache(File(volume, "media-cache"))
+        if (volume != noBackupFilesDir) {
+            // Torrents part-downloaded on internal storage start over on the card: their space comes back now.
+            scope.launch(Dispatchers.IO) { File(noBackupFilesDir, "engine").deleteRecursively() }
+        }
         // Clears episode downloads left by builds before #65; can go once no install predates it.
         scope.launch(Dispatchers.IO) { files.removeEpisodeFiles() }
         val locale = Locale.getDefault()
@@ -83,7 +90,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                 scanner = scanner,
                 files = files,
                 secrets = KeystoreSecrets(File(noBackupFilesDir, "secrets")),
-                engineDir = File(noBackupFilesDir, "engine").absolutePath,
+                engineDir = File(volume, "engine").absolutePath,
                 catalogDir = File(noBackupFilesDir, "catalog").absolutePath,
                 tmdbKey = BuildConfig.TMDB_API_KEY,
                 scope = scope,

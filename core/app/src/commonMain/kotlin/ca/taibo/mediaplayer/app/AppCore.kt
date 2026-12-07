@@ -248,6 +248,14 @@ fun buildAppCore(p: Platform): AppCore {
         playing = { setOfNotNull(followerRef?.playingItem(), player.state.value.current?.item?.id) },
         admitted = { id, path -> booksRef?.let { books -> scope.launch(Dispatchers.IO) { books.cached(id, path) } } },
     )
+    // Kept downloads land in the user's folders for their kind; the torrent goes once one is saved.
+    val downloads = DownloadFolders(
+        library, p.userFiles, scope, now,
+        saved = { scope.launch(Dispatchers.Default) { followerRef?.enforceCache() } },
+        log = { p.log("DownloadFolders", it) },
+    )
+    // Downloads kept before they went to folders move there, unless they play now.
+    scope.launch(Dispatchers.IO) { runCatching { downloads.moveCached(setOfNotNull(player.state.value.current?.item?.id)) } }
     var videoResolver: StreamingVideoResolver? = null
     val streaming = engine?.let {
         val resolver = AlbumResolver(library, engine, sources, now)
@@ -261,6 +269,7 @@ fun buildAppCore(p: Platform): AppCore {
                 if (videos != null && TmdbIds.isVideo(id)) videos.replace(id, hash) else resolver.replace(id, hash)
             },
             log = { m -> p.log("StreamFollower", m) },
+            toFolder = { id, path -> downloads.offer(id, path) { i, f -> cache.admit(i, f, pinned = true) } },
         )
         followerRef = follower
         val keeper = OfflineKeeper(

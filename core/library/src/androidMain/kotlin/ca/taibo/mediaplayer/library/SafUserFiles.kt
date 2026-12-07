@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.webkit.MimeTypeMap
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
@@ -59,6 +61,59 @@ class SafUserFiles(private val context: Context) : UserFiles {
         return Removal.Deleted
     }
 
+    // The provider has no move from the app's own storage, so this copies, then deletes the source.
+    override fun save(folder: String, dirs: List<String>, name: String, from: String): SavedFile {
+        val resolver = context.contentResolver
+        val tree = Uri.parse(folder)
+        val source = File(from)
+        if (!source.isFile) throw IOException("${source.name} isn't there")
+        var dirId = DocumentsContract.getTreeDocumentId(tree)
+        for (part in dirs.map { safeFileName(it) }) {
+            dirId = childDir(tree, dirId, part) ?: run {
+                val made = DocumentsContract.createDocument(
+                    resolver, DocumentsContract.buildDocumentUriUsingTree(tree, dirId), Document.MIME_TYPE_DIR, part,
+                ) ?: throw IOException("Couldn't make the folder $part")
+                DocumentsContract.getDocumentId(made)
+            }
+        }
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        // The provider numbers a name already taken.
+        val created = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, dirId), mime, name)
+            ?: throw IOException("Couldn't create $name")
+        // Spelled as a scan of the folder spells it.
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getDocumentId(created))
+        try {
+            source.inputStream().use { input ->
+                (resolver.openOutputStream(uri, "w") ?: throw IOException("Couldn't write $name")).use { input.copyTo(it, COPY_BUFFER) }
+            }
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            throw e
+        }
+        var size = source.length()
+        source.delete()
+        var modified = System.currentTimeMillis()
+        resolver.query(uri, arrayOf(Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                size = c.getLong(0)
+                modified = c.getLong(1)
+            }
+        }
+        return SavedFile(uri.toString(), size, modified)
+    }
+
+    private fun childDir(tree: Uri, dirId: String, name: String): String? {
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        context.contentResolver.query(uri, columns, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(2) == Document.MIME_TYPE_DIR && c.getString(1).equals(name, ignoreCase = true)) return c.getString(0)
+            }
+        } ?: throw IOException("Couldn't list the folder")
+        return null
+    }
+
     private fun children(tree: Uri, dirId: String): List<Pair<String, String>> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId)
         val out = mutableListOf<Pair<String, String>>()
@@ -83,3 +138,5 @@ fun sameFolder(a: String, b: String): Boolean {
     val idY = runCatching { DocumentsContract.getTreeDocumentId(y) }.getOrNull() ?: return false
     return idX == idY
 }
+
+private const val COPY_BUFFER = 1 shl 20

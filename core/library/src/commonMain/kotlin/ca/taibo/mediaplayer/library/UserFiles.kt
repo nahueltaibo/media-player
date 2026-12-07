@@ -26,7 +26,35 @@ interface UserFiles {
      * deleted. Throws when the file can't be deleted.
      */
     fun delete(folder: String, uri: String): Removal
+
+    /**
+     * Copies [from], a file of the app's own on this device, into [folder] under the folders
+     * [dirs], made where missing, as [name]; then deletes [from]. A name already taken gets a
+     * number. Returns the new file as a scan of [folder] reports it. Throws when it can't be
+     * written, leaving [from] where it was.
+     */
+    fun save(folder: String, dirs: List<String>, name: String, from: String): SavedFile =
+        throw UnsupportedOperationException("Saving into folders isn't supported here")
 }
+
+/** A file written into one of the user's folders, as a scan reports it. */
+data class SavedFile(val uri: String, val sizeBytes: Long, val modifiedAtMs: Long)
+
+/**
+ * [name] made safe as one file or folder name on every system the files may reach, FAT32 SD
+ * cards and Windows included: no path separators or reserved characters, no trailing dots or
+ * spaces, and not too long. Blank names give [fallback].
+ */
+fun safeFileName(name: String, fallback: String = "Untitled"): String {
+    val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .trimEnd('.', ' ')
+    val short = if (cleaned.length > MAX_NAME) cleaned.take(MAX_NAME).trimEnd('.', ' ') else cleaned
+    return short.ifEmpty { fallback }
+}
+
+private const val MAX_NAME = 120
 
 /** A platform that can't delete the user's files. */
 object NoUserFiles : UserFiles {

@@ -37,6 +37,11 @@ class StreamFollower(
     private val now: () -> Long,
     private val fallback: StreamFallback? = null,
     private val log: (String) -> Unit = {},
+    /**
+     * Takes a finished download the user kept into their folders, in the background; false
+     * leaves it to the cache. It must not block.
+     */
+    private val toFolder: ((MediaId, String) -> Boolean)? = null,
 ) {
     private data class Pending(val id: MediaId, val stream: PlaySource.Stream)
 
@@ -312,7 +317,7 @@ class StreamFollower(
                 continue
             }
             unsaved.remove(id)?.let { (_, since) -> log("Engine saved $id after ${(now() - since) / 1000} s") }
-            admitted = cache.admit(id, saved) || admitted
+            if (toFolder?.invoke(id, saved) != true) admitted = cache.admit(id, saved) || admitted
             done += id
         }
         done.forEach {

@@ -136,6 +136,8 @@ fun main() {
             log = { tag, message -> System.err.println("$tag: $message") },
         ),
     )
+    // Without this Windows dims and sleeps mid-episode unless the mouse moves.
+    keepAwake(scope, core.video?.playback?.state, core.player.state) { System.err.println("Power: $it") }
     val videoKeys = VideoKeys()
     application {
         // Opens as a desktop window, centred, with the sidebar layout; it still narrows to the phone layout.

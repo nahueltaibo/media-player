@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -43,7 +44,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Book
 import ca.taibo.mediaplayer.model.CatalogItem
@@ -182,8 +185,11 @@ internal fun SelectionBar(selection: Selection, services: AppServices, navigator
                 modifier = Modifier.semantics { contentDescription = if (selection.allPicked) "Select none" else "Select all" },
             )
         }
-        Text("${selection.size} selected", style = AppTheme.type.title, color = c.text, modifier = Modifier.padding(start = Space.xs))
-        Spacer(Modifier.weight(1f))
+        // Takes what the buttons leave, and gives way to them on a narrow phone.
+        Text(
+            "${selection.size} selected", style = AppTheme.type.title, color = c.text, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = Space.xs).weight(1f),
+        )
         if (items.all { it is Movie || it is Episode || it is Show || it is Season }) {
             IconButton(onClick = {
                 scope.launch {
@@ -221,8 +227,12 @@ internal fun SelectionBar(selection: Selection, services: AppServices, navigator
         }
         IconButton(onClick = delete) { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = c.text) }
         // One item picked gets its whole menu, which on a phone is how a long-pressed card gets one.
-        items.singleOrNull()?.let { single ->
+        // With more, its place stays empty, so the other buttons don't move under a finger.
+        val single = items.singleOrNull()
+        if (single != null) {
             Box { ItemMenuButton(single, services, navigator, onDeleted = selection::clear) }
+        } else {
+            Spacer(Modifier.size(48.dp))
         }
     }
 }

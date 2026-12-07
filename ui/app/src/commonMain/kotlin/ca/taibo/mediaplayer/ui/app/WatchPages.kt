@@ -241,7 +241,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
                     menu = {
                         if (canDownload) {
                             SeasonDownloadButton(
-                                streamed, keptState.kept, keptProgress?.complete == true, progress, services,
+                                streamed, keptState.kept, keptState.onDevice, keptProgress?.complete == true, progress, services,
                             )
                         }
                         // Only a season with episodes on the device has anything to delete.
@@ -528,6 +528,8 @@ private fun CatalogEpisodeRow(
 private fun SeasonDownloadButton(
     episodes: List<Episode>,
     kept: Set<MediaId>,
+    /** Already downloaded, as by a download cancelled after it finished: nothing to add. */
+    onDevice: Set<MediaId>,
     complete: Boolean,
     progress: Map<MediaId, PlaybackProgress>,
     services: AppServices,
@@ -548,23 +550,23 @@ private fun SeasonDownloadButton(
     Box {
         IconButton(onClick = { open = true }) {
             Icon(
-                if (complete) Icons.Filled.OfflinePin else Icons.Filled.DownloadForOffline,
+                if (complete || episodes.all { it.id in onDevice }) Icons.Filled.OfflinePin else Icons.Filled.DownloadForOffline,
                 contentDescription = "Download season",
                 tint = if (kept.isNotEmpty()) colors.accentInk else colors.text,
             )
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            val missing = episodes.filter { it.id !in kept }
+            val missing = episodes.filter { it.id !in kept && it.id !in onDevice }
             if (missing.isNotEmpty()) {
                 // Once some are downloading, this adds the rest.
-                val label = if (kept.isEmpty()) "Download season" else "Download the rest"
+                val label = if (missing.size == episodes.size) "Download season" else "Download the rest"
                 DropdownMenuItem(
                     text = { Text("$label (${plural(missing.size, "episode")})") },
                     leadingIcon = { Icon(Icons.Filled.DownloadForOffline, contentDescription = null) },
                     onClick = { keep(missing, true, "Downloading ${plural(missing.size, "episode")}") },
                 )
             }
-            val unwatchedMissing = unwatched.filter { it.id !in kept }
+            val unwatchedMissing = unwatched.filter { it.id !in kept && it.id !in onDevice }
             if (unwatchedMissing.isNotEmpty() && unwatchedMissing.size < missing.size) {
                 DropdownMenuItem(
                     text = { Text("Download unwatched (${plural(unwatchedMissing.size, "episode")})") },
@@ -580,7 +582,7 @@ private fun SeasonDownloadButton(
                     onClick = { keep(stopping, false, "Stopped downloading ${plural(stopping.size, "episode")}") },
                 )
             }
-            if (missing.isEmpty() && complete) {
+            if (missing.isEmpty() && (complete || kept.isEmpty())) {
                 DropdownMenuItem(
                     text = { Text("Season downloaded") },
                     leadingIcon = { Icon(Icons.Filled.OfflinePin, contentDescription = null) },

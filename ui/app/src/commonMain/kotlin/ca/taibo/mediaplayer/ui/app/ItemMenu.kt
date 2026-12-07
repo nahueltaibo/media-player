@@ -193,7 +193,8 @@ private fun DownloadEntry(item: CatalogItem, services: AppServices, close: () ->
     val kept by remember(key) { keeper.isKept(key) }.collectAsState(false)
     // Albums and books show their progress on their pages; a lone item shows it here.
     val single = item is Track || item is Movie || item is Episode
-    val progress = rememberKeptProgress(if (single) listOf(item.id) else emptyList(), services).progress
+    val state = rememberKeptProgress(if (single) listOf(item.id) else emptyList(), services)
+    val progress = state.progress
     val deletions = LocalDeletions.current
     val scope = rememberCoroutineScope()
     fun keep(on: Boolean) {
@@ -204,6 +205,8 @@ private fun DownloadEntry(item: CatalogItem, services: AppServices, close: () ->
         }
     }
     when {
+        // Already on the device, as a finished download that was then let go: Remove download covers it.
+        !kept && item.id in state.onDevice -> Unit
         !kept -> Entry("Download", Icons.Filled.DownloadForOffline) { keep(true) }
         !single -> Entry("Stop keeping offline", Icons.Filled.Close) { keep(false) }
         progress?.complete != true -> Entry("Cancel download", Icons.Filled.Close) { keep(false) }

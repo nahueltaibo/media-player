@@ -93,7 +93,8 @@ class MediaDeleter(
 
     /** The items [id] stands for that play. */
     private suspend fun expand(id: MediaId): List<MediaId> = when (val item = library.item(id)) {
-        null -> emptyList()
+        // A TMDB movie or episode streams with no library item, only sources.
+        null -> listOf(id).filter { library.sources(it).isNotEmpty() }
         is Album, is Book -> library.children(id).map { it.id }
         is Artist -> library.tracksBy(id).first().map { it.id }
         is Show -> library.episodesOf(id).first().map { it.id }
@@ -165,6 +166,7 @@ class MediaDeleter(
                     else -> Unit
                 }
                 library.playlistsWith(id).forEach { add(OfflineKey.playlist(it)) }
+                add(OfflineKey.item(id))
             }
         }
         keys.forEach { library.setKept(it, false, now()) }

@@ -390,6 +390,40 @@ class StreamingTest {
     }
 
     @Test
+    fun aKeptEpisodeIsFoundThenDownloadsAndIsNeverEvicted() = runTest {
+        val episode = MediaId("tmdb:episode:9:1:2")
+        engine.torrentsByLink["magnet:tv"] = TorrentInfo(
+            "tv", "Show S01",
+            listOf(TorrentFileInfo(4, "Show S01/E02.mkv", 100, audio = false, video = true)),
+        )
+        val cache = MediaCache(library, engine, files, { clock }, limitBytes = 50)
+        val follower = StreamFollower(engine, sources, cache, { clock })
+        val asked = mutableListOf<MediaId>()
+        val keeper = OfflineKeeper(library, resolver, follower, sources, now = { clock }, findVideo = { id ->
+            asked += id
+            sources.open("magnet:tv")
+            library.addSource(id, StoredSource(MediaSource.TorrentFile("tv", 4), 100, false, clock))
+        })
+
+        keeper.setKept(listOf(OfflineKey.item(episode)), true)
+        keeper.sync()
+        assertEquals(listOf(episode), asked)
+        assertTrue(("tv" to 4) in engine.downloads)
+        assertEquals(OfflineProgress(0, 1), keeper.itemsProgress(listOf(episode)))
+
+        engine.progress["tv" to 4] = 100
+        files.files["/engine/tv/4.flac"] = 100
+        follower.collect()
+        // 100 bytes against a 50 limit, kept.
+        cache.enforce(playing = null, playingHash = null)
+        assertTrue(keeper.itemsProgress(listOf(episode)).complete)
+
+        // Found once: the next sync only downloads.
+        keeper.sync()
+        assertEquals(1, asked.size)
+    }
+
+    @Test
     fun aKeptCatalogBookIsFoundThenDownloadsEveryPartAndIsNeverEvicted() = runTest {
         val books = BookResolver(library, engine, sources, { clock }, opening = EmptyCoroutineContext)
         val book = books.save(Book(CatalogIds.book("OL66554W"), "Pride and Prejudice", "Jane Austen"))

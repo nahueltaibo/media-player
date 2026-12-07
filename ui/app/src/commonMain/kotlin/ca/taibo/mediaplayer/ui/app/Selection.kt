@@ -16,11 +16,12 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -39,6 +40,9 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.DpOffset
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.Book
@@ -107,6 +111,16 @@ class Selection {
 
     val allPicked: Boolean get() = all.isNotEmpty() && all.all { it.id in this }
 
+    /** The Select all box: on when the page's every item is picked, part-way when some are. */
+    val allState: ToggleableState get() = when {
+        allPicked -> ToggleableState.On
+        picked.isEmpty() -> ToggleableState.Off
+        else -> ToggleableState.Indeterminate
+    }
+
+    /** Select all, or Select none once all are picked, which ends selecting. */
+    fun toggleAll() = if (allPicked) clear() else selectAll()
+
     fun clear() {
         picked.clear()
         anchor = null
@@ -160,11 +174,16 @@ internal fun SelectionBar(selection: Selection, services: AppServices, navigator
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = selection::clear) { Icon(Icons.Filled.Close, contentDescription = "Clear selection", tint = c.text) }
+        // Select all, part-way while some are picked; once all are, it selects none.
+        if (selection.all.isNotEmpty()) {
+            TriStateCheckbox(
+                state = selection.allState,
+                onClick = selection::toggleAll,
+                modifier = Modifier.semantics { contentDescription = if (selection.allPicked) "Select none" else "Select all" },
+            )
+        }
         Text("${selection.size} selected", style = AppTheme.type.title, color = c.text, modifier = Modifier.padding(start = Space.xs))
         Spacer(Modifier.weight(1f))
-        if (selection.all.isNotEmpty() && !selection.allPicked) {
-            IconButton(onClick = selection::selectAll) { Icon(Icons.Filled.SelectAll, contentDescription = "Select all", tint = c.text) }
-        }
         if (items.all { it is Movie || it is Episode || it is Show || it is Season }) {
             IconButton(onClick = {
                 scope.launch {
@@ -185,6 +204,20 @@ internal fun SelectionBar(selection: Selection, services: AppServices, navigator
             IconButton(onClick = { queue(next = false) }) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue", tint = c.text)
             }
+        }
+        val keeper = services.streaming?.keeper
+        val deletions = LocalDeletions.current
+        val downloadable = items.filter { offlineKeyOf(it) != null }
+        if (keeper != null && downloadable.isNotEmpty()) {
+            IconButton(onClick = {
+                val keys = downloadable.mapNotNull(::offlineKeyOf)
+                val what = whatOfMany(downloadable)
+                scope.launch {
+                    withContext(Dispatchers.IO) { keeper.setKept(keys, true) }
+                    selection.clear()
+                    deletions?.notify("Downloading $what")
+                }
+            }) { Icon(Icons.Filled.DownloadForOffline, contentDescription = "Download", tint = c.text) }
         }
         IconButton(onClick = delete) { Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = c.text) }
         // One item picked gets its whole menu, which on a phone is how a long-pressed card gets one.

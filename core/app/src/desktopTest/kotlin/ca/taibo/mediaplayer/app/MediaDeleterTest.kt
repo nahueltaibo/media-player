@@ -181,6 +181,22 @@ class MediaDeleterTest {
     }
 
     @Test
+    fun a_kept_tmdb_episode_with_no_library_item_is_removed_and_unkept() = runTest {
+        val hash = "d".repeat(40)
+        val episode = MediaId("tmdb:episode:7:1:3")
+        library.addSource(episode, StoredSource(MediaSource.TorrentFile(hash, 2), null, pinned = false, 0L))
+        library.setKept(OfflineKey.item(episode), true, 0L)
+
+        val plan = deleter().plan(listOf(episode))
+        assertEquals(setOf(episode), plan.items)
+        assertEquals(setOf(hash), plan.torrents)
+
+        deleter().run(plan)
+        assertEquals(listOf(hash), removedTorrents)
+        assertFalse(library.isKept(OfflineKey.item(episode)).first())
+    }
+
+    @Test
     fun files_in_a_folder_without_write_access_are_left_and_reported() = runTest {
         val watch = folder("Watch", FolderKind.Watch)
         val movie = MediaId("local:movie:m")

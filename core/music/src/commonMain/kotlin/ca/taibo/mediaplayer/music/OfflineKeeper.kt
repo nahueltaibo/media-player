@@ -22,8 +22,9 @@ data class OfflineProgress(val done: Int, val total: Int) {
 }
 
 /**
- * Albums, books and playlists kept offline: every track or part downloads in full, and the cache
- * never evicts them (it reads the kept list itself). Unkept ones become evictable again.
+ * Albums, books and playlists kept offline, and tracks, movies and episodes kept on their own:
+ * every track, part or video downloads in full, and the cache never evicts them (it reads the kept
+ * list itself). Unkept ones become evictable again.
  */
 class OfflineKeeper(
     private val library: MediaLibrary,
@@ -33,6 +34,8 @@ class OfflineKeeper(
     /** Finds copies of kept Open Library books; null leaves them waiting. */
     private val books: BookResolver? = null,
     private val now: () -> Long,
+    /** Finds a source for a kept TMDB movie or episode that has none; null leaves them waiting. */
+    private val findVideo: (suspend (MediaId) -> Unit)? = null,
 ) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -42,7 +45,22 @@ class OfflineKeeper(
         if (kept) wake.trySend(Unit)
     }
 
+    /** Keeps or stops keeping all of [keys] at once, as for a season or a selection. */
+    fun setKept(keys: Collection<String>, kept: Boolean) {
+        if (keys.isEmpty()) return
+        val at = now()
+        library.batch { keys.forEach { library.setKept(it, kept, at) } }
+        if (kept) wake.trySend(Unit)
+    }
+
     fun isKept(key: String) = library.isKept(key)
+
+    /** Which of [keys] are kept, following changes. */
+    fun keptAmong(keys: Collection<String>) = library.keptAmong(keys)
+
+    /** How many of [ids] are on the device, of all of them: for videos and lone tracks, which may wait on a source. */
+    fun itemsProgress(ids: List<MediaId>): OfflineProgress =
+        OfflineProgress(ids.count { sources.playable(it) is PlaySource.Local }, ids.size)
 
     fun progress(tracks: List<Track>): OfflineProgress = progressOf(tracks.map { it.id })
 
@@ -70,8 +88,14 @@ class OfflineKeeper(
             library.keptBooks().filter { CatalogIds.workId(it.id) != null && library.children(it.id).isEmpty() }
                 .forEach { runCatching { resolver.resolve(it) } }
         }
+        val videos = library.keptVideos()
+        findVideo?.let { find ->
+            // A season pack found for the first episode gives the rest their sources.
+            videos.forEach { if (sources.playable(it) == null) runCatching { find(it) } }
+        }
         tracks.forEach { follower.fetch(it.id) }
         library.keptParts().forEach { follower.fetch(it.id) }
+        videos.forEach { follower.fetch(it) }
     }
 
     /** Syncs at once, after each keep, and every few minutes for downloads that failed. */

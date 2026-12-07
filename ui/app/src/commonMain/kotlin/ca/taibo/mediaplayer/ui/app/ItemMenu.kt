@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -22,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +44,7 @@ import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
 import ca.taibo.mediaplayer.model.Track
+import ca.taibo.mediaplayer.streaming.TmdbIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -140,7 +144,8 @@ internal fun ItemMenu(
                         services.actions.setPlayed(listOf(item.id), !played)
                     }
                 }
-                if (item is Episode) {
+                // A TMDB episode's show is the page it is listed on.
+                if (item is Episode && !TmdbIds.isVideo(item.id)) {
                     Entry("Go to show", Icons.Filled.Tv) {
                         close()
                         navigator.open(Route.Show(item.showId))
@@ -172,7 +177,36 @@ internal fun ItemMenu(
             }
             else -> Unit
         }
+        DownloadEntry(item, services, ::close)
         DeleteEntries(item, menu.open, services, ::close, onDeleted)
+    }
+}
+
+/**
+ * Download for what streams, so it plays offline, or Cancel download while it is kept and not yet
+ * on the device. Once it is, the delete entry removes it.
+ */
+@Composable
+private fun DownloadEntry(item: CatalogItem, services: AppServices, close: () -> Unit) {
+    val keeper = services.streaming?.keeper ?: return
+    val key = offlineKeyOf(item) ?: return
+    val kept by remember(key) { keeper.isKept(key) }.collectAsState(false)
+    // Albums and books show their progress on their pages; a lone item shows it here.
+    val single = item is Track || item is Movie || item is Episode
+    val (_, progress) = rememberKeptProgress(if (single) listOf(item.id) else emptyList(), services)
+    val deletions = LocalDeletions.current
+    val scope = rememberCoroutineScope()
+    fun keep(on: Boolean) {
+        close()
+        scope.launch {
+            withContext(Dispatchers.IO) { keeper.setKept(key, on) }
+            deletions?.notify(if (on) "Downloading ${whatOf(item)}" else "Stopped downloading ${whatOf(item)}")
+        }
+    }
+    when {
+        !kept -> Entry("Download", Icons.Filled.DownloadForOffline) { keep(true) }
+        !single -> Entry("Stop keeping offline", Icons.Filled.Close) { keep(false) }
+        progress?.complete != true -> Entry("Cancel download", Icons.Filled.Close) { keep(false) }
     }
 }
 

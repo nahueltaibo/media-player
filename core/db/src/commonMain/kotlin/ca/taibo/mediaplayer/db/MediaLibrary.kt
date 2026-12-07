@@ -100,6 +100,9 @@ object OfflineKey {
     fun book(id: MediaId) = id.value
 
     fun playlist(id: Long) = "playlist:$id"
+
+    /** A track, movie or episode kept on its own. */
+    fun item(id: MediaId) = id.value
 }
 
 /** Why an album was suggested: a gap in an artist the user plays, or a similar artist's album. */

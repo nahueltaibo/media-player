@@ -57,9 +57,13 @@ jobs:
         working-directory: engine
         run: cargo test --workspace --all-features --locked
 
+  # Releases also build a 32-bit ARM APK, for older tablets, on a runner of its own beside the main APK.
   build:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
+    strategy:
+      matrix:
+        variant: ${{ fromJSON(github.event_name == 'pull_request' && '["main"]' || '["main","32bit"]') }}
     steps:
       - uses: actions/checkout@v5
 
@@ -87,7 +91,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.95.0
         if: env.TOOLS_IN_IMAGE != 'true'
         with:
-          targets: aarch64-linux-android, x86_64-linux-android
+          targets: ${{ matrix.variant == '32bit' && 'armv7-linux-androideabi' || 'aarch64-linux-android, x86_64-linux-android' }}
+
+      - name: Add the 32-bit ARM Rust target
+        if: env.TOOLS_IN_IMAGE == 'true' && matrix.variant == '32bit'
+        run: rustup target add armv7-linux-androideabi --toolchain 1.95.0
 
       - uses: taiki-e/install-action@v2
         if: env.TOOLS_IN_IMAGE != 'true'
@@ -98,13 +106,14 @@ jobs:
         if: env.TOOLS_IN_IMAGE != 'true'
         with:
           workspaces: engine
+          key: ${{ matrix.variant }}
 
       # The FFmpeg decoder takes minutes per ABI. :player:ffmpeg:buildFfmpeg keys builds by its inputs inside.
       - uses: actions/cache@v4
         with:
           path: .cache/ffmpeg
-          key: ffmpeg-${{ hashFiles('player/ffmpeg/build-ffmpeg.sh', 'gradle/libs.versions.toml') }}
-          restore-keys: ffmpeg-
+          key: ffmpeg-${{ matrix.variant == '32bit' && '32bit-' || '' }}${{ hashFiles('player/ffmpeg/build-ffmpeg.sh', 'gradle/libs.versions.toml') }}
+          restore-keys: ffmpeg-${{ matrix.variant == '32bit' && '32bit-' || '' }}
 
       - uses: gradle/actions/setup-gradle@v5
         if: env.TOOLS_IN_IMAGE != 'true'
@@ -121,28 +130,29 @@ jobs:
             echo "::warning::SIGNING_KEYSTORE_BASE64 isn't set, so the release is signed with a throwaway debug key."
           fi
 
-      # One Gradle run, so tests and the APK share its parallel workers. PR APKs are arm64 only, which the
-      # test phones need; releases add x86_64 for the emulator. Without the secrets, the catalog and online subtitles are off.
+      # One Gradle run, so tests and the APK share its parallel workers. PR APKs are arm64 only, which the test phones
+      # need; releases add x86_64 for the emulator. The 32-bit APK leaves the tests to the main one.
+      # Without the secrets, the catalog and online subtitles are off.
       - name: App tests and APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
-          ORG_GRADLE_PROJECT_rustAbis: ${{ github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a,x86_64' }}
-        run: >
-          ./gradlew
-          :core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
-          :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
-          :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest
-          :ui:app:desktopTest
-          :player:android:testDebugUnitTest :desktopApp:test
-          :androidApp:assembleRelease
+          ORG_GRADLE_PROJECT_rustAbis: >-
+            ${{ matrix.variant == '32bit' && 'armeabi-v7a'
+            || github.event_name == 'pull_request' && 'arm64-v8a' || 'arm64-v8a,x86_64' }}
+          TESTS: >-
+            ${{ matrix.variant == 'main' && ':core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
+            :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
+            :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest
+            :ui:app:desktopTest :player:android:testDebugUnitTest :desktopApp:test' || '' }}
+        run: ./gradlew $TESTS :androidApp:assembleRelease
 
       - name: Keep the APK
         uses: actions/upload-artifact@v5
         with:
-          name: media-player-apk
+          name: ${{ matrix.variant == '32bit' && 'media-player-apk-32bit' || 'media-player-apk' }}
           path: androidApp/build/outputs/apk/release/androidApp-release.apk
 
   # jpackage builds an MSI only on Windows, so this job needs a Windows runner: a self-hosted one when
@@ -221,11 +231,17 @@ jobs:
 
       - uses: actions/download-artifact@v5
         with:
+          name: media-player-apk-32bit
+          path: 32bit
+
+      - uses: actions/download-artifact@v5
+        with:
           name: media-player-msi
 
       - name: Name the APK and MSI
         run: |
           mv androidApp-release.apk "media-player-v0.2.${{ github.run_number }}.apk"
+          mv 32bit/androidApp-release.apk "media-player-v0.2.${{ github.run_number }}-32bit.apk"
           mv MediaPlayer-*.msi "media-player-v0.2.${{ github.run_number }}.msi"
 
       # The self-hosted image has no gh CLI.
@@ -236,5 +252,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: |
             media-player-v0.2.${{ github.run_number }}.apk
+            media-player-v0.2.${{ github.run_number }}-32bit.apk
             media-player-v0.2.${{ github.run_number }}.msi
           generate_release_notes: true

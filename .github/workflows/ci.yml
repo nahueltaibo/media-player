@@ -224,6 +224,8 @@ jobs:
     needs: [engine, build, windows]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
+    env:
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
     steps:
       - uses: actions/download-artifact@v5
         with:
@@ -255,3 +257,20 @@ jobs:
             media-player-v0.2.${{ github.run_number }}-32bit.apk
             media-player-v0.2.${{ github.run_number }}.msi
           generate_release_notes: true
+
+      # The app looks for updates in this public repo: it can't read this private repo's releases without signing in.
+      # RELEASES_TOKEN is a fine-grained token with Contents read and write on that repo only.
+      - name: Copy the release to the public releases repo
+        if: env.HAS_RELEASES_TOKEN == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: nahueltaibo/media-player-releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: v0.2.${{ github.run_number }}
+          name: Media Player 0.2.${{ github.run_number }}
+          body: |
+            Media Player 0.2.${{ github.run_number }}. Android: the APK, or the -32bit APK for 32-bit tablets such as the Fire HD 8. Windows: the MSI.
+          files: |
+            media-player-v0.2.${{ github.run_number }}.apk
+            media-player-v0.2.${{ github.run_number }}-32bit.apk
+            media-player-v0.2.${{ github.run_number }}.msi

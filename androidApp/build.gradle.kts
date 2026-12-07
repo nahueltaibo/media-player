@@ -87,6 +87,13 @@ androidComponents {
             "TMDB_API_KEY",
             tmdbApiKey().map { com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "TMDB key, or empty") },
         )
+        // Where the app looks for new versions; blank uses the public releases repo. QA can pass -PupdateFeed=...
+        variant.buildConfigFields?.put(
+            "UPDATE_FEED",
+            providers.gradleProperty("updateFeed").orElse("").map {
+                com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "Release feed URL, or empty for the default")
+            },
+        )
         variant.buildConfigFields?.put(
             "OPENSUBTITLES_API_KEY",
             openSubtitlesApiKey().map { com.android.build.api.variant.BuildConfigField("String", "\"$it\"", "OpenSubtitles key, or empty") },

@@ -164,6 +164,10 @@ fun App(services: AppServices, about: List<String>) {
                         }
                     }
                     if (navigator.video != null) VideoScreen(services, navigator)
+                    // Over the pages, never over a playing video.
+                    if (navigator.video == null) {
+                        services.updater?.let { UpdateBanner(it, Modifier.align(Alignment.TopCenter)) }
+                    }
                     // Above the tabs and the mini player, where they are.
                     SnackbarHost(
                         deletions.notices,

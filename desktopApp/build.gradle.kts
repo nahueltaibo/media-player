@@ -36,7 +36,16 @@ val keyResources = tasks.register("keyResources") {
     doLast { keys.forEach { (name, key) -> dir.get().file(name).asFile.apply { parentFile.mkdirs() }.writeText(key.get()) } }
 }
 
-sourceSets.main { resources.srcDir(keyResources) }
+// The build number, as in the MSI's version, so the app can tell when a release is newer.
+val buildNumberResource = tasks.register("buildNumberResource") {
+    val number = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0
+    val dir = layout.buildDirectory.dir("generated/build-number")
+    inputs.property("number", number)
+    outputs.dir(dir)
+    doLast { dir.get().file("build.number").asFile.apply { parentFile.mkdirs() }.writeText(number.toString()) }
+}
+
+sourceSets.main { resources.srcDir(keyResources); resources.srcDir(buildNumberResource) }
 
 // Video plays through libmpv. The Windows installer carries a pinned build of it beside the app;
 // elsewhere the system's libmpv is used, as from `apt install libmpv2`.

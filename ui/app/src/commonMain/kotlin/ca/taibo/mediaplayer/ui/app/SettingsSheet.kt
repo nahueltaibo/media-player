@@ -206,6 +206,7 @@ internal fun SettingsSheet(
                     ) { Text(mode.name) }
                 }
             }
+            services.updater?.let { UpdatesSection(it) }
             Text("About", style = AppTheme.type.label, color = c.muted, modifier = Modifier.padding(top = Space.s))
             // A long press on the build lines opens the hidden torrent diagnostics.
             about.forEach {

@@ -145,7 +145,21 @@ fun main() {
     // Without this Windows dims and sleeps mid-episode unless the mouse moves.
     keepAwake(scope, core.video?.playback?.state, core.player.state) { System.err.println("Power: $it") }
     val videoKeys = VideoKeys()
+    // "Restart to update" closes the app the way its window's close button does.
+    var exitApp: () -> Unit = {}
+    val updater = desktopUpdater(scope) { exitApp() }?.also { it.start() }
     application {
+        exitApp = {
+            javax.swing.SwingUtilities.invokeLater {
+                video?.shutdown()
+                exitApplication()
+            }
+            // The installer waits for this process to end, so a thread left running mustn't hold it open.
+            Thread {
+                Thread.sleep(5_000)
+                Runtime.getRuntime().halt(0)
+            }.apply { isDaemon = true }.start()
+        }
         // Opens as a desktop window, centred, with the sidebar layout; it still narrows to the phone layout.
         // Never bigger than the screen's work area, so Restore Down keeps the whole window in view.
         val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
@@ -168,6 +182,7 @@ fun main() {
                         zoom = session.zoom,
                     )
                 },
+                updater = updater,
             )
         }
         Window(

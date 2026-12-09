@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import ca.taibo.mediaplayer.video.TmdbAccess
 import ca.taibo.mediaplayer.video.TmdbKeySource
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +70,7 @@ internal fun TmdbSection(tmdb: TmdbAccess) {
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().textEntry(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Button(onClick = { save(key) }, enabled = key.isNotBlank()) { Text("Save key") }
+            Button(modifier = Modifier.focusRing(), onClick = { save(key) }, enabled = key.isNotBlank()) { Text("Save key") }
             if (source == TmdbKeySource.Saved) OutlinedButton(onClick = { save(null) }) { Text("Remove your key") }
         }
     } else {

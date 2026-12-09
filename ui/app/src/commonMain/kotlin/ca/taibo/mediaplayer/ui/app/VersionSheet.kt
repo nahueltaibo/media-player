@@ -36,6 +36,7 @@ import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.music.AlbumAvailability
 import ca.taibo.mediaplayer.music.TrackAvailability
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -102,7 +103,7 @@ internal fun VersionSheet(
                 }
             }
             message?.let { Text(it, style = AppTheme.type.body, color = c.accentInk) }
-            OutlinedButton(onClick = {
+            OutlinedButton(modifier = Modifier.focusRing(), onClick = {
                 run(RETRY) {
                     val result = streaming.resolver.retry(album, tracks)
                     if (result is AlbumAvailability.Known && result.tracks.values.all { it == TrackAvailability.NotFound }) {

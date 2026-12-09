@@ -35,7 +35,7 @@ fun EmptyState(
         Text(title, style = AppTheme.type.section, color = c.text, textAlign = TextAlign.Center)
         Text(body, style = AppTheme.type.body, color = c.muted, textAlign = TextAlign.Center)
         if (action != null) {
-            Button(onClick = onAction, modifier = Modifier.padding(top = Space.s)) { Text(action) }
+            Button(onClick = onAction, modifier = Modifier.padding(top = Space.s).focusRing()) { Text(action) }
         }
     }
 }

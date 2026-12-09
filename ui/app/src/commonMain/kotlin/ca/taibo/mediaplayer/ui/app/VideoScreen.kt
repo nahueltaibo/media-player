@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
@@ -90,6 +106,7 @@ import ca.taibo.mediaplayer.video.syncable
 import ca.taibo.mediaplayer.video.timingMessage
 import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +119,10 @@ import kotlinx.coroutines.withContext
 /**
  * The full-screen player for [Navigator.video]. Tap shows the controls, double-tap on either half
  * skips back or ahead.
+ *
+ * With a TV remote, OK or up and down show the controls with Play focused, left and right skip,
+ * and Back hides the controls or closes the menu before it leaves the video. The remote's media
+ * keys work whether the controls show or not.
  */
 @Composable
 fun VideoScreen(services: AppServices, navigator: Navigator) {
@@ -111,6 +132,11 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
+    // The controls show because of a key, so focus goes to them and Back hides them.
+    var byKey by remember { mutableStateOf(false) }
+    val screenFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    val menuFocus = remember { FocusRequester() }
     val episodes = services.video?.nextEpisodes ?: remember(services) { NextEpisodes(services.library, today = { services.now() / DAY_MS }) }
     var next by remember(item) { mutableStateOf<Episode?>(null) }
     val scope = rememberCoroutineScope()
@@ -174,12 +200,65 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     // The device picker lives here, not in the controls, so it stays open when they fade.
     var picker by remember { mutableStateOf(false) }
     // Controls fade a few seconds after the last touch, once the video plays.
-    LaunchedEffect(controls, menu, picker, lastTouch) {
+    LaunchedEffect(controls, menu, picker, lastTouch, byKey) {
         if (controls && !menu && !picker) {
-            delay(HIDE_AFTER_MS)
+            // A remote moves one step at a time, so its controls stay up longer.
+            delay(if (byKey) KEY_HIDE_AFTER_MS else HIDE_AFTER_MS)
             video.state.first { it.playing }
             controls = false
+            byKey = false
         }
+    }
+    // Focus follows what shows: Play, the menu, or the screen itself, which then takes the remote's keys.
+    LaunchedEffect(controls, menu, byKey) {
+        withFrameNanos { }
+        runCatching {
+            when {
+                menu && byKey -> menuFocus.requestFocus()
+                controls && byKey -> playFocus.requestFocus()
+                !menu -> screenFocus.requestFocus()
+            }
+        }
+    }
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = menu || (controls && byKey),
+        onBackCompleted = {
+            if (menu) {
+                menu = false
+            } else {
+                controls = false
+                byKey = false
+            }
+        },
+    )
+    fun skip(forward: Boolean) {
+        video.seekTo(video.state.value.positionMs + if (forward) item.profile.skipForwardMs else -item.profile.skipBackMs)
+    }
+    fun onKey(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        val playing = video.state.value.playing
+        when (event.key) {
+            Key.MediaPlayPause -> video.playPause()
+            Key.MediaPlay -> if (!playing) video.playPause()
+            Key.MediaPause -> if (playing) video.playPause()
+            Key.MediaFastForward -> skip(forward = true)
+            Key.MediaRewind -> skip(forward = false)
+            else -> {
+                // With the controls up, keys move between them.
+                if (controls || menu) return false
+                when (event.key) {
+                    Key.DirectionLeft -> skip(forward = false)
+                    Key.DirectionRight -> skip(forward = true)
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.DirectionUp, Key.DirectionDown -> Unit
+                    else -> return false
+                }
+                controls = true
+                byKey = true
+            }
+        }
+        lastTouch++
+        return true
     }
 
     // Taps land on the controls first; only those they leave unconsumed toggle or skip.
@@ -188,6 +267,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             detectTapGestures(
                 onTap = {
                     if (menu) menu = false else controls = !controls
+                    byKey = false
                     lastTouch++
                 },
                 onDoubleTap = { at ->
@@ -218,7 +298,11 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                     }
                 }
             }
-        }.then(
+        }.focusRequester(screenFocus).onPreviewKeyEvent {
+            // Any key keeps the controls up, as a touch does.
+            if (it.type == KeyEventType.KeyDown) lastTouch++
+            false
+        }.onKeyEvent(::onKey).focusable().then(
             // The mouse pointer goes with the controls, as in other players.
             services.videoUi?.hiddenPointer?.takeIf { !controls && !menu }?.let { Modifier.pointerHoverIcon(it) } ?: Modifier,
         ),
@@ -254,7 +338,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             }
         }
         AnimatedVisibility(controls && !menu, enter = fadeIn(), exit = fadeOut()) {
-            Controls(item, video, navigator, castButton, fullscreen, services.videoUi?.zoom, onTouch = { lastTouch++ }, onMenu = {
+            Controls(item, video, navigator, castButton, fullscreen, services.videoUi?.zoom, playFocus, onTouch = { lastTouch++ }, onMenu = {
                 menu = true
                 lastTouch++
             })
@@ -275,7 +359,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             UpNext.Button -> if (upcoming != null) {
                 Button(
                     onClick = { playNext(upcoming) },
-                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
+                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l).focusRing(),
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null)
                     Text("Next episode")
@@ -298,7 +382,12 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
                 Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(top = if (controls) 64.dp else Space.l, end = Space.l),
             )
         }
-        if (menu) TrackMenu(item, video, services.video?.subtitles, sync, onClose = { menu = false }, modifier = Modifier.align(Alignment.CenterEnd))
+        if (menu) {
+            TrackMenu(
+                item, video, services.video?.subtitles, sync, menuFocus, onClose = { menu = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
         state.error?.let {
             Text(
                 it, color = Color.White, style = AppTheme.type.body,
@@ -352,7 +441,7 @@ private fun NextEpisodeCard(
             color = AppTheme.colors.accent,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onPlay, enabled = !starting) {
+            Button(modifier = Modifier.focusRing(), onClick = onPlay, enabled = !starting) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                 Text("Play now")
             }
@@ -369,10 +458,12 @@ private fun Controls(
     castButton: (@Composable () -> Unit)?,
     fullscreen: FullscreenControl?,
     zoom: ZoomControl?,
+    playFocus: FocusRequester,
     onTouch: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val state by video.state.collectAsState()
+    val focusManager = LocalFocusManager.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.durationMs ?: item.durationMs
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding()) {
@@ -415,7 +506,7 @@ private fun Controls(
             IconButton(onClick = { video.seekTo(state.positionMs - item.profile.skipBackMs); onTouch() }) {
                 Icon(Icons.Filled.Replay10, contentDescription = "Back 10 seconds", tint = Color.White, modifier = Modifier.size(36.dp))
             }
-            IconButton(onClick = { video.playPause(); onTouch() }, modifier = Modifier.size(64.dp)) {
+            IconButton(onClick = { video.playPause(); onTouch() }, modifier = Modifier.size(64.dp).focusRequester(playFocus)) {
                 Icon(
                     if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     contentDescription = if (state.playing) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(56.dp),
@@ -440,6 +531,12 @@ private fun Controls(
                     dragging = null
                 },
                 colors = SliderDefaults.colors(thumbColor = AppTheme.colors.accent, activeTrackColor = AppTheme.colors.accent),
+                // The slider takes up and down to step its value; up leaves it for the buttons, as a remote needs.
+                modifier = Modifier.onPreviewKeyEvent {
+                    if (it.key != Key.DirectionUp) return@onPreviewKeyEvent false
+                    if (it.type == KeyEventType.KeyDown) focusManager.moveFocus(FocusDirection.Up)
+                    true
+                },
             )
             Row {
                 val shown = dragging?.let { f -> duration?.let { (it * f).toLong() } } ?: state.positionMs
@@ -458,6 +555,7 @@ private fun TrackMenu(
     video: VideoPlayback,
     online: OnlineSubtitles?,
     sync: SubtitleSyncer?,
+    focus: FocusRequester,
     onClose: () -> Unit,
     modifier: Modifier,
 ) {
@@ -469,7 +567,9 @@ private fun TrackMenu(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Audio and subtitles", color = Color.White, style = AppTheme.type.section, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White) }
+            IconButton(onClick = onClose, modifier = Modifier.focusRequester(focus)) {
+                Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+            }
         }
         MenuSection("Audio")
         if (state.audioTracks.isEmpty()) MenuOption("Default", selected = true) {}
@@ -744,6 +844,7 @@ private fun videoTitle(item: Playable) = when (item) {
 }
 
 private const val HIDE_AFTER_MS = 3_500L
+private const val KEY_HIDE_AFTER_MS = 8_000L
 
 private const val MOUSE_SLOP_PX = 2f
 

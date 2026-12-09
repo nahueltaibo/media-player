@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.app.update.UpdateState
 import ca.taibo.mediaplayer.app.update.Updater
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 
 /** What the banner and Settings say for a state; null when there is nothing to say. */
@@ -99,6 +100,7 @@ internal fun UpdateBanner(updater: Updater, modifier: Modifier = Modifier) {
                 )
                 updateAction(state, updater.needsRestart)?.let { label ->
                     Button(
+                        modifier = Modifier.focusRing(),
                         onClick = updater::update,
                         colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
                     ) { Text(label) }

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.model.Track
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.SelectMark
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.textEntry
@@ -54,11 +55,11 @@ import ca.taibo.mediaplayer.ui.design.textEntry
 @Composable
 fun PlayButtons(tracks: List<Track>, services: AppServices, modifier: Modifier = Modifier) {
     Row(modifier.padding(horizontal = Space.screen), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        Button(onClick = { services.player.playAll(tracks) }, enabled = tracks.isNotEmpty()) {
+        Button(modifier = Modifier.focusRing(), onClick = { services.player.playAll(tracks) }, enabled = tracks.isNotEmpty()) {
             Icon(Icons.Filled.PlayArrow, contentDescription = null)
             Text("Play", modifier = Modifier.padding(start = Space.xs))
         }
-        OutlinedButton(onClick = { services.player.playAll(tracks, shuffle = true) }, enabled = tracks.isNotEmpty()) {
+        OutlinedButton(modifier = Modifier.focusRing(), onClick = { services.player.playAll(tracks, shuffle = true) }, enabled = tracks.isNotEmpty()) {
             Icon(Icons.Filled.Shuffle, contentDescription = null)
             Text("Shuffle", modifier = Modifier.padding(start = Space.xs))
         }

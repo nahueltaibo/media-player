@@ -1,12 +1,14 @@
 package ca.taibo.mediaplayer
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,6 +29,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val MAX_TEXT_FILE = 64 * 1024
+private const val TREE = Intent.ACTION_OPEN_DOCUMENT_TREE
+private const val DOCUMENT = Intent.ACTION_OPEN_DOCUMENT
+// Android TV's com.android.tv.frameworkpackagestubs, which answers intents it can't serve.
+private const val PICKER_STUBS = "frameworkpackagestubs"
 
 class MainActivity : ComponentActivity() {
     private var folderRequest: CompletableDeferred<String?>? = null
@@ -132,7 +138,10 @@ class MainActivity : ComponentActivity() {
     private suspend fun pickFolder(): String? {
         val request = CompletableDeferred<String?>()
         folderRequest = request
-        folderPicker.launch(null)
+        if (!openPicker(TREE) { folderPicker.launch(null) }) {
+            folderRequest = null
+            return null
+        }
         return request.await()
     }
 
@@ -154,15 +163,40 @@ class MainActivity : ComponentActivity() {
         // The picker wants a document to open on; the folder's own document is that.
         val tree = Uri.parse(folder)
         val start = runCatching { DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)) }.getOrDefault(tree)
-        grantPicker.launch(start)
+        if (!openPicker(TREE) { grantPicker.launch(start) }) {
+            grantRequest = null
+            return false
+        }
         return request.await()
     }
 
     private suspend fun pickTextFile(): String? {
         val request = CompletableDeferred<String?>()
         fileRequest = request
-        filePicker.launch(arrayOf("*/*"))
+        if (!openPicker(DOCUMENT) { filePicker.launch(arrayOf("*/*")) }) {
+            fileRequest = null
+            return null
+        }
         return request.await()
+    }
+
+    // Android TV ships without the system's file and folder picker: only a stub answers, which says
+    // "You don't have an app that can do this". There, the app says why instead.
+    private fun openPicker(action: String, launch: () -> Unit): Boolean {
+        val intent = Intent(action)
+        if (action == DOCUMENT) intent.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        val handler = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        // Unresolved is tried anyway: launching is the real test, and a missing picker throws.
+        val stub = handler?.activityInfo?.packageName?.contains(PICKER_STUBS) == true
+        if (!stub) {
+            try {
+                launch()
+                return true
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        Toast.makeText(this, "This device has no file picker, so folders and files can't be added here.", Toast.LENGTH_LONG).show()
+        return false
     }
 
     // Small text files only, such as a WireGuard configuration.

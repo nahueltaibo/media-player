@@ -5,8 +5,9 @@ on:
   push:
     branches: [main]
 
+# Only the release job writes; it asks for that itself.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,16 +16,18 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # The homelab runner image carries the toolchain and keeps the Gradle and Cargo caches on a volume,
+  # The self-hosted runner image carries the toolchain and keeps the Gradle and Cargo caches on a volume,
   # so its setup steps are skipped. Set CI_IMAGE_TOOLS=true once that image is deployed.
-  TOOLS_IN_IMAGE: ${{ vars.CI_RUNNER != '' && vars.CI_IMAGE_TOOLS == 'true' }}
-  RUSTC_WRAPPER: ${{ vars.CI_RUNNER != '' && vars.CI_IMAGE_TOOLS == 'true' && 'sccache' || '' }}
+  # Pull requests from forks never use the self-hosted runners (see runs-on), so they keep the setup steps.
+  TOOLS_IN_IMAGE: ${{ vars.CI_RUNNER != '' && vars.CI_IMAGE_TOOLS == 'true' && !github.event.pull_request.head.repo.fork }}
+  RUSTC_WRAPPER: ${{ vars.CI_RUNNER != '' && vars.CI_IMAGE_TOOLS == 'true' && !github.event.pull_request.head.repo.fork && 'sccache' || '' }}
 
 jobs:
   # Runs beside the app build, so the engine checks don't hold it up.
   engine:
-    # The homelab-p1 runner when CI_RUNNER is set; GitHub-hosted otherwise.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # The self-hosted runner when CI_RUNNER is set; GitHub-hosted otherwise. A pull request from a fork runs
+    # code we haven't reviewed, so it always goes to a GitHub-hosted runner, never to our own machines.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -59,7 +62,8 @@ jobs:
 
   # Releases also build a 32-bit ARM APK, for older tablets, on a runner of its own beside the main APK.
   build:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Forks go to a GitHub-hosted runner, as in the engine job.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       matrix:
@@ -156,14 +160,14 @@ jobs:
           path: androidApp/build/outputs/apk/release/androidApp-release.apk
 
   # jpackage builds an MSI only on Windows, so this job needs a Windows runner: a self-hosted one when
-  # CI_WINDOWS_RUNNER names its label, GitHub-hosted otherwise. GitHub-hosted Windows minutes cost double,
-  # so without a self-hosted runner the MSI is built only for releases, not for pull requests.
+  # CI_WINDOWS_RUNNER names its label, GitHub-hosted otherwise. Pull requests from forks build the MSI on a
+  # GitHub-hosted runner, never on the self-hosted one.
   windows:
-    if: github.event_name == 'push' || vars.CI_WINDOWS_RUNNER != ''
-    runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+    if: github.event_name == 'push' || vars.CI_WINDOWS_RUNNER != '' || github.event.pull_request.head.repo.fork
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'windows-latest' || vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 60
     env:
-      # The homelab image's sccache wrapper is Linux only.
+      # The self-hosted image's sccache wrapper is Linux only.
       RUSTC_WRAPPER: ''
     defaults:
       run:
@@ -224,6 +228,8 @@ jobs:
     needs: [engine, build, windows]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
+    permissions:
+      contents: write
     env:
       HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
     steps:

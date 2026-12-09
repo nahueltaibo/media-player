@@ -68,6 +68,7 @@ import ca.taibo.mediaplayer.playback.runtime
 import ca.taibo.mediaplayer.streaming.TmdbIds
 import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.WindowClass
 import ca.taibo.mediaplayer.ui.design.SelectMark
@@ -123,7 +124,7 @@ private fun MoviePage(route: Route.Movie, services: AppServices, navigator: Navi
                     resumeMs = saved?.takeIf { !it.played && it.positionMs > 0 }?.positionMs,
                     onPlay = { navigator.playVideo(movie, it) },
                 )
-                OutlinedButton(onClick = { services.actions.setPlayed(listOf(movie.id), saved?.played != true) }) {
+                OutlinedButton(modifier = Modifier.focusRing(), onClick = { services.actions.setPlayed(listOf(movie.id), saved?.played != true) }) {
                     if (saved?.played == true) Icon(Icons.Filled.Check, contentDescription = null)
                     Text(if (saved?.played == true) "Watched" else "Mark watched")
                 }
@@ -218,7 +219,7 @@ private fun ShowBody(show: Show?, tmdbId: Long?, detail: ShowDetail?, services: 
                     detail?.genres.orEmpty(),
                 )
                 if (next != null) {
-                    Button(onClick = { navigator.playVideo(next.episode, next.startMs) }) {
+                    Button(modifier = Modifier.focusRing(), onClick = { navigator.playVideo(next.episode, next.startMs) }) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
                         Text(next.label)
                     }
@@ -357,7 +358,7 @@ private fun SeasonBar(
     Column(Modifier.padding(horizontal = Space.screen)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box {
-                OutlinedButton(onClick = { open = true }) {
+                OutlinedButton(modifier = Modifier.focusRing(), onClick = { open = true }) {
                     Text(seasonName(season))
                     Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                 }
@@ -668,7 +669,7 @@ private fun AvailabilityBadge(availability: VideoAvailability?) {
 @Composable
 internal fun PlayButtons(resumeMs: Long?, onPlay: (Long) -> Unit, label: String? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Button(onClick = { onPlay(resumeMs ?: 0) }) {
+        Button(modifier = Modifier.focusRing(), onClick = { onPlay(resumeMs ?: 0) }) {
             Icon(Icons.Filled.PlayArrow, contentDescription = null)
             Text(label ?: if (resumeMs != null) "Resume from ${formatTime(resumeMs)}" else "Play")
         }

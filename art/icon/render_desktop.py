@@ -40,10 +40,11 @@ def render(size: int) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
-out = ROOT / "desktopApp"
-render(512).save(out / "icons/MediaPlayer.png")
-render(256).save(out / "src/main/resources/icon.png")
-sizes = [16, 24, 32, 48, 64, 128, 256]
-big = render(256)
-big.save(out / "icons/MediaPlayer.ico", sizes=[(n, n) for n in sizes],
-         append_images=[render(n) for n in sizes[:-1]])
+if __name__ == "__main__":
+    out = ROOT / "desktopApp"
+    render(512).save(out / "icons/MediaPlayer.png")
+    render(256).save(out / "src/main/resources/icon.png")
+    sizes = [16, 24, 32, 48, 64, 128, 256]
+    big = render(256)
+    big.save(out / "icons/MediaPlayer.ico", sizes=[(n, n) for n in sizes],
+             append_images=[render(n) for n in sizes[:-1]])

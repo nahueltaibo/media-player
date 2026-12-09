@@ -173,7 +173,8 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
             // What streamed and was left part watched comes first, as on a full library.
             continuing.firstOrNull()?.let { item { Hero(it, progress, services, navigator) } }
             videoShelf("Continue watching", continuing, progress, services, navigator)
-            item {
+            // Something already streamed, so saying no videos were found would be wrong; folders stay in Settings.
+            if (continuing.isEmpty()) item {
                 FolderEmptyState(
                     services, FolderKind.Watch, Icons.Filled.Movie,
                     "Add your movies and shows",

@@ -65,6 +65,7 @@ import ca.taibo.mediaplayer.streaming.BookAvailability
 import ca.taibo.mediaplayer.streaming.BookBrowse
 import ca.taibo.mediaplayer.streaming.CatalogIds
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.SelectMark
 import kotlinx.coroutines.Dispatchers
@@ -231,7 +232,7 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val playingThis = queued && state.playing
-                Button(onClick = {
+                Button(modifier = Modifier.focusRing(), onClick = {
                     if (queued) services.player.playPause() else scope.launch { playBook(services, route.id) }
                 }) {
                     Text(
@@ -242,7 +243,7 @@ internal fun BookPage(route: Route.Book, services: AppServices, navigator: Navig
                         },
                     )
                 }
-                OutlinedButton(onClick = {
+                OutlinedButton(modifier = Modifier.focusRing(), onClick = {
                     // A finished book stops playing; marked unfinished, it starts over next time.
                     if (queued && !played) services.player.stop()
                     scope.launch(Dispatchers.Default) {
@@ -348,7 +349,7 @@ internal fun CatalogBookPage(route: Route.CatalogBook, services: AppServices, na
                                 style = AppTheme.type.caption, color = c.muted,
                             )
                         }
-                        Button(onClick = { find(force = true) }) { Text("Try again") }
+                        Button(modifier = Modifier.focusRing(), onClick = { find(force = true) }) { Text("Try again") }
                     }
                     else -> Button(onClick = { find(force = false) }) { Text("Play") }
                 }

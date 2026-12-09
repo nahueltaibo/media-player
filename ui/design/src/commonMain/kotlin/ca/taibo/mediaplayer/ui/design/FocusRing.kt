@@ -6,6 +6,14 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.ripple
 import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,3 +92,28 @@ internal val StrongFocusRipple = RippleConfiguration(
 
 private val RING_WIDTH = 3.dp
 private val RING_RADIUS = 8.dp
+
+/**
+ * A ring around a Material button while it has focus. Their own focus layer barely shows on a
+ * filled accent button, so every Button and OutlinedButton in the app wears this.
+ */
+fun Modifier.focusRing(): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val color = AppTheme.colors.text
+    onFocusChanged { focused = it.hasFocus }.drawWithContent {
+        drawContent()
+        if (!focused) return@drawWithContent
+        val gap = BUTTON_RING_GAP.toPx()
+        val width = RING_WIDTH.toPx()
+        val out = gap + width / 2
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(-out, -out),
+            size = Size(size.width + 2 * out, size.height + 2 * out),
+            cornerRadius = CornerRadius(size.height / 2 + out),
+            style = Stroke(width),
+        )
+    }
+}
+
+private val BUTTON_RING_GAP = 2.dp

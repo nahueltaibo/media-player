@@ -54,6 +54,7 @@ import ca.taibo.mediaplayer.playback.AutoplayNext
 import ca.taibo.mediaplayer.streaming.MediaCache
 import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -126,7 +127,7 @@ internal fun SettingsSheet(
                         }
                     }
                 }
-                OutlinedButton(onClick = {
+                OutlinedButton(modifier = Modifier.focusRing(), onClick = {
                     folderMessage = null
                     scope.launch { folderMessage = services.pickAndAddFolder(kind) }
                 }) {
@@ -135,7 +136,7 @@ internal fun SettingsSheet(
                 }
             }
             folderMessage?.let { Text(it, style = AppTheme.type.caption, color = MaterialTheme.colorScheme.error) }
-            OutlinedButton(onClick = { rescan() }, enabled = folders.isNotEmpty() && scan !is ScanState.Scanning) {
+            OutlinedButton(modifier = Modifier.focusRing(), onClick = { rescan() }, enabled = folders.isNotEmpty() && scan !is ScanState.Scanning) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
                 Text("Rescan", modifier = Modifier.padding(start = Space.xs))
             }
@@ -149,7 +150,7 @@ internal fun SettingsSheet(
                 }
             }
             if (status != null) Text(status, style = AppTheme.type.caption, color = c.muted)
-            OutlinedButton(onClick = onStorage) {
+            OutlinedButton(modifier = Modifier.focusRing(), onClick = onStorage) {
                 Icon(Icons.Filled.Storage, contentDescription = null)
                 Text("Storage: see and delete what's on this device", modifier = Modifier.padding(start = Space.xs))
             }
@@ -178,7 +179,7 @@ internal fun SettingsSheet(
                         ) { Text("${bytes shr 30} GB") }
                     }
                 }
-                OutlinedButton(onClick = { confirmClear = true }) {
+                OutlinedButton(modifier = Modifier.focusRing(), onClick = { confirmClear = true }) {
                     Icon(Icons.Filled.DeleteSweep, contentDescription = null)
                     Text("Clear cache", modifier = Modifier.padding(start = Space.xs))
                 }

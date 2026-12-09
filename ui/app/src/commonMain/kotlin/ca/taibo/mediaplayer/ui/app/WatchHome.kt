@@ -74,6 +74,7 @@ import ca.taibo.mediaplayer.playback.code
 import ca.taibo.mediaplayer.playback.nextToWatch
 import ca.taibo.mediaplayer.playback.timeLeft
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.CardStyle
 import ca.taibo.mediaplayer.ui.design.EmptyState
 import ca.taibo.mediaplayer.ui.design.MediaCard
@@ -266,7 +267,7 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
                         else -> open(item, navigator)
                     }
                 },
-                modifier = Modifier.padding(top = Space.s),
+                modifier = Modifier.padding(top = Space.s).focusRing(),
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                 Text(
@@ -282,7 +283,7 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
             if (wide && (item is Playable || next != null)) {
                 OutlinedButton(
                     onClick = { open(item, navigator) },
-                    modifier = Modifier.padding(top = Space.s),
+                    modifier = Modifier.padding(top = Space.s).focusRing(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                 ) {
                     Icon(Icons.Outlined.Info, contentDescription = null)
@@ -439,7 +440,7 @@ private fun NoKeyNote(onSettings: () -> Unit) {
             "Movies and shows to stream come from TMDB, and this copy of the app has no TMDB key. Add one in Settings to search them.",
             style = AppTheme.type.body, color = AppTheme.colors.muted,
         )
-        OutlinedButton(onClick = onSettings) { Text("Open Settings") }
+        OutlinedButton(modifier = Modifier.focusRing(), onClick = onSettings) { Text("Open Settings") }
     }
 }
 

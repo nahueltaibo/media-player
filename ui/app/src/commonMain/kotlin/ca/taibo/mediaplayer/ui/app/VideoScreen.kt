@@ -59,7 +59,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -104,6 +106,7 @@ import ca.taibo.mediaplayer.video.syncable
 import ca.taibo.mediaplayer.video.timingMessage
 import ca.taibo.mediaplayer.video.NextEpisodes
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -197,9 +200,10 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
     // The device picker lives here, not in the controls, so it stays open when they fade.
     var picker by remember { mutableStateOf(false) }
     // Controls fade a few seconds after the last touch, once the video plays.
-    LaunchedEffect(controls, menu, picker, lastTouch) {
+    LaunchedEffect(controls, menu, picker, lastTouch, byKey) {
         if (controls && !menu && !picker) {
-            delay(HIDE_AFTER_MS)
+            // A remote moves one step at a time, so its controls stay up longer.
+            delay(if (byKey) KEY_HIDE_AFTER_MS else HIDE_AFTER_MS)
             video.state.first { it.playing }
             controls = false
             byKey = false
@@ -355,7 +359,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             UpNext.Button -> if (upcoming != null) {
                 Button(
                     onClick = { playNext(upcoming) },
-                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l),
+                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(bottom = 72.dp, end = Space.l).focusRing(),
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = null)
                     Text("Next episode")
@@ -437,7 +441,7 @@ private fun NextEpisodeCard(
             color = AppTheme.colors.accent,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onPlay, enabled = !starting) {
+            Button(modifier = Modifier.focusRing(), onClick = onPlay, enabled = !starting) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                 Text("Play now")
             }
@@ -459,6 +463,7 @@ private fun Controls(
     onMenu: () -> Unit,
 ) {
     val state by video.state.collectAsState()
+    val focusManager = LocalFocusManager.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.durationMs ?: item.durationMs
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding()) {
@@ -526,6 +531,12 @@ private fun Controls(
                     dragging = null
                 },
                 colors = SliderDefaults.colors(thumbColor = AppTheme.colors.accent, activeTrackColor = AppTheme.colors.accent),
+                // The slider takes up and down to step its value; up leaves it for the buttons, as a remote needs.
+                modifier = Modifier.onPreviewKeyEvent {
+                    if (it.key != Key.DirectionUp) return@onPreviewKeyEvent false
+                    if (it.type == KeyEventType.KeyDown) focusManager.moveFocus(FocusDirection.Up)
+                    true
+                },
             )
             Row {
                 val shown = dragging?.let { f -> duration?.let { (it * f).toLong() } } ?: state.positionMs
@@ -833,6 +844,7 @@ private fun videoTitle(item: Playable) = when (item) {
 }
 
 private const val HIDE_AFTER_MS = 3_500L
+private const val KEY_HIDE_AFTER_MS = 8_000L
 
 private const val MOUSE_SLOP_PX = 2f
 

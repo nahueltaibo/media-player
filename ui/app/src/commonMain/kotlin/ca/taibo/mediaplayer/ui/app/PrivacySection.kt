@@ -35,6 +35,7 @@ import ca.taibo.mediaplayer.engine.checkWireGuard
 import ca.taibo.mediaplayer.streaming.PrivacyKind
 import ca.taibo.mediaplayer.streaming.SavedPrivacy
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
@@ -117,7 +118,7 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
             )
         }
         PrivacyKind.WireGuard -> {
-            OutlinedButton(onClick = {
+            OutlinedButton(modifier = Modifier.focusRing(), onClick = {
                 scope.launch { services.pickers.textFile()?.let { wireGuard = it } ?: run { message = "That file couldn't be read." } }
             }) {
                 Icon(Icons.Filled.FileOpen, contentDescription = null)
@@ -126,7 +127,7 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
             OutlinedTextField(
                 wireGuard, { wireGuard = it }, label = { Text("Or paste it here") }, minLines = 3, maxLines = 6,
                 placeholder = { if (saved?.hasWireGuard == true) Text("A configuration is saved") },
-                modifier = Modifier.fillMaxWidth().textEntry(),
+                modifier = Modifier.fillMaxWidth().textEntry(singleLine = false),
             )
         }
     }
@@ -140,7 +141,7 @@ internal fun PrivacySection(services: AppServices, streaming: StreamingServices)
     message?.let { Text(it, style = AppTheme.type.body, color = c.accentInk) }
     // Direct already in use needs no button; picking it over a VPN or proxy does.
     if (kind != PrivacyKind.Direct || saved?.kind != PrivacyKind.Direct) Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Button(enabled = !busy, onClick = {
+        Button(modifier = Modifier.focusRing(), enabled = !busy, onClick = {
             scope.launch {
                 busy = true
                 message = withContext(Dispatchers.IO) {

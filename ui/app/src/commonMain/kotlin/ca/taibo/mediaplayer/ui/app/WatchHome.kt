@@ -170,6 +170,9 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
         val loadedMovies = movies ?: return@LazyColumn
         val loadedShows = shows ?: return@LazyColumn
         if (loadedMovies.isEmpty() && loadedShows.isEmpty()) {
+            // What streamed and was left part watched comes first, as on a full library.
+            continuing.firstOrNull()?.let { item { Hero(it, progress, services, navigator) } }
+            videoShelf("Continue watching", continuing, progress, services, navigator)
             item {
                 FolderEmptyState(
                     services, FolderKind.Watch, Icons.Filled.Movie,
@@ -179,8 +182,6 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
                     modifier = Modifier.padding(top = Space.xl),
                 )
             }
-            // Movies streamed from TMDB keep their place even with no watch folder.
-            videoShelf("Continue watching", continuing, progress, services, navigator)
             trendingShelf(trending, WatchFilter.All, navigator)
             return@LazyColumn
         }

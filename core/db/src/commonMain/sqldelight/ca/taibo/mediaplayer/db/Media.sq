@@ -341,12 +341,16 @@ SELECT changes();
 
 -- Video browsing.
 
+-- A TMDB movie or show is in the library for a download, or only while part watched, as it
+-- streams: the latter shows in Continue watching alone, not in these rows.
 movies:
-SELECT * FROM item WHERE kind = 'movie' ORDER BY sort_title;
+SELECT * FROM item WHERE kind = 'movie' AND (id NOT LIKE 'tmdb:%' OR id IN (SELECT track_id FROM scanned_file UNION SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1)) ORDER BY sort_title;
 
 -- A merged show lists once, and its seasons and episodes are those of every show in its group.
 shows:
-SELECT * FROM item WHERE kind = 'show' AND id IN (SELECT group_id FROM show_group) ORDER BY sort_title;
+SELECT * FROM item WHERE kind = 'show' AND id IN (SELECT group_id FROM show_group)
+    AND (id NOT LIKE 'tmdb:%' OR id IN (SELECT parent_id FROM item WHERE kind = 'episode' AND id IN (SELECT track_id FROM scanned_file UNION SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1)))
+ORDER BY sort_title;
 
 -- Movies and shows, newest first. A show counts as new when its newest episode is.
 recentlyAddedVideos:
@@ -355,7 +359,9 @@ LEFT JOIN (
     SELECT g.group_id, max(e.added_at) AS newest FROM item e JOIN show_group g ON g.show_id = e.parent_id
     WHERE e.kind = 'episode' GROUP BY g.group_id
 ) e ON e.group_id = item.id
-WHERE item.kind = 'movie' OR (item.kind = 'show' AND item.id IN (SELECT group_id FROM show_group))
+WHERE (item.kind = 'movie' OR (item.kind = 'show' AND item.id IN (SELECT group_id FROM show_group)))
+    AND (item.id NOT LIKE 'tmdb:%' OR item.id IN (SELECT track_id FROM scanned_file UNION SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1)
+        OR item.id IN (SELECT parent_id FROM item WHERE kind = 'episode' AND id IN (SELECT track_id FROM scanned_file UNION SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1)))
 ORDER BY coalesce(e.newest, item.added_at) DESC, item.sort_title
 LIMIT :limit;
 

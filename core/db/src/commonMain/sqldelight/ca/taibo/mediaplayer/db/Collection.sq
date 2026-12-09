@@ -70,26 +70,30 @@ orphanTracks:
 SELECT id FROM item WHERE kind IN ('track', 'movie', 'episode', 'book_part') AND id LIKE 'local:%'
     AND id NOT IN (SELECT track_id FROM scanned_file);
 
--- TMDB movies and episodes are listed while a download of theirs is on the device: saved into a
--- folder, or kept in the cache. Those whose download went; their sources stay, to stream again.
+-- TMDB movies and episodes are listed while a download of theirs is on the device (saved into a
+-- folder, or kept in the cache) or while they are part watched. Those that are neither any more;
+-- their sources and progress stay, to stream and resume again.
 orphanCatalogVideos:
 SELECT id FROM item WHERE kind IN ('movie', 'episode') AND (id LIKE 'tmdb:movie:%' OR id LIKE 'tmdb:episode:%')
     AND id NOT IN (SELECT track_id FROM scanned_file)
-    AND id NOT IN (SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1);
+    AND id NOT IN (SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1)
+    AND id NOT IN (SELECT item_id FROM progress WHERE played = 0 AND position_ms > 0);
 
--- TMDB movies and episodes downloaded with no item yet, which the video matcher describes.
-undescribedDownloads:
+-- TMDB movies and episodes downloaded or part watched with no item yet, which the video matcher describes.
+undescribedVideos:
 SELECT id FROM (
     SELECT track_id AS id FROM scanned_file
     UNION SELECT item_id AS id FROM source WHERE kind = 'cache' AND pinned = 1
+    UNION SELECT item_id AS id FROM progress WHERE played = 0 AND position_ms > 0
 ) WHERE (id LIKE 'tmdb:movie:%' OR id LIKE 'tmdb:episode:%') AND id NOT IN (SELECT id FROM item)
 ORDER BY id;
 
--- Changes as downloads come and are described, to wake the matcher.
-undescribedDownloadCount:
+-- Changes as videos come and are described, to wake the matcher.
+undescribedVideoCount:
 SELECT count(*) FROM (
     SELECT track_id AS id FROM scanned_file
     UNION SELECT item_id AS id FROM source WHERE kind = 'cache' AND pinned = 1
+    UNION SELECT item_id AS id FROM progress WHERE played = 0 AND position_ms > 0
 ) WHERE (id LIKE 'tmdb:movie:%' OR id LIKE 'tmdb:episode:%') AND id NOT IN (SELECT id FROM item);
 
 -- Local books left with no parts. Books found elsewhere have no parts here and stay.

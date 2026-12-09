@@ -33,8 +33,8 @@ import kotlin.math.abs
 
 /**
  * Matches local movies and shows to TMDB in the background, then fills in their seasons and
- * episodes. TMDB movies and episodes downloaded onto the device get library items first, under
- * their show, so Watch lists them by name rather than by file. Lookups run one at a time and the
+ * episodes. TMDB movies and episodes downloaded onto the device or part watched get library items
+ * first, under their show, so Watch lists them by name and Continue watching can list them. Lookups run one at a time and the
  * catalog caches every answer, so a big first scan stays inside TMDB's rate limit. While TMDB can't be reached the library keeps the file names
  * and frames, and matching tries again after [retryMs] or the next change.
  */
@@ -52,7 +52,7 @@ class VideoMatcher(
     enum class Outcome { Done, NoCatalog, Unreachable, KeyRefused }
 
     fun follow(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
-        merge(library.unmatchedVideos().map { }, library.undescribedDownloadCount().map { }, wake).conflate().collect {
+        merge(library.unmatchedVideos().map { }, library.undescribedVideoCount().map { }, wake).conflate().collect {
             while (matchPending().also(::report).let { it == Outcome.Unreachable || it == Outcome.KeyRefused }) {
                 withTimeoutOrNull(retryMs) { wake.first() }
             }
@@ -87,7 +87,7 @@ class VideoMatcher(
         }
         fun stopped() = if (keyRefused) Outcome.KeyRefused else Outcome.Unreachable
         // An id TMDB doesn't know stays without an item; it is asked again on the next change.
-        for (id in library.undescribedDownloads()) {
+        for (id in library.undescribedVideos()) {
             if (!attempt({}) { describe(tmdb, id) }) return stopped()
         }
         for (item in library.videosToMatch(now() - RETRY_MISSES_MS)) {
@@ -108,7 +108,7 @@ class VideoMatcher(
     }
 
     /**
-     * Adds downloaded TMDB movie or episode [id] to the library. An episode comes under its show
+     * Adds TMDB movie or episode [id], downloaded or part watched, to the library. An episode comes under its show
      * and season, named "Episode 3" until the season pass below fills in its title and still.
      */
     private fun describe(tmdb: VideoCatalog, id: MediaId) {

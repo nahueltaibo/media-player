@@ -4,9 +4,30 @@
 
 Media Player plays what's in your folders and streams what isn't from torrents, without ever showing you a torrent. You browse artists, albums, movies, shows and books the way you would in a streaming app, press Play, and it finds a copy, streams it while it downloads, and keeps it for next time. It's free, open source, has no account, no ads and no tracking.
 
-<!-- demo-video -->
+[![Media Player on Windows](docs/screenshots/windows-watch.jpg)](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)
 
-<!-- screenshots -->
+▶ **[Watch the 4-minute showcase](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)** on Windows, an ultrawide monitor, an Android phone, a tablet and Android TV.
+
+## Screenshots
+
+| Phone | | |
+| --- | --- | --- |
+| <img src="docs/screenshots/phone-watch.jpg" width="260" alt="Watch on a phone"> | <img src="docs/screenshots/phone-music.jpg" width="260" alt="Now Playing on a phone"> | <img src="docs/screenshots/phone-listen.jpg" width="260" alt="An audiobook playing on a phone"> |
+
+| Tablet | |
+| --- | --- |
+| <img src="docs/screenshots/tablet-watch.jpg" alt="Watch on a tablet"> | <img src="docs/screenshots/tablet-listen.jpg" alt="An audiobook on a tablet"> |
+
+| Windows | |
+| --- | --- |
+| <img src="docs/screenshots/windows-music.jpg" alt="An album on Windows"> | <img src="docs/screenshots/windows-listen.jpg" alt="An audiobook on Windows"> |
+| <img src="docs/screenshots/windows-player.jpg" alt="A film full screen with subtitles"> | <img src="docs/screenshots/tv-movie.jpg" alt="A movie page on Android TV"> |
+
+On an ultrawide monitor, Fill crops the black bars so the film reaches both edges:
+
+![A film filling a 3440x1440 ultrawide screen](docs/screenshots/ultrawide-player.jpg)
+
+Everything shown is Creative Commons or public domain: [Blender open movies](https://studio.blender.org/films/), Nine Inch Nails' *Ghosts I–IV* (CC BY-NC-SA) and a [LibriVox](https://librivox.org) recording of *Alice's Adventures in Wonderland*.
 
 ## Why use it
 

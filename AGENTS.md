@@ -1,25 +1,18 @@
 # Agent notes
 
-## CI runs on homelab-p1
+## CI runners
 
-GitHub-hosted minutes on private repos cost money, so CI runs on our own runner on homelab-p1.
+CI runs on the owner's self-hosted Linux runner when the Actions variable `CI_RUNNER` names its label, and on GitHub-hosted runners otherwise. The Windows MSI job works the same way with `CI_WINDOWS_RUNNER`.
 
-- The repo opts in with the Actions variable `CI_RUNNER=homelab-ci`, which is already set.
-- Every job uses `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}`. Keep it that way in any new workflow or job.
-- The runner image has git, curl, jq, python3, unzip and Docker, but no `gh`. Install tools with setup actions, as [ci.yml](.github/workflows/ci.yml) does.
-- Once the homelab image with JDK 17, the Android SDK and NDK, Rust and cargo-ndk is deployed ([homelab#56](https://github.com/nahueltaibo/homelab/pull/56)), set `gh variable set CI_IMAGE_TOOLS --body true`. CI then skips those setup actions, uses the runner's cache volume, and compiles Rust through sccache. Keep the setup actions for the GitHub-hosted fallback.
-- If homelab-p1 is down and jobs queue, delete the variable to fall back to GitHub-hosted runners: `gh variable delete CI_RUNNER`.
-- Remove the variable before making the repo public.
-
-Runner setup and risks: [homelab bootstrap §13](https://github.com/nahueltaibo/homelab/blob/main/docs/bootstrap.md#13-ci-runners-for-private-repos).
+- Every job uses `runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}` (or `windows-latest` and `CI_WINDOWS_RUNNER`). Keep it that way in any new workflow or job: a pull request from a fork must never run on a self-hosted runner.
+- Jobs that run on `push` only, such as `release`, can use `vars.CI_RUNNER || 'ubuntu-latest'` directly.
+- The workflow token is read-only by default. A job that needs to write asks for it in its own `permissions` block, as `release` does.
+- The self-hosted image has git, curl, jq, python3, unzip and Docker, but no `gh`. Install tools with setup actions, as [ci.yml](.github/workflows/ci.yml) does. With `CI_IMAGE_TOOLS=true` the image also carries the JDK, Android SDK and NDK, Rust and cargo-ndk, and CI skips those setup actions. Keep the setup actions for GitHub-hosted runs.
+- If the self-hosted runner is down and jobs queue, delete the variable to fall back to GitHub-hosted runners: `gh variable delete CI_RUNNER`.
 
 ## Testing on a device
 
-Pick the first device that works, in this order:
-
-1. **Poco F1** (USB serial `d4c19ad5`, Wi-Fi adb `192.168.86.55:5555`). It's the preferred device, and you can drive it fully over adb.
-2. **Galaxy S20 FE** (`SM_G781W`, Wi-Fi adb `192.168.86.42:5555`). If it's reachable, ask the user to test there. Don't drive it yourself.
-3. **Emulator** (`Medium_Phone` AVD). Use it if the user can't test on the S20 FE at the time.
+Test on a real phone when one is available over adb; the project's notes say which devices to use and how to reach them. Drive only a device you've been told you may drive, and ask the user to test on any other. Otherwise use an emulator (`Medium_Phone` AVD).
 
 Don't skip screenshots on the emulator. The UI still needs checking.
 
@@ -27,7 +20,7 @@ Debug builds sign with [`androidApp/debug.keystore`](androidApp/debug.keystore),
 
 If `adb install -r` still fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` or `INSTALL_FAILED_VERSION_DOWNGRADE`, the phone holds a debug build from another key or a newer run. Uninstall `ca.taibo.mediaplayer.debug` and install yours. Never touch the release app, `ca.taibo.mediaplayer`.
 
-The Galaxy S5 runs SDK 23, below the app's `minSdk` 26, so it can't run the app.
+The app's `minSdk` is 26: devices on SDK 25 or older can't run it.
 
 ## Demo video in every PR
 

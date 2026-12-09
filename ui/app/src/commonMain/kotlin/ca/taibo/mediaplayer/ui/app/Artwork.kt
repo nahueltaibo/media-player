@@ -20,6 +20,7 @@ import androidx.compose.ui.layout.ContentScale
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.VideoItem
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import coil3.Uri
 import coil3.compose.AsyncImage
 
 /**
@@ -48,7 +49,7 @@ fun Artwork(
             Icon(placeholder, contentDescription = null, tint = c.muted)
         } else {
             AsyncImage(
-                shown, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                imageModel(shown), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                 onError = { attempt++ },
             )
         }
@@ -77,12 +78,55 @@ private val TMDB_SIZES = mapOf(
     "w342" to listOf("w342", "w500", "w780"),
 )
 
+/**
+ * What to hand Coil for [url]. A stored cover is a `file:` URI, and on Windows that reads
+ * `file:/C:/Users/...`: Coil's own parser takes the drive letter's colon for the end of a scheme
+ * ("file:/C"), finds no fetcher, and the cover never shows. So a `file:` URI goes in as a [Uri]
+ * built from its parts, whose path Coil turns into a native one; any other url goes in as it is.
+ */
+internal fun imageModel(url: String): Any = fileUri(url)?.let { Uri(scheme = "file", path = it) } ?: url
+
+/** [separator] given: the same, with that path separator, so a test can stand in for Windows. */
+internal fun imageModel(url: String, separator: String): Any =
+    fileUri(url)?.let { Uri(scheme = "file", path = it, separator = separator) } ?: url
+
+/**
+ * The decoded path of a `file:` URI, with any authority ("file:///x", "file://localhost/x") dropped,
+ * or null when [url] is not one. "file:/C:/a%20b.img" gives "/C:/a b.img".
+ */
+internal fun fileUri(url: String): String? {
+    if (!url.startsWith("file:", ignoreCase = true)) return null
+    var rest = url.substring(5)
+    if (rest.startsWith("//")) rest = rest.substring(2).let { r -> r.indexOf('/').let { if (it < 0) "" else r.substring(it) } }
+    rest = rest.substringBefore('?').substringBefore('#')
+    return percentDecode(rest).ifEmpty { null }
+}
+
+// %XX escapes as UTF-8 bytes; a stray '%' stays as it is.
+private fun percentDecode(s: String): String {
+    if ('%' !in s) return s
+    val out = mutableListOf<Byte>()
+    var i = 0
+    while (i < s.length) {
+        val hex = if (s[i] == '%' && i + 2 < s.length) s.substring(i + 1, i + 3).toIntOrNull(16) else null
+        if (hex != null) {
+            out += hex.toByte()
+            i += 3
+        } else {
+            val next = s.indexOf('%', i + 1).let { if (it < 0) s.length else it }
+            out += s.substring(i, next).encodeToByteArray().asList()
+            i = next
+        }
+    }
+    return out.toByteArray().decodeToString()
+}
+
 /** A video's 16:9 picture: TMDB's backdrop or episode still, else the frame grabbed from the file. */
 fun wideArtwork(item: CatalogItem): String? = (item as? VideoItem)?.backdropUrl ?: item.artworkUrl
 
 /** For [ca.taibo.mediaplayer.ui.design.MediaCard]: the cover when there is one, else the card's own placeholder. */
 fun artworkOrNull(url: String?): (@Composable () -> Unit)? =
-    url?.let { { AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) } }
+    url?.let { { AsyncImage(imageModel(it), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) } }
 
 fun formatTime(ms: Long?): String {
     if (ms == null || ms < 0) return "–:––"

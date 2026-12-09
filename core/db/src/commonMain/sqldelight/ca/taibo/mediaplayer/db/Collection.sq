@@ -70,6 +70,28 @@ orphanTracks:
 SELECT id FROM item WHERE kind IN ('track', 'movie', 'episode', 'book_part') AND id LIKE 'local:%'
     AND id NOT IN (SELECT track_id FROM scanned_file);
 
+-- TMDB movies and episodes are listed while a download of theirs is on the device: saved into a
+-- folder, or kept in the cache. Those whose download went; their sources stay, to stream again.
+orphanCatalogVideos:
+SELECT id FROM item WHERE kind IN ('movie', 'episode') AND (id LIKE 'tmdb:movie:%' OR id LIKE 'tmdb:episode:%')
+    AND id NOT IN (SELECT track_id FROM scanned_file)
+    AND id NOT IN (SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1);
+
+-- TMDB movies and episodes downloaded with no item yet, which the video matcher describes.
+undescribedDownloads:
+SELECT id FROM (
+    SELECT track_id AS id FROM scanned_file
+    UNION SELECT item_id AS id FROM source WHERE kind = 'cache' AND pinned = 1
+) WHERE (id LIKE 'tmdb:movie:%' OR id LIKE 'tmdb:episode:%') AND id NOT IN (SELECT id FROM item)
+ORDER BY id;
+
+-- Changes as downloads come and are described, to wake the matcher.
+undescribedDownloadCount:
+SELECT count(*) FROM (
+    SELECT track_id AS id FROM scanned_file
+    UNION SELECT item_id AS id FROM source WHERE kind = 'cache' AND pinned = 1
+) WHERE (id LIKE 'tmdb:movie:%' OR id LIKE 'tmdb:episode:%') AND id NOT IN (SELECT id FROM item);
+
 -- Local books left with no parts. Books found elsewhere have no parts here and stay.
 emptyBooks:
 SELECT id FROM item WHERE kind = 'book' AND id LIKE 'local:%'
@@ -175,14 +197,15 @@ SELECT collection FROM kept WHERE collection IN ?;
 keptBooks:
 SELECT item.* FROM item WHERE item.kind = 'book' AND item.id IN (SELECT collection FROM kept);
 
--- Seasons with no episode of that show and season number, and shows with no episodes.
+-- Seasons with no episode of that show and season number, and shows with no episodes. TMDB's go
+-- too: they are listed only for their downloaded episodes.
 emptySeasons:
-SELECT s.id FROM item s WHERE s.kind = 'season' AND s.id LIKE 'local:%' AND NOT EXISTS (
+SELECT s.id FROM item s WHERE s.kind = 'season' AND (s.id LIKE 'local:%' OR s.id LIKE 'tmdb:%') AND NOT EXISTS (
     SELECT 1 FROM item e WHERE e.kind = 'episode' AND e.parent_id = s.parent_id AND e.season_number = s.number
 );
 
 emptyShows:
-SELECT id FROM item WHERE kind = 'show' AND id LIKE 'local:%'
+SELECT id FROM item WHERE kind = 'show' AND (id LIKE 'local:%' OR id LIKE 'tmdb:%')
     AND id NOT IN (SELECT parent_id FROM item WHERE kind = 'episode' AND parent_id IS NOT NULL);
 
 -- The added folder a scanned file came from.

@@ -380,13 +380,13 @@ internal fun fractionOf(saved: PlaybackProgress?, itemDurationMs: Long?): Float?
     return (saved.positionMs.toFloat() / duration).coerceIn(0f, 1f)
 }
 
-// "S1:E3 · 12 min left" for a part-watched episode, the year for a movie.
+// "S1:E3 · Lord Snow · 12 min left" for a part-watched episode; a movie's year is in its title already.
 private fun cardLine(item: CatalogItem, saved: PlaybackProgress?): String? {
     val left = saved?.takeIf { !it.played && it.positionMs > 0 }
         ?.let { timeLeft(it.positionMs, it.durationMs ?: (item as? Playable)?.durationMs) }
     return when (item) {
-        is Episode -> listOfNotNull(item.code(), left ?: item.title).joinToString(" · ")
-        is Movie -> left ?: item.year?.toString()
+        is Episode -> listOfNotNull(item.code(), item.title, left).joinToString(" · ")
+        is Movie -> left
         else -> null
     }
 }

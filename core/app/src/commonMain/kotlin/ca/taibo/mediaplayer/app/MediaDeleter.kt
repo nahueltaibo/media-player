@@ -152,7 +152,8 @@ class MediaDeleter(
                     log("Couldn't delete ${file.uri}: ${it.message}")
                 }
         }
-        if (deleted + recycled > 0) library.pruneOrphans()
+        // A TMDB movie or episode is listed only while downloaded, so a removed download prunes too.
+        if (deleted + recycled > 0 || plan.downloads.isNotEmpty()) library.pruneOrphans()
         log("Deleted ${deleted + recycled} files ($recycled recycled), ${plan.downloads.size} downloads, $torrents torrents; ${failed.size} failed")
         return DeleteResult(deleted, recycled, plan.downloads.size, torrents, failed)
     }

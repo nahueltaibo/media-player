@@ -7,6 +7,7 @@ import ca.taibo.mediaplayer.db.StoredTorrent
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.library.DesktopUserFiles
 import ca.taibo.mediaplayer.model.Album
+import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
@@ -99,6 +100,20 @@ class DownloadFoldersTest {
         advanceUntilIdle()
 
         assertTrue(watch.resolve("The Matrix (1999) 1080p/The.Matrix.1999.mkv").isFile)
+    }
+
+    @Test
+    fun a_kept_episode_from_the_cache_is_saved_under_its_shows_name() = runTest {
+        val watch = folder("Shows", FolderKind.Watch)
+        val episode = TmdbIds.episode(1399, 1, 3)
+        library.upsert(Episode(episode, "Lord Snow", TmdbIds.show(1399), 1, 3, showTitle = "Game of Thrones"), 0L)
+        library.setKept(OfflineKey.item(episode), true, 0L)
+        val cached = engineFile("tmdb_episode_1399_1_3.mkv")
+        library.addSource(episode, StoredSource(MediaSource.CachedFile(cached.path), cached.length(), pinned = true, 0L))
+
+        downloads().moveCached()
+
+        assertTrue(watch.resolve("Game of Thrones/Season 1/Game of Thrones - S01E03 - Lord Snow.mkv").isFile)
     }
 
     @Test

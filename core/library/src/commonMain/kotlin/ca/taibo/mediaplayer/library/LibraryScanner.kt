@@ -60,6 +60,8 @@ class LibraryScanner(
         val gone: Set<String>,
         /** For a listen folder, the books to read again. [changed] is then empty. */
         val books: List<BookGroup> = emptyList(),
+        /** Saved downloads to give back to their catalog items. */
+        val reclaimed: List<Pair<AudioFile, MediaId>> = emptyList(),
     )
 
     private sealed interface Entry {
@@ -75,6 +77,7 @@ class LibraryScanner(
         var removed = 0
         var failed = 0
         var unreachable = 0
+        val saved = library.savedDownloads()
         val work = library.folderList().map { (folder, kind) ->
             val known = library.scannedFiles(folder).associateBy { it.uri }
             // A folder gives only its kind's files: those that stop matching are forgotten as gone.
@@ -88,15 +91,21 @@ class LibraryScanner(
                 }
             val gone = known.keys - found.map { it.uri }.toSet()
             // A download the app saved here belongs to its catalog item: the scan only notices it gone.
-            val own = found.filter { file -> known[file.uri]?.trackId?.let(::isSavedDownload) != true }
+            // One an earlier scan read as the user's own, as when it ran while the file was being
+            // saved, goes back to its item, and the item that scan made is pruned.
+            val owners = found.associate { file -> file.uri to downloadOwner(file, known[file.uri], saved) }
+            val own = found.filter { owners[it.uri] == null }
+            val reclaimed = found.mapNotNull { file ->
+                owners[file.uri]?.takeIf { it != known[file.uri]?.trackId }?.let { file to it }
+            }
             val changed = own.filter { file ->
                 val seen = known[file.uri]
                 seen == null || seen.sizeBytes != file.sizeBytes || seen.modifiedAtMs != file.modifiedAtMs
             }
             if (kind == FolderKind.Listen) {
-                FolderWork(folder, own, emptyList(), gone, booksToRead(folder, own, changed.map { it.uri }.toSet(), known))
+                FolderWork(folder, own, emptyList(), gone, booksToRead(folder, own, changed.map { it.uri }.toSet(), known), reclaimed)
             } else {
-                FolderWork(folder, own, changed, gone)
+                FolderWork(folder, own, changed, gone, reclaimed = reclaimed)
             }
         }
         val toRead = work.sumOf { w -> w.changed.size + w.books.sumOf { it.files.size } }
@@ -105,7 +114,10 @@ class LibraryScanner(
         val albumArt = mutableMapOf<MediaId, String?>()
         val posters = mutableMapOf<MediaId, String?>()
         for (w in work) {
-            library.batch { w.gone.forEach(library::forgetScannedFile) }
+            library.batch {
+                w.gone.forEach(library::forgetScannedFile)
+                for ((file, owner) in w.reclaimed) reclaim(w.folder, file, owner)
+            }
             removed += w.gone.size
             // Writes go in chunks, so the library updates on screen while a big first scan runs.
             for (chunk in w.changed.chunked(CHUNK)) {
@@ -246,8 +258,26 @@ class LibraryScanner(
         return Entry.Video(file, info, frameFor(key(file.uri), file, info))
     }
 
+    /**
+     * The catalog item [file] was saved for as a download, or null for the user's own file: as
+     * [seen] by a scan before, as the library links it, or by the name the cache gave it.
+     */
+    private fun downloadOwner(file: AudioFile, seen: ScannedFile?, saved: Map<String, MediaId>): MediaId? =
+        seen?.trackId?.takeIf(::isSavedDownload) ?: saved[file.uri] ?: if (file.isVideo) cachedVideoName(file.name) else null
+
+    private fun reclaim(folder: String, file: AudioFile, owner: MediaId) {
+        library.saveScannedFile(folder, ScannedFile(file.uri, file.sizeBytes, file.modifiedAtMs, owner))
+        val source = MediaSource.UserFile(file.uri)
+        if (library.sources(owner).none { it.source == source }) {
+            library.addSource(owner, StoredSource(source, file.sizeBytes, pinned = false, now()))
+        }
+        log("Gave ${file.name} back to $owner")
+    }
+
     private fun saveVideo(folder: String, entry: Entry.Video, posters: MutableMap<MediaId, String?>) {
         val file = entry.file
+        // Saved as a download while the scan read it: it is the catalog item's, not a new movie.
+        library.savedDownloadOf(file.uri)?.let { return reclaim(folder, file, it) }
         val info = entry.info
         val name = parseVideoName((file.folders + file.name).joinToString("/"))
         // A letterboxed 1920x800 film is still 1080p, so a landscape width counts too.
@@ -344,6 +374,17 @@ class LibraryScanner(
 
         /** A scanned file's track id when the file was skipped: no item has it, so nothing treats it as one. */
         private const val SKIPPED_PREFIX = "skipped:"
+
+        /**
+         * The TMDB movie or episode a video file is for when it still has the name the cache gave
+         * it, as "tmdb_episode_1399_1_3.mkv", or that name with a copy number, as "... (2).mkv".
+         */
+        fun cachedVideoName(name: String): MediaId? {
+            val m = CACHED_VIDEO.matchEntire(name) ?: return null
+            return MediaId("tmdb:" + m.groupValues[1].replace('_', ':'))
+        }
+
+        private val CACHED_VIDEO = Regex("tmdb_(movie_\\d+|episode_\\d+_\\d+_\\d+)(?: \\(\\d+\\))?\\.[A-Za-z0-9]{1,5}")
 
         /** Whether a scanned file is a download saved for a catalog item, rather than one the scan read. */
         internal fun isSavedDownload(id: MediaId) = !id.value.startsWith("local:") && !id.value.startsWith(SKIPPED_PREFIX)

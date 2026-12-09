@@ -4,10 +4,12 @@ import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.OfflineKey
 import ca.taibo.mediaplayer.db.ScannedFile
 import ca.taibo.mediaplayer.db.StoredSource
+import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.UserFiles
 import ca.taibo.mediaplayer.library.safeFileName
 import ca.taibo.mediaplayer.model.Album
 import ca.taibo.mediaplayer.model.BookPart
+import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.Episode
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
@@ -63,6 +65,12 @@ class DownloadFolders(
         val folder = library.folderList().filter { it.kind == kind }.firstOrNull { userFiles.canDelete(it.uri) }?.uri ?: return null
         val original = file.substringAfterLast('/').substringAfterLast('\\')
         val ext = original.substringAfterLast('.', "").takeIf { it.length in 1..5 && it != original }?.let { ".$it" } ?: ""
+        // A file from the cache is named by its id, so it takes the show's or movie's name instead.
+        val video: CatalogItem? = (item as? Episode) ?: (item as? Movie)
+        if (video != null && LibraryScanner.cachedVideoName(original) != null) {
+            val dirs = if (video is Episode) listOfNotNull(video.showTitle, "Season ${video.seasonNumber}") else emptyList()
+            return DownloadTarget(folder, dirs.map { safeFileName(it) }, safeFileName(readableName(video)) + ext)
+        }
         return when (item) {
             is Track -> {
                 val album = item.albumId?.let { library.item(it) as? Album }
@@ -141,10 +149,22 @@ class DownloadFolders(
         library.batch {
             library.saveScannedFile(target.folder, ScannedFile(written.uri, written.sizeBytes, written.modifiedAtMs, id))
             library.addSource(id, StoredSource(MediaSource.UserFile(written.uri), written.sizeBytes, pinned = false, now()))
+            // A scan that ran during the copy may have read the file as a new movie of its own.
+            library.pruneOrphans()
         }
         log("Saved $id into ${(target.dirs + target.name).joinToString("/")} in ${(now() - started) / 1000} s")
         saved(id)
         true
+    }
+
+    // "Show - S01E03 - Title" or "Movie (1999)", as media servers name them.
+    private fun readableName(item: CatalogItem): String = when (item) {
+        is Episode -> {
+            val code = "S" + item.seasonNumber.toString().padStart(2, '0') + "E" + item.episodeNumber.toString().padStart(2, '0')
+            listOfNotNull(item.showTitle, code, item.title.takeUnless { it == "Episode ${item.episodeNumber}" }).joinToString(" - ")
+        }
+        is Movie -> item.year?.let { "${item.title} ($it)" } ?: item.title
+        else -> item.title
     }
 
     /** Kept on its own, or in a kept album, book or playlist. */

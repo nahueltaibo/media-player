@@ -2,11 +2,11 @@
 
 **One app for your music, movies, shows and audiobooks, on Android, Android TV and Windows.**
 
-Media Player plays what's in your folders and streams what isn't from torrents, without ever showing you a torrent. You browse artists, albums, movies, shows and books the way you would in a streaming app, press Play, and it finds a copy, streams it while it downloads, and keeps it for next time. It's free, open source, has no account, no ads and no tracking.
+Media Player is about what you watch, listen to and read, not how it gets to you. Browse artists, albums, movies, shows and books the way you would in a streaming app and press Play. If it's in your folders, it plays from there; if not, the app fetches it over torrents and plays it while it arrives, then keeps it for next time. Torrents are just the delivery. It's free, open source, has no account, no ads and no tracking.
 
 [![Media Player on Windows](docs/screenshots/windows-watch.jpg)](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)
 
-▶ **[Watch the 4-minute showcase](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)** on Windows, an ultrawide monitor, an Android phone, a tablet and Android TV.
+▶ **[Watch the 90-second showcase](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)** on Windows, an ultrawide monitor, an Android phone, a tablet and Android TV.
 
 ## Screenshots
 
@@ -27,13 +27,11 @@ On an ultrawide monitor, Fill crops the black bars so the film reaches both edge
 
 ![A film filling a 3440x1440 ultrawide screen](docs/screenshots/ultrawide-player.jpg)
 
-Everything shown is Creative Commons or public domain: [Blender open movies](https://studio.blender.org/films/), Nine Inch Nails' *Ghosts I–IV* (CC BY-NC-SA) and a [LibriVox](https://librivox.org) recording of *Alice's Adventures in Wonderland*.
-
 ## Why use it
 
 - **Everything in one place.** Music, video and audiobooks each get a home built for them, instead of three apps that each half-handle the other two.
 - **It looks like a streaming service, but it's yours.** Covers, posters, plots, seasons and chapters, on top of the files you already have.
-- **Streaming without the hassle.** Search an album, a movie or a book and press Play. The app picks a source, starts playing within seconds, and moves on if one stalls. You never handle magnet links or pick files out of a torrent.
+- **The content comes first.** Search an album, a movie or a book and press Play. The app finds a source, starts playing while it downloads, and moves on if one stalls. Torrents are only the transport: no magnet links, no picking files out of a torrent.
 - **Works offline.** What you've played stays in a cache, and Keep offline downloads a whole album, playlist, season or book before a trip.
 - **Fits every screen.** Phone tabs, a tablet navigation rail, a desktop sidebar that fills an ultrawide monitor, and a remote-friendly layout for the TV.
 - **Private by default.** No sign-up, no analytics. Torrent traffic can go through a SOCKS5 proxy or a WireGuard tunnel with a kill switch.

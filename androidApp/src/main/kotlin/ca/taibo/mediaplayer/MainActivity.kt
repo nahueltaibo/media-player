@@ -1,12 +1,14 @@
 package ca.taibo.mediaplayer
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -132,7 +134,10 @@ class MainActivity : ComponentActivity() {
     private suspend fun pickFolder(): String? {
         val request = CompletableDeferred<String?>()
         folderRequest = request
-        folderPicker.launch(null)
+        if (!openPicker { folderPicker.launch(null) }) {
+            folderRequest = null
+            return null
+        }
         return request.await()
     }
 
@@ -154,15 +159,30 @@ class MainActivity : ComponentActivity() {
         // The picker wants a document to open on; the folder's own document is that.
         val tree = Uri.parse(folder)
         val start = runCatching { DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)) }.getOrDefault(tree)
-        grantPicker.launch(start)
+        if (!openPicker { grantPicker.launch(start) }) {
+            grantRequest = null
+            return false
+        }
         return request.await()
     }
 
     private suspend fun pickTextFile(): String? {
         val request = CompletableDeferred<String?>()
         fileRequest = request
-        filePicker.launch(arrayOf("*/*"))
+        if (!openPicker { filePicker.launch(arrayOf("*/*")) }) {
+            fileRequest = null
+            return null
+        }
         return request.await()
+    }
+
+    // Many Android TVs ship without the system's file and folder picker; there, say so instead of closing.
+    private fun openPicker(launch: () -> Unit): Boolean = try {
+        launch()
+        true
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(this, "This device has no file picker, so folders and files can't be added here.", Toast.LENGTH_LONG).show()
+        false
     }
 
     // Small text files only, such as a WireGuard configuration.

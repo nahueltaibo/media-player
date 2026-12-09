@@ -38,7 +38,7 @@ python synth.py OUT --model kokoro.onnx --voices voices.bin   # a synthetic film
 
 ## Test set
 
-The test ran on homelab-p1 (i7-10750H). It used 7 films in 4 audio languages:
+The test ran on a 6-core laptop CPU. It used 7 films in 4 audio languages:
 
 * **Tears of Steel**: Blender, English. 22 official subtitles are the ground truth.
 * **Night of the Living Dead**, **Charade**, and **His Girl Friday** (29.97 fps): English.
@@ -135,4 +135,4 @@ after 10 minutes. ×1.0427 is obvious within a minute or two of dialogue.
 * `evaluate.py`: the benchmark harness, covering known shifts, other-movie negatives and partial audio.
 * `synth.py`: a synthetic film generator with exact truth.
 
-The dataset (3.9 GB) and the raw logs stay on homelab-p1 under `~/workspace/subsync`. They are not in git.
+The dataset (3.9 GB) and the raw logs stay on the machine that ran it. They are not in git.

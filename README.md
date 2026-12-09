@@ -88,7 +88,7 @@ Releases are signed with the key in the `SIGNING_KEYSTORE_BASE64` and `SIGNING_P
 
 ## Licenses
 
-The app is private. It bundles FFmpeg (LGPL-2.1-or-later) for video audio, and the Windows installer bundles libmpv, which is under the GPL; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.
+The app is licensed under the GNU General Public License v3.0; see [`LICENSE`](LICENSE). It bundles FFmpeg (LGPL-2.1-or-later) for video audio, and the Windows installer bundles libmpv, which is under the GPL; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The engine crates under `engine/` keep their MIT OR Apache-2.0 licence (`engine/LICENSE-*`), and their third-party notices are in `engine/THIRD_PARTY_NOTICES.md`.
 
 ## Tabs
 

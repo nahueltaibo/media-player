@@ -373,12 +373,15 @@ SELECT * FROM item WHERE id IN (
 )
 ORDER BY number;
 
+-- A show's episodes on the device: a TMDB episode in the library only while part watched streams, so it isn't one.
 episodesOf:
 SELECT * FROM item WHERE kind = 'episode' AND season_number = :season AND parent_id IN (SELECT show_id FROM show_group WHERE group_id = (SELECT group_id FROM show_group WHERE show_id = :show))
+    AND (id NOT LIKE 'tmdb:%' OR id IN (SELECT track_id FROM scanned_file UNION SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1))
 ORDER BY number, sort_title;
 
 showEpisodes:
 SELECT * FROM item WHERE kind = 'episode' AND parent_id IN (SELECT show_id FROM show_group WHERE group_id = (SELECT group_id FROM show_group WHERE show_id = :show))
+    AND (id NOT LIKE 'tmdb:%' OR id IN (SELECT track_id FROM scanned_file UNION SELECT item_id FROM source WHERE kind = 'cache' AND pinned = 1))
 ORDER BY season_number, number, sort_title;
 
 -- Movies not watched, and shows with an episode not watched.

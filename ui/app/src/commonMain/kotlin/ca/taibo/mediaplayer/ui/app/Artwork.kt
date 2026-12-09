@@ -1,7 +1,7 @@
 package ca.taibo.mediaplayer.ui.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
@@ -25,6 +25,7 @@ import coil3.compose.AsyncImage
 /**
  * A cover from the artwork store, filling its box, over a quiet [placeholder]. [fallback] shows
  * when [url] is missing or doesn't load, as a video's own frame does for a TMDB poster offline.
+ * A TMDB image is asked for at a size that fills the box sharply, as a hero on a big screen needs.
  */
 @Composable
 fun Artwork(
@@ -36,19 +37,45 @@ fun Artwork(
 ) {
     val c = AppTheme.colors
     val clipped = if (shape != null) modifier.clip(shape) else modifier
-    var failed by remember(url) { mutableStateOf(false) }
-    val shown = if (failed) fallback else url ?: fallback
-    Box(clipped.background(c.surface2), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(clipped.background(c.surface2), contentAlignment = Alignment.Center) {
+        val widthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else null
+        val sized = url?.let { u -> widthPx?.let { tmdbSized(u, it) } }
+        // The sharper copy first; if it doesn't load, the stored one, then the fallback.
+        val tries = remember(url, sized, fallback) { listOfNotNull(sized, url, fallback).distinct() }
+        var attempt by remember(tries) { mutableStateOf(0) }
+        val shown = tries.getOrNull(attempt)
         if (shown == null) {
             Icon(placeholder, contentDescription = null, tint = c.muted)
         } else {
             AsyncImage(
                 shown, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                onError = { if (shown == url) failed = true },
+                onError = { attempt++ },
             )
         }
     }
 }
+
+/**
+ * [url] at the smallest TMDB size at least [widthPx] wide, among those TMDB serves for the kind of
+ * image the stored size names: backdrops are stored at w780, stills at w300 and posters at w342.
+ * Never smaller than stored; other urls come back unchanged.
+ */
+internal fun tmdbSized(url: String, widthPx: Int): String {
+    val m = TMDB_IMAGE.matchEntire(url) ?: return url
+    val stored = m.groupValues[2]
+    val sizes = TMDB_SIZES[stored] ?: return url
+    val pick = sizes.firstOrNull { it.removePrefix("w").toInt() >= widthPx } ?: "original"
+    return if (pick == stored) url else m.groupValues[1] + pick + "/" + m.groupValues[3]
+}
+
+private val TMDB_IMAGE = Regex("(https://image\\.tmdb\\.org/t/p/)(w\\d+)/([^/]+)")
+
+// TMDB's sizes for each kind of image, from its configuration, from the size this app stores up.
+private val TMDB_SIZES = mapOf(
+    "w780" to listOf("w780", "w1280"),
+    "w300" to listOf("w300"),
+    "w342" to listOf("w342", "w500", "w780"),
+)
 
 /** A video's 16:9 picture: TMDB's backdrop or episode still, else the frame grabbed from the file. */
 fun wideArtwork(item: CatalogItem): String? = (item as? VideoItem)?.backdropUrl ?: item.artworkUrl

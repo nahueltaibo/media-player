@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -232,8 +233,10 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
     // A phone gets a 16:9 frame; a big screen a cinema-wide banner, as Netflix and Prime Video do,
     // so the shelves still show below it.
     val height = if (wide) (maxWidth * 0.42f).coerceAtMost(HERO_MAX_HEIGHT) else maxWidth * 9f / 16f
-    Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(if (wide) 16.dp else 12.dp))) {
-        Artwork(wideArtwork(item), Modifier.fillMaxSize(), fallback = item.artworkUrl)
+    // The frame grows past its height when the text needs it, as a narrow wide-class window's does,
+    // so the buttons are never cut off; the picture fills whatever the frame comes to.
+    Box(Modifier.fillMaxWidth().heightIn(min = height).clip(RoundedCornerShape(if (wide) 16.dp else 12.dp))) {
+        Artwork(wideArtwork(item), Modifier.matchParentSize(), fallback = item.artworkUrl)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
         if (wide) {
             // Darkens the left side, where the title and synopsis sit.
@@ -244,7 +247,7 @@ private fun Hero(item: CatalogItem, progress: Map<MediaId, PlaybackProgress>, se
             )
         }
         Column(
-            Modifier.align(Alignment.BottomStart).padding(if (wide) Space.xxl else Space.l).widthIn(max = 560.dp),
+            Modifier.align(Alignment.BottomStart).padding(if (wide) Space.xxl else Space.l).padding(top = Space.xl).widthIn(max = 560.dp),
         ) {
             Text(
                 heroTitle(item), style = if (wide) AppTheme.type.display else AppTheme.type.section, color = Color.White,

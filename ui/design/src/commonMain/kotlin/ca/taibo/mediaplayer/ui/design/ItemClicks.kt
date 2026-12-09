@@ -7,6 +7,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
@@ -26,7 +31,7 @@ enum class SelectGesture { Toggle, Range }
  *
  * With [onSelect], items can be selected as in a file manager: a long press, Ctrl+click or
  * Shift+click picks, and while [selecting] a plain tap picks too. Without it a long press opens
- * the menu.
+ * the menu. With a remote or keyboard, the menu key opens the menu.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,6 +65,11 @@ fun Modifier.itemClicks(
                 }
             }
         }
+    }.onKeyEvent {
+        // A TV remote's or keyboard's menu key opens the menu.
+        if (it.key != Key.Menu || it.type != KeyEventType.KeyUp) return@onKeyEvent it.key == Key.Menu
+        menu(null)
+        true
     }.combinedClickable(
         onClick = {
             val gesture = held.gesture

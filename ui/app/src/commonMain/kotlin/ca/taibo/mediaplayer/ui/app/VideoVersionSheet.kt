@@ -33,6 +33,7 @@ import ca.taibo.mediaplayer.video.VideoAvailability
 import ca.taibo.mediaplayer.video.VideoResolver
 import ca.taibo.mediaplayer.streaming.VideoTarget
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -108,7 +109,7 @@ internal fun VideoVersionSheet(
                 }
             }
             message?.let { Text(it, style = AppTheme.type.body, color = c.accentInk) }
-            OutlinedButton(onClick = {
+            OutlinedButton(modifier = Modifier.focusRing(), onClick = {
                 run(RETRY) { if (resolver.retry(target) == VideoAvailability.NotFound) "Still nothing fits this video." else null }
             }, enabled = busy == null) {
                 if (busy == RETRY) {

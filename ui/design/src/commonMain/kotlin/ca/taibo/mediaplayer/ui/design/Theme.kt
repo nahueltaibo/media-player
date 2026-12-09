@@ -1,6 +1,8 @@
 package ca.taibo.mediaplayer.ui.design
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -163,6 +165,13 @@ fun AppTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -> Unit
         labelMedium = type.caption,
     )
     CompositionLocalProvider(LocalColors provides colors, LocalType provides type) {
-        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = typography) {
+            // After MaterialTheme, which sets its own plain ripple.
+            CompositionLocalProvider(
+                LocalIndication provides FocusRingIndication(colors.accent),
+                LocalRippleConfiguration provides StrongFocusRipple,
+                content = content,
+            )
+        }
     }
 }

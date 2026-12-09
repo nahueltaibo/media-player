@@ -44,6 +44,7 @@ import ca.taibo.mediaplayer.music.DiscoveryStats
 import ca.taibo.mediaplayer.music.DiscoveryTotal
 import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.ui.design.AppTheme
+import ca.taibo.mediaplayer.ui.design.focusRing
 import ca.taibo.mediaplayer.ui.design.Space
 import ca.taibo.mediaplayer.ui.design.textEntry
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,7 @@ fun DiagnosticsPage(services: AppServices, navigator: Navigator, padding: Paddin
                     modifier = Modifier.fillMaxWidth().textEntry(),
                 )
                 Button(
+                    modifier = Modifier.focusRing(),
                     enabled = link.isNotBlank() && !opening,
                     onClick = {
                         opening = true

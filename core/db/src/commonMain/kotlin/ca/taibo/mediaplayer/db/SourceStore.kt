@@ -19,6 +19,12 @@ interface SourceStore {
 
     fun removeSource(id: MediaId, source: MediaSource)
 
+    /** The catalog item [uri], a file in one of the user's folders, was saved for as a download; null for the user's own file. */
+    fun savedDownloadOf(uri: String): MediaId?
+
+    /** [savedDownloadOf] for every saved download at once, by uri. */
+    fun savedDownloads(): Map<String, MediaId>
+
     /** Every item that streams from the torrent [infoHash]. */
     fun itemsWithTorrent(infoHash: String): List<MediaId>
 
@@ -56,6 +62,13 @@ internal class SqlSources(rows: LibraryRows) : SqlStore(rows), SourceStore {
         val (kind, location) = source.columns()
         playback.removeSource(id.value, kind, location)
     }
+
+    override fun savedDownloadOf(uri: String): MediaId? =
+        playback.savedDownloadOf(uri).executeAsOneOrNull()?.let(::MediaId)
+
+    // Oldest last, so each uri keeps its first item, as savedDownloadOf picks.
+    override fun savedDownloads(): Map<String, MediaId> =
+        playback.savedDownloads().executeAsList().associate { it.location to MediaId(it.item_id) }
 
     override fun itemsWithTorrent(infoHash: String): List<MediaId> =
         playback.itemsWithSource("torrent", infoHash).executeAsList().map { MediaId(it) }

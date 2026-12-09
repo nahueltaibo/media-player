@@ -1,6 +1,9 @@
 package ca.taibo.mediaplayer.video
 
 import ca.taibo.mediaplayer.streaming.SecretStore
+import ca.taibo.mediaplayer.streaming.TmdbIds
+import ca.taibo.mediaplayer.db.ScannedFile
+import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.CastMember
 import ca.taibo.mediaplayer.engine.CatalogException
@@ -16,7 +19,9 @@ import ca.taibo.mediaplayer.engine.VideoCatalog
 import ca.taibo.mediaplayer.engine.VideoHit
 import ca.taibo.mediaplayer.engine.VideoKind
 import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
@@ -128,6 +133,78 @@ class VideoMatcherTest {
         tmdb.asked.clear()
         matcher.matchPending()
         assertTrue(tmdb.asked.isEmpty())
+    }
+
+    @Test
+    fun aDownloadedEpisodeIsListedUnderItsShowWithItsTitleAndStill() = runBlocking {
+        val id = TmdbIds.episode(57243, 1, 2)
+        val uri = "/videos/tmdb_episode_57243_1_2.mkv"
+        library.addFolder("/videos", FolderKind.Watch, 1) { _, _ -> false }
+        library.saveScannedFile("/videos", ScannedFile(uri, 100, 1, id))
+        library.addSource(id, StoredSource(MediaSource.UserFile(uri), 100, pinned = false, 1))
+        library.addSource(id, StoredSource(MediaSource.TorrentFile("abc", 0), 100, pinned = false, 1))
+        assertEquals(listOf(id), library.undescribedDownloads())
+
+        assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
+
+        val show = library.shows().first().single()
+        assertEquals(TmdbIds.show(57243), show.id)
+        assertEquals("Doctor Who", show.title)
+        assertEquals("https://p/57243.jpg", show.posterUrl)
+        assertEquals("https://b/57243.jpg", show.backdropUrl)
+        assertEquals(listOf(show.id), library.recentlyAddedVideos().first().map { it.id })
+        assertEquals(listOf(1), library.seasonsOf(show.id).first().map { it.number })
+        val episode = library.episodesOf(show.id).first().single()
+        assertEquals(id, episode.id)
+        assertEquals("Episode 2 of 57243", episode.title)
+        assertEquals(1 to 2, episode.seasonNumber to episode.episodeNumber)
+        assertEquals("Doctor Who", episode.showTitle)
+        assertEquals("https://s/2.jpg", episode.backdropUrl)
+        assertEquals("https://b/57243.jpg", episode.artworkUrl)
+        assertTrue(library.undescribedDownloads().isEmpty())
+        tmdb.asked.clear()
+        matcher.matchPending()
+        assertTrue(tmdb.asked.isEmpty())
+
+        // Once the file goes, so does what listed it; the torrent stays, to stream it again.
+        library.forgetScannedFile(uri)
+        library.pruneOrphans()
+        assertNull(library.item(id))
+        assertTrue(library.shows().first().isEmpty())
+        assertNull(library.item(TmdbIds.season(57243, 1)))
+        assertEquals(listOf<MediaSource>(MediaSource.TorrentFile("abc", 0)), library.sources(id).map { it.source })
+    }
+
+    @Test
+    fun aMovieKeptInTheCacheIsListedByItsTmdbName() = runBlocking {
+        val id = TmdbIds.movie(603)
+        val cached = MediaSource.CachedFile("/cache/tmdb_movie_603.mkv")
+        // A cached file the user didn't ask to keep may be evicted any time, so it isn't listed.
+        library.addSource(id, StoredSource(cached, 100, pinned = false, 1))
+        assertTrue(library.undescribedDownloads().isEmpty())
+        library.addSource(id, StoredSource(cached, 100, pinned = true, 1))
+
+        matcher.matchPending()
+
+        val movie = library.movies().first().single()
+        assertEquals(id, movie.id)
+        assertEquals("The Matrix" to 1999, movie.title to movie.year)
+        assertEquals("https://b/603.jpg", movie.backdropUrl)
+        library.removeSource(id, cached)
+        library.pruneOrphans()
+        assertTrue(library.movies().first().isEmpty())
+    }
+
+    @Test
+    fun aDownloadTmdbCantDescribeYetIsTriedAgainLater() = runBlocking {
+        val id = TmdbIds.movie(603)
+        library.addSource(id, StoredSource(MediaSource.CachedFile("/cache/m.mkv"), 100, pinned = true, 1))
+        tmdb.down = true
+        assertEquals(VideoMatcher.Outcome.Unreachable, matcher.matchPending())
+        assertNull(library.item(id))
+        tmdb.down = false
+        matcher.matchPending()
+        assertEquals("The Matrix", library.item(id)?.title)
     }
 
     @Test

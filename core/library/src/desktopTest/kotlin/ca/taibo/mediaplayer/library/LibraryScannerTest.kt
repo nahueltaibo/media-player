@@ -215,6 +215,70 @@ class LibraryScannerTest {
     }
 
     @Test
+    fun aSavedEpisodeAnEarlierScanReadAsAMovieGoesBackToItsEpisode() = runTest {
+        addFolder("/videos", FolderKind.Watch)
+        val uri = "/videos/Pilot.mkv"
+        addVideo(uri)
+        // A scan ran while the download was being copied in, and read it as the user's own movie.
+        videoScanner.scan()
+        assertEquals(listOf("Pilot"), library.movies().first().map { it.title })
+        val episode = MediaId("tmdb:episode:1399:1:3")
+        library.addSource(episode, StoredSource(MediaSource.UserFile(uri), 100, pinned = false, 0L))
+
+        videoScanner.scan()
+
+        assertTrue(library.movies().first().isEmpty())
+        assertEquals(listOf<MediaSource>(MediaSource.UserFile(uri)), library.sources(episode).map { it.source })
+        assertEquals("/videos", library.folderOf(uri))
+    }
+
+    @Test
+    fun aVideoNamedAsTheCacheNamesDownloadsBelongsToItsTmdbItem() = runTest {
+        addFolder("/videos", FolderKind.Watch)
+        addVideo("/videos/tmdb_episode_171802_1_1 (3).mkv")
+        addVideo("/videos/tmdb_movie_603.mp4")
+
+        videoScanner.scan()
+
+        assertTrue(library.movies().first().isEmpty())
+        assertTrue(library.shows().first().isEmpty())
+        assertEquals(1, library.sources(MediaId("tmdb:episode:171802:1:1")).size)
+        assertEquals(1, library.sources(MediaId("tmdb:movie:603")).size)
+        assertEquals(0, frames)
+    }
+
+    @Test
+    fun aScanThatReadsAFileWhileItIsSavedLeavesItToItsItem() = runTest {
+        addFolder("/videos", FolderKind.Watch)
+        val uri = "/videos/Some.Show.S01E03.mkv"
+        addVideo(uri)
+        val episode = MediaId("tmdb:episode:1399:1:3")
+        // The save finished after the scan listed the folder and before it wrote what it read.
+        val slow = object : VideoReader {
+            override fun read(file: AudioFile): VideoInfo {
+                library.addSource(episode, StoredSource(MediaSource.UserFile(file.uri), 100, pinned = false, 0L))
+                return VideoInfo(durationMs = 1_000)
+            }
+            override fun frame(file: AudioFile, atMs: Long): ByteArray? = null
+        }
+
+        LibraryScanner(library, folders, tags, artwork, slow) { clock }.scan()
+
+        assertTrue(library.shows().first().isEmpty())
+        assertEquals("/videos", library.folderOf(uri))
+        assertEquals(listOf<MediaSource>(MediaSource.UserFile(uri)), library.sources(episode).map { it.source })
+    }
+
+    @Test
+    fun aCacheNameIsReadAsItsTmdbId() {
+        assertEquals(MediaId("tmdb:episode:1399:1:3"), LibraryScanner.cachedVideoName("tmdb_episode_1399_1_3.mkv"))
+        assertEquals(MediaId("tmdb:episode:1399:1:3"), LibraryScanner.cachedVideoName("tmdb_episode_1399_1_3 (2).mkv"))
+        assertEquals(MediaId("tmdb:movie:603"), LibraryScanner.cachedVideoName("tmdb_movie_603.mp4"))
+        assertNull(LibraryScanner.cachedVideoName("Breaking.Bad.S01E02.mkv"))
+        assertNull(LibraryScanner.cachedVideoName("tmdb_episode_1399_1.mkv"))
+    }
+
+    @Test
     fun sameNamedShowsOfDifferentYearsStayApart() = runTest {
         addFolder("/videos", FolderKind.Watch)
         addVideo("/videos/Doctor Who (1963)/Season 1/Doctor.Who.S01E01.mkv")

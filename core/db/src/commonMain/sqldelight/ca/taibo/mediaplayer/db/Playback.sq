@@ -113,6 +113,16 @@ DELETE FROM source WHERE item_id = ? AND kind = ?;
 locationsOfKind:
 SELECT location FROM source WHERE kind = ?;
 
+-- The catalog item a file in the user's folders was saved for as a download; none for the user's own files.
+savedDownloadOf:
+SELECT item_id FROM source WHERE kind = 'user' AND location = ? AND item_id NOT LIKE 'local:%'
+ORDER BY added_at LIMIT 1;
+
+-- Every file saved into the user's folders as a download, with the catalog item it was saved for.
+savedDownloads:
+SELECT location, item_id FROM source WHERE kind = 'user' AND item_id NOT LIKE 'local:%'
+ORDER BY added_at DESC;
+
 itemsWithSource:
 SELECT DISTINCT item_id FROM source WHERE kind = ? AND location = ?;
 

@@ -4,6 +4,7 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import ca.taibo.mediaplayer.model.FolderKind
 import ca.taibo.mediaplayer.model.MediaId
+import app.cash.sqldelight.coroutines.mapToOne
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -34,10 +35,19 @@ interface FolderStore {
     fun folderOf(uri: String): String?
 
     /**
-     * Deletes local tracks, videos and book parts no file points at, then the albums, artists,
-     * seasons, shows and books left empty.
+     * Deletes local tracks, videos and book parts no file points at, and TMDB movies and episodes
+     * no longer downloaded, then the albums, artists, seasons, shows and books left empty.
      */
     fun pruneOrphans()
+
+    /**
+     * TMDB movies and episodes downloaded, into a folder or kept in the cache, that have no
+     * library item yet: the video matcher gives them one, so Watch lists them by name.
+     */
+    fun undescribedDownloads(): List<MediaId>
+
+    /** Emits whenever the number of [undescribedDownloads] changes. */
+    fun undescribedDownloadCount(): Flow<Long>
 }
 
 internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
@@ -89,6 +99,8 @@ internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
             media.deleteItem(id)
             playback.removeSourcesOf(id)
         }
+        // Only the row goes: the torrents found for it stay, so it streams again.
+        collection.orphanCatalogVideos().executeAsList().forEach { media.deleteItem(it) }
         collection.emptyBooks().executeAsList().forEach {
             media.deleteItem(it)
             media.deleteChapters(it)
@@ -98,4 +110,9 @@ internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
         collection.emptySeasons().executeAsList().forEach { media.deleteItem(it) }
         collection.emptyShows().executeAsList().forEach { media.deleteItem(it) }
     }
+
+    override fun undescribedDownloads(): List<MediaId> = collection.undescribedDownloads().executeAsList().map(::MediaId)
+
+    override fun undescribedDownloadCount(): Flow<Long> =
+        collection.undescribedDownloadCount().asFlow().mapToOne(Dispatchers.Default)
 }

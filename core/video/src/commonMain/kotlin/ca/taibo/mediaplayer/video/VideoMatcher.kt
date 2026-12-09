@@ -9,8 +9,12 @@ import ca.taibo.mediaplayer.engine.CatalogRefusedException
 import ca.taibo.mediaplayer.engine.ShowDetail
 import ca.taibo.mediaplayer.engine.VideoCatalog
 import ca.taibo.mediaplayer.engine.VideoHit
+import ca.taibo.mediaplayer.model.Episode
+import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Movie
+import ca.taibo.mediaplayer.model.Season
 import ca.taibo.mediaplayer.model.Show
+import ca.taibo.mediaplayer.streaming.TmdbIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -29,8 +33,9 @@ import kotlin.math.abs
 
 /**
  * Matches local movies and shows to TMDB in the background, then fills in their seasons and
- * episodes. Lookups run one at a time and the catalog caches every answer, so a big first scan
- * stays inside TMDB's rate limit. While TMDB can't be reached the library keeps the file names
+ * episodes. TMDB movies and episodes downloaded onto the device get library items first, under
+ * their show, so Watch lists them by name rather than by file. Lookups run one at a time and the
+ * catalog caches every answer, so a big first scan stays inside TMDB's rate limit. While TMDB can't be reached the library keeps the file names
  * and frames, and matching tries again after [retryMs] or the next change.
  */
 class VideoMatcher(
@@ -47,7 +52,7 @@ class VideoMatcher(
     enum class Outcome { Done, NoCatalog, Unreachable, KeyRefused }
 
     fun follow(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
-        merge(library.unmatchedVideos().map { }, wake).conflate().collect {
+        merge(library.unmatchedVideos().map { }, library.undescribedDownloadCount().map { }, wake).conflate().collect {
             while (matchPending().also(::report).let { it == Outcome.Unreachable || it == Outcome.KeyRefused }) {
                 withTimeoutOrNull(retryMs) { wake.first() }
             }
@@ -81,6 +86,10 @@ class VideoMatcher(
             return !keyRefused && failures < MAX_FAILURES
         }
         fun stopped() = if (keyRefused) Outcome.KeyRefused else Outcome.Unreachable
+        // An id TMDB doesn't know stays without an item; it is asked again on the next change.
+        for (id in library.undescribedDownloads()) {
+            if (!attempt({}) { describe(tmdb, id) }) return stopped()
+        }
         for (item in library.videosToMatch(now() - RETRY_MISSES_MS)) {
             val miss = { library.saveNoVideoMatch(item.id, now()) }
             val going = when (item) {
@@ -96,6 +105,50 @@ class VideoMatcher(
             if (!attempt(miss) { fillSeason(tmdb, key.first, key.second, list) }) return stopped()
         }
         return if (failures > 0) Outcome.Unreachable else Outcome.Done
+    }
+
+    /**
+     * Adds downloaded TMDB movie or episode [id] to the library. An episode comes under its show
+     * and season, named "Episode 3" until the season pass below fills in its title and still.
+     */
+    private fun describe(tmdb: VideoCatalog, id: MediaId) {
+        val target = TmdbIds.targetOf(id) ?: return
+        val tmdbId = target.tmdbId ?: return
+        val season = target.season
+        val number = target.episode
+        if (season == null || number == null) {
+            val d = tmdb.movie(tmdbId)
+            val stamp = now()
+            library.batch {
+                library.upsert(TmdbIds.movieItem(d), stamp)
+                library.saveVideoMatch(id, VideoMatch(d.id, d.title, d.year, d.overview, d.posterUrl, d.backdropUrl, d.cast.map { it.name }), stamp)
+            }
+            return
+        }
+        val showId = TmdbIds.show(tmdbId)
+        val show = library.item(showId) as? Show ?: run {
+            val d = tmdb.show(tmdbId)
+            val stamp = now()
+            val made = Show(showId, d.title, d.year, d.overview, tmdbId = d.id, posterUrl = d.posterUrl, backdropUrl = d.backdropUrl)
+            library.batch {
+                library.upsert(made, stamp)
+                library.saveVideoMatch(showId, VideoMatch(d.id, d.title, d.year, d.overview, d.posterUrl, d.backdropUrl, d.cast.map { it.name }), stamp)
+            }
+            made
+        }
+        val stamp = now()
+        library.batch {
+            val seasonId = TmdbIds.season(tmdbId, season)
+            if (library.item(seasonId) == null) library.upsert(Season(seasonId, showId, season), stamp)
+            // The show's backdrop stands in until TMDB's still for the episode arrives.
+            library.upsert(
+                Episode(
+                    id, "Episode $number", showId, season, number,
+                    artworkUrl = show.backdropUrl ?: show.posterUrl, showTitle = show.title,
+                ),
+                stamp,
+            )
+        }
     }
 
     private fun matchMovie(tmdb: VideoCatalog, movie: Movie) {

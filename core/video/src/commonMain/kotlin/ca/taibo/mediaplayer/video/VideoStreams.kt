@@ -80,7 +80,7 @@ class StreamingVideoResolver(
     override val streams get() = true
 
     override fun known(target: VideoTarget): VideoAvailability? {
-        if (target.local != null) return files.known(target)
+        if (ownFile(target)) return files.known(target)
         val id = idOf(target) ?: return null
         when (sources.playable(id)) {
             is PlaySource.Local -> return VideoAvailability.Downloaded
@@ -93,14 +93,14 @@ class StreamingVideoResolver(
     /** Searches season packs and movies only, so a page of episodes costs a search or two. */
     override suspend fun preResolve(target: VideoTarget): VideoAvailability? {
         known(target)?.let { return it }
-        if (target.local != null || !allowed.value || !dueInBackground(target)) return null
+        if (ownFile(target) || !allowed.value || !dueInBackground(target)) return null
         // Rows of one season queue up here; once the first finds the pack, the rest have nothing to do.
         inBackground { if (known(target) == null && dueInBackground(target)) search(target, background = true, fresh = false) }
         return known(target)
     }
 
     override suspend fun resolve(target: VideoTarget): VideoAvailability? {
-        if (target.local != null) return files.known(target)
+        if (ownFile(target)) return files.known(target)
         val id = idOf(target) ?: return null
         return foreground {
             val started = now()
@@ -140,6 +140,9 @@ class StreamingVideoResolver(
     }
 
     private fun idOf(target: VideoTarget) = TmdbIds.idOf(target)
+
+    // A library item for a TMDB movie or episode streams and caches as TMDB's does; only the user's own files don't.
+    private fun ownFile(target: VideoTarget) = target.local.let { it != null && !TmdbIds.isVideo(it.id) }
 
     private fun seasonOf(target: VideoTarget): MediaId? {
         val tmdb = target.tmdbId ?: return null

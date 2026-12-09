@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.video
 
 import ca.taibo.mediaplayer.streaming.SecretStore
 import ca.taibo.mediaplayer.streaming.TmdbIds
+import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.db.ScannedFile
 import ca.taibo.mediaplayer.db.StoredSource
 import ca.taibo.mediaplayer.db.openMediaLibrary
@@ -143,7 +144,7 @@ class VideoMatcherTest {
         library.saveScannedFile("/videos", ScannedFile(uri, 100, 1, id))
         library.addSource(id, StoredSource(MediaSource.UserFile(uri), 100, pinned = false, 1))
         library.addSource(id, StoredSource(MediaSource.TorrentFile("abc", 0), 100, pinned = false, 1))
-        assertEquals(listOf(id), library.undescribedDownloads())
+        assertEquals(listOf(id), library.undescribedVideos())
 
         assertEquals(VideoMatcher.Outcome.Done, matcher.matchPending())
 
@@ -161,7 +162,7 @@ class VideoMatcherTest {
         assertEquals("Doctor Who", episode.showTitle)
         assertEquals("https://s/2.jpg", episode.backdropUrl)
         assertEquals("https://b/57243.jpg", episode.artworkUrl)
-        assertTrue(library.undescribedDownloads().isEmpty())
+        assertTrue(library.undescribedVideos().isEmpty())
         tmdb.asked.clear()
         matcher.matchPending()
         assertTrue(tmdb.asked.isEmpty())
@@ -176,12 +177,50 @@ class VideoMatcherTest {
     }
 
     @Test
+    fun aStreamedEpisodeLeftPartWatchedIsInContinueWatchingOnly() = runBlocking {
+        val id = TmdbIds.episode(57243, 1, 1)
+        library.addSource(id, StoredSource(MediaSource.TorrentFile("abc", 0), 100, pinned = false, 1))
+        library.saveProgress(id, PlaybackProgress(300_000, 2_700_000, played = false, updatedAtMs = 5))
+        assertEquals(listOf(id), library.undescribedVideos())
+
+        matcher.matchPending()
+
+        val resumed = library.continueWatching().first().single() as Episode
+        assertEquals(id, resumed.id)
+        assertEquals("Doctor Who", resumed.showTitle)
+        assertEquals("Episode 1 of 57243", resumed.title)
+        assertEquals("https://s/1.jpg", resumed.backdropUrl)
+        // Nothing of it is on the device, so the library's own rows leave it out.
+        assertTrue(library.shows().first().isEmpty())
+        assertTrue(library.recentlyAddedVideos().first().isEmpty())
+
+        // Finished, it goes at the next prune; its torrent and progress stay.
+        library.setPlayed(id, played = true, nowMs = 10)
+        library.pruneOrphans()
+        assertNull(library.item(id))
+        assertNull(library.item(TmdbIds.show(57243)))
+        assertEquals(true, library.videoProgress().first()[id]?.played)
+        assertEquals(1, library.sources(id).size)
+    }
+
+    @Test
+    fun aStreamedMovieLeftPartWatchedIsInContinueWatching() = runBlocking {
+        val id = TmdbIds.movie(603)
+        library.saveProgress(id, PlaybackProgress(60_000, 8_160_000, played = false, updatedAtMs = 5))
+
+        matcher.matchPending()
+
+        assertEquals(listOf("The Matrix"), library.continueWatching().first().map { it.title })
+        assertTrue(library.movies().first().isEmpty())
+    }
+
+    @Test
     fun aMovieKeptInTheCacheIsListedByItsTmdbName() = runBlocking {
         val id = TmdbIds.movie(603)
         val cached = MediaSource.CachedFile("/cache/tmdb_movie_603.mkv")
         // A cached file the user didn't ask to keep may be evicted any time, so it isn't listed.
         library.addSource(id, StoredSource(cached, 100, pinned = false, 1))
-        assertTrue(library.undescribedDownloads().isEmpty())
+        assertTrue(library.undescribedVideos().isEmpty())
         library.addSource(id, StoredSource(cached, 100, pinned = true, 1))
 
         matcher.matchPending()

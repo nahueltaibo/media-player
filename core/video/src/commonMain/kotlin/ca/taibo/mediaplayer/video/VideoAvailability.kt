@@ -38,6 +38,9 @@ interface VideoResolver {
 class LibraryVideoResolver(private val library: SourceStore) : VideoResolver {
     override fun known(target: VideoTarget): VideoAvailability? {
         val item = target.local ?: return null
-        return VideoAvailability.Downloaded.takeIf { library.sources(item.id).any { it.source is MediaSource.UserFile } }
+        // A kept download of a TMDB video may stay in the cache, with no folder to save it to.
+        return VideoAvailability.Downloaded.takeIf {
+            library.sources(item.id).any { it.source is MediaSource.UserFile || it.source is MediaSource.CachedFile }
+        }
     }
 }

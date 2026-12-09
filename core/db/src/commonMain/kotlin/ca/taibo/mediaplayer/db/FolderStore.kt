@@ -36,18 +36,19 @@ interface FolderStore {
 
     /**
      * Deletes local tracks, videos and book parts no file points at, and TMDB movies and episodes
-     * no longer downloaded, then the albums, artists, seasons, shows and books left empty.
+     * neither downloaded nor part watched, then the albums, artists, seasons, shows and books left empty.
      */
     fun pruneOrphans()
 
     /**
-     * TMDB movies and episodes downloaded, into a folder or kept in the cache, that have no
-     * library item yet: the video matcher gives them one, so Watch lists them by name.
+     * TMDB movies and episodes downloaded (into a folder, or kept in the cache) or part watched
+     * that have no library item yet: the video matcher gives them one, so Watch lists them by
+     * name, and Continue watching lists those that stream.
      */
-    fun undescribedDownloads(): List<MediaId>
+    fun undescribedVideos(): List<MediaId>
 
-    /** Emits whenever the number of [undescribedDownloads] changes. */
-    fun undescribedDownloadCount(): Flow<Long>
+    /** Emits whenever the number of [undescribedVideos] changes. */
+    fun undescribedVideoCount(): Flow<Long>
 }
 
 internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
@@ -111,8 +112,8 @@ internal class SqlFolders(rows: LibraryRows) : SqlStore(rows), FolderStore {
         collection.emptyShows().executeAsList().forEach { media.deleteItem(it) }
     }
 
-    override fun undescribedDownloads(): List<MediaId> = collection.undescribedDownloads().executeAsList().map(::MediaId)
+    override fun undescribedVideos(): List<MediaId> = collection.undescribedVideos().executeAsList().map(::MediaId)
 
-    override fun undescribedDownloadCount(): Flow<Long> =
-        collection.undescribedDownloadCount().asFlow().mapToOne(Dispatchers.Default)
+    override fun undescribedVideoCount(): Flow<Long> =
+        collection.undescribedVideoCount().asFlow().mapToOne(Dispatchers.Default)
 }

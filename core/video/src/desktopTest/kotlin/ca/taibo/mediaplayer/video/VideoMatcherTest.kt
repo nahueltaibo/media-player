@@ -193,6 +193,8 @@ class VideoMatcherTest {
         // Nothing of it is on the device, so the library's own rows leave it out.
         assertTrue(library.shows().first().isEmpty())
         assertTrue(library.recentlyAddedVideos().first().isEmpty())
+        // Nor does its show's page count it as on the device.
+        assertTrue(library.episodesOf(TmdbIds.show(57243)).first().isEmpty())
 
         // Finished, it goes at the next prune; its torrent and progress stay.
         library.setPlayed(id, played = true, nowMs = 10)

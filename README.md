@@ -4,9 +4,9 @@
 
 Media Player is about what you watch, listen to and read, not how it gets to you. Browse artists, albums, movies, shows and books the way you would in a streaming app and press Play. If it's in your folders, it plays from there; if not, the app fetches it over torrents and plays it while it arrives, then keeps it for next time. Torrents are just the delivery. It's free, open source, has no account, no ads and no tracking.
 
-[![Media Player on Windows](docs/screenshots/windows-watch.jpg)](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)
+https://github.com/user-attachments/assets/8c7eb7b4-72ac-49f0-9787-977e8e8ccf97
 
-▶ **[Watch the 90-second showcase](https://claude.ai/artifact/ExmXRgztUDapMhuJagMuQW)** on Windows, an ultrawide monitor, an Android phone, a tablet and Android TV.
+*A 90-second tour on Windows, an ultrawide monitor, an Android phone, a tablet and Android TV.*
 
 ## Screenshots
 

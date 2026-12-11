@@ -133,6 +133,8 @@ fun NowPlaying(services: AppServices, navigator: Navigator) {
             castTarget(services.casting)?.let { Text(it, style = AppTheme.type.caption, color = c.accentInk) }
             if (waitingForWifi(services)) {
                 Text("$WAITING_FOR_WIFI: Wi-Fi only is on in Settings", style = AppTheme.type.caption, color = c.accentInk)
+            } else if (waitingForSpace(services) && state.buffering) {
+                Text(WAITING_FOR_SPACE, style = AppTheme.type.caption, color = c.accentInk)
             } else {
                 state.error?.let {
                     Text(if (spoken) playbackError(it) else "Couldn't play this file ($it)", style = AppTheme.type.caption, color = c.accentInk)

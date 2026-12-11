@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.playback
 
 import ca.taibo.mediaplayer.db.PlaybackProgress
+import ca.taibo.mediaplayer.db.ProgressStore
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.Movie
@@ -43,6 +44,18 @@ class VideoProgressTest {
         progress.onState(at(0))
         val saved = play(0, 35_000)
         assertEquals(listOf(10_000L, 20_000L, 30_000L), saved.map { it.positionMs })
+    }
+
+    @Test
+    fun aFullDiskSkipsTheSaveInsteadOfThrowing() {
+        val full = object : ProgressStore by library {
+            override fun saveProgress(id: MediaId, progress: PlaybackProgress) = throw IllegalStateException("database or disk is full")
+            override fun recordPlay(id: MediaId, atMs: Long) = throw IllegalStateException("database or disk is full")
+        }
+        val progress = VideoProgress(full, { clock })
+        progress.onState(at(0))
+        assertNull(progress.onState(at(590_000, playing = false)))
+        assertNull(progress.onState(VideoState()))
     }
 
     @Test

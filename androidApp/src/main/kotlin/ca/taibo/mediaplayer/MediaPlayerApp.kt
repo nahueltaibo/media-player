@@ -94,6 +94,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                 files = files,
                 secrets = KeystoreSecrets(File(noBackupFilesDir, "secrets")),
                 engineDir = File(volume, "engine").absolutePath,
+                freeBytes = { volume.usableSpace.takeIf { volume.exists() } },
                 catalogDir = File(noBackupFilesDir, "catalog").absolutePath,
                 tmdbKey = BuildConfig.TMDB_API_KEY,
                 scope = scope,

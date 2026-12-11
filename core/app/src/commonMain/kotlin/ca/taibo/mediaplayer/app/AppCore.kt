@@ -51,6 +51,7 @@ import ca.taibo.mediaplayer.music.PreResolver
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SecretStore
 import ca.taibo.mediaplayer.streaming.SourceResolver
+import ca.taibo.mediaplayer.streaming.StorageGuard
 import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
@@ -84,6 +85,8 @@ class Platform(
     val secrets: SecretStore,
     /** Where the engine keeps its torrents. */
     val engineDir: String,
+    /** Free bytes where [engineDir] is; null where the platform can't tell, and nothing waits for space. */
+    val freeBytes: () -> Long? = { null },
     /** Where the catalogs keep their answers. */
     val catalogDir: String,
     /** The TMDB key the build carries; blank without one. */
@@ -279,7 +282,8 @@ fun buildAppCore(p: Platform): AppCore {
         )
         // Where mobile data can't be told from Wi-Fi, Wi-Fi only never pauses anything.
         val unmetered = p.unmetered ?: MutableStateFlow(true)
-        val rules = StreamRules(library, engine, unmetered, detectsMobileData = p.unmetered != null)
+        val storage = StorageGuard(p.freeBytes)
+        val rules = StreamRules(library, engine, unmetered, detectsMobileData = p.unmetered != null, storageLow = storage.low)
         val catalog = openMusicCatalog(p.catalogDir)
         val gate = StreamGate(library, engine, rules.waitingForWifi)
         val log = DiscoveryLog(library, now)
@@ -295,6 +299,7 @@ fun buildAppCore(p: Platform): AppCore {
                 evict = { id -> cache.forget(id, follower.playingItem()) },
             )
         }
+        storage.follow(scope)
         rules.follow(scope)
         gate.follow(scope)
         preResolver.follow(scope)

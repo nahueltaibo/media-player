@@ -108,6 +108,7 @@ fun main() {
             files = files,
             secrets = DpapiSecrets(File(dataDir, "secrets")),
             engineDir = engineDir.absolutePath,
+            freeBytes = { engineDir.usableSpace.takeIf { engineDir.exists() } },
             catalogDir = File(dataDir, "catalog").absolutePath,
             // A key saved in Settings still wins over this one.
             tmdbKey = fallbackTmdbKey(System.getenv("TMDB_API_KEY"), builtInTmdbKey()),

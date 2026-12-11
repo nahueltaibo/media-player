@@ -395,7 +395,7 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             )
         }
         // Passing messages, such as why a cast came back to the phone.
-        state.notice?.let {
+        (state.notice ?: WAITING_FOR_SPACE.takeIf { waitingForSpace(services) && state.buffering })?.let {
             Text(
                 it, color = Color.White, style = AppTheme.type.body, textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 64.dp, start = Space.l, end = Space.l)

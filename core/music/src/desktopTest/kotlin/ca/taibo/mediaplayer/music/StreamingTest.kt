@@ -557,6 +557,24 @@ class StreamingTest {
         job.cancel()
     }
 
+    @Test
+    fun lowStoragePausesDownloadsUntilSpaceIsFreed() = runTest {
+        val low = MutableStateFlow(false)
+        val rules = StreamRules(library, engine, MutableStateFlow(true), detectsMobileData = true, storageLow = low)
+        assertTrue(rules.rules(RuleSettings(), unmetered = true, storageLow = true).downloadsPaused)
+        val job = launch(Dispatchers.Default) { rules.follow(this) }
+        low.value = true
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while (!engine.appliedRules.downloadsPaused) delay(10) }
+        }
+        assertTrue(rules.waitingForSpace.value)
+        low.value = false
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while (engine.appliedRules.downloadsPaused) delay(10) }
+        }
+        job.cancel()
+    }
+
     private class MemorySecrets(override val available: Boolean = true) : SecretStore {
         val values = mutableMapOf<String, String>()
         var broken = false

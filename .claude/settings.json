@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "nahuel-ai": {
+      "source": {
+        "source": "github",
+        "repo": "nahueltaibo/ai"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "nahuel-ai@nahuel-ai": true
+  }
+}

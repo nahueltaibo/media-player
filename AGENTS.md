@@ -24,10 +24,10 @@ The app's `minSdk` is 26: devices on SDK 25 or older can't run it.
 
 ## Demo video in every PR
 
-Every PR links a short narrated video of the features it changes. QA makes it while testing, with the shared `pr-demo-video` skill from [nahueltaibo/ai](https://github.com/nahueltaibo/ai/tree/main/skills/pr-demo-video): record on the device, write a `storyboard.json`, build it with Kokoro narration and captions, publish it as a Claude artifact (or on the `qa-demos` prerelease), and put `**Demo:** [PR <n> demo video](<link>)` near the top of the PR body. Videos never go in the git tree.
+Every PR links a short narrated video of the features it changes. QA makes it while testing, with the shared `pr-demo` skill from [nahueltaibo/ai](https://github.com/nahueltaibo/ai/tree/main/skills/pr-demo): record on the device, write a `storyboard.json`, build it with Kokoro narration and captions, publish it as a Claude artifact (or on the `qa-demos` prerelease), and put `**Demo:** [PR <n> demo video](<link>)` near the top of the PR body. Videos never go in the git tree.
 
 - **Claude Code** gets the skill from the `ai-workflow` plugin (`taibo-ai` marketplace), which [.claude/settings.json](.claude/settings.json) enables. Trust the repo's settings when asked.
-- **Copilot:** `gh skill install nahueltaibo/ai pr-demo-video --scope user`.
-- **Any other agent:** `git clone --depth 1 https://github.com/nahueltaibo/ai ~/.cache/taibo-ai` and follow `skills/pr-demo-video/SKILL.md`.
+- **Copilot:** `gh skill install nahueltaibo/ai pr-demo --scope user`.
+- **Any other agent:** `git clone --depth 1 https://github.com/nahueltaibo/ai ~/.cache/taibo-ai` and follow `skills/pr-demo/SKILL.md`.
 
 On the Windows desktop app, record the screen rectangle with `gdigrab`, not the window title: Compose draws with the GPU and a window capture comes out white.

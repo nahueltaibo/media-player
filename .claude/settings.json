@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "taibo-ai": {
+      "source": {
+        "source": "github",
+        "repo": "nahueltaibo/ai"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ai-workflow@taibo-ai": true
+  }
+}

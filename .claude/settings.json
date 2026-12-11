@@ -1,6 +1,6 @@
 {
   "extraKnownMarketplaces": {
-    "nahuel-ai": {
+    "taibo-ai": {
       "source": {
         "source": "github",
         "repo": "nahueltaibo/ai"
@@ -8,6 +8,6 @@
     }
   },
   "enabledPlugins": {
-    "nahuel-ai@nahuel-ai": true
+    "ai-workflow@taibo-ai": true
   }
 }

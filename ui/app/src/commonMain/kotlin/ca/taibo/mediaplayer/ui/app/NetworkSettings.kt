@@ -128,3 +128,12 @@ internal fun waitingForWifi(services: AppServices): Boolean {
 }
 
 internal const val WAITING_FOR_WIFI = "Waiting for Wi-Fi"
+
+/** True while streams wait because this device's storage is nearly full. */
+@Composable
+internal fun waitingForSpace(services: AppServices): Boolean {
+    val streaming = services.streaming ?: return false
+    return streaming.rules.waitingForSpace.collectAsState().value
+}
+
+internal const val WAITING_FOR_SPACE = "This device's storage is full, so streaming is paused. Free up space to keep playing."

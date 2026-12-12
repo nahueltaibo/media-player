@@ -36,7 +36,7 @@ class VideoProgress(private val library: ProgressStore, private val now: () -> L
         val duration = state.durationMs ?: item.durationMs
         if (counted != item.id && item.profile.isPlayed(state.positionMs, duration)) {
             counted = item.id
-            library.recordPlay(item.id, now())
+            runCatching { library.recordPlay(item.id, now()) }
         }
         val paused = previous.playing && !state.playing
         val due = state.playing && now() - savedAt >= everyMs
@@ -50,8 +50,9 @@ class VideoProgress(private val library: ProgressStore, private val now: () -> L
         // Before the player reports a position, a save would wipe the spot it is resuming from.
         if (!played && state.positionMs < MIN_SAVED_MS) return null
         savedAt = now()
-        return PlaybackProgress(if (played) 0 else state.positionMs, duration, played, now())
-            .also { library.saveProgress(item.id, it) }
+        val progress = PlaybackProgress(if (played) 0 else state.positionMs, duration, played, now())
+        // A full disk fails the write; losing one save beats closing the video.
+        return progress.takeIf { runCatching { library.saveProgress(item.id, it) }.isSuccess }
     }
 
     fun follow(playback: VideoPlayback, scope: CoroutineScope): Job = scope.launch {

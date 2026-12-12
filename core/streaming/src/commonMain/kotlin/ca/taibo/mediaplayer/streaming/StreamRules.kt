@@ -25,18 +25,23 @@ data class RuleSettings(
 /**
  * Turns the network settings and the connection into the engine's rules. [unmetered] is false
  * on mobile data; where the platform can't tell, [detectsMobileData] is false and it stays true.
+ * Downloads also wait while [storageLow] says the disk is nearly full.
  */
 class StreamRules(
     private val library: SettingsStore,
     private val streaming: Streaming,
     private val unmetered: StateFlow<Boolean>,
     val detectsMobileData: Boolean,
+    private val storageLow: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<RuleSettings> = _settings.asStateFlow()
 
     /** Wi-Fi only is on and the device is on mobile data: streams wait, cached files still play. */
     val waitingForWifi: Flow<Boolean> = combine(_settings, unmetered) { s, free -> s.wifiOnly && !free }
+
+    /** The device's storage is nearly full: streams wait until space is freed. */
+    val waitingForSpace: StateFlow<Boolean> get() = storageLow
 
     fun update(settings: RuleSettings) {
         library.saveSetting(WIFI_ONLY, settings.wifiOnly.toString())
@@ -47,8 +52,8 @@ class StreamRules(
     }
 
     /** The engine's rules for these settings on this connection. */
-    fun rules(settings: RuleSettings, unmetered: Boolean) = NetworkRules(
-        downloadsPaused = settings.wifiOnly && !unmetered,
+    fun rules(settings: RuleSettings, unmetered: Boolean, storageLow: Boolean = false) = NetworkRules(
+        downloadsPaused = (settings.wifiOnly && !unmetered) || storageLow,
         upload = settings.upload,
         downloadLimitBps = settings.downloadLimitBps,
         uploadLimitBps = settings.uploadLimitBps,
@@ -57,7 +62,7 @@ class StreamRules(
     /** Applies the rules now and whenever the settings or the connection change. */
     fun follow(scope: CoroutineScope) {
         scope.launch(Dispatchers.Default) {
-            combine(_settings, unmetered, ::rules).distinctUntilChanged().collect { runCatching { streaming.setRules(it) } }
+            combine(_settings, unmetered, storageLow, ::rules).distinctUntilChanged().collect { runCatching { streaming.setRules(it) } }
         }
     }
 

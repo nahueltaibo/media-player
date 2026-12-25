@@ -1076,13 +1076,17 @@ mod tests {
             index("9_Huge.srt"),
         );
 
-        let listed = streamer.subtitles(hash.clone(), video).unwrap();
+        // The torrent's file order follows the directory listing, which differs between machines.
+        let mut listed = streamer.subtitles(hash.clone(), video).unwrap();
+        listed.sort_by_key(|s| s.index);
+        let mut expected = [(english, Some("en")), (huge, None)];
+        expected.sort_by_key(|(index, _)| *index);
         assert_eq!(
             listed
                 .iter()
                 .map(|s| (s.index, s.language.as_deref()))
                 .collect::<Vec<_>>(),
-            [(english, Some("en")), (huge, None)]
+            expected
         );
 
         let served = streamer.subtitle_url(hash.clone(), english, 60, 1).unwrap();

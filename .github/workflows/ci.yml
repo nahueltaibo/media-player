@@ -134,7 +134,8 @@ jobs:
             echo "::warning::SIGNING_KEYSTORE_BASE64 isn't set, so the release is signed with a throwaway debug key."
           fi
 
-      # One Gradle run, so tests and the APK share its parallel workers. PR APKs are arm64 only, which the test phones
+      # The desktop video tests play in real time, so they run before the Rust build competes for the CPU.
+      # The rest share one Gradle run and its parallel workers. PR APKs are arm64 only, which the test phones
       # need; releases add x86_64 for the emulator. The 32-bit APK leaves the tests to the main one.
       # Without the secrets, the catalog and online subtitles are off.
       - name: App tests and APK
@@ -150,8 +151,10 @@ jobs:
             ${{ matrix.variant == 'main' && ':core:model:desktopTest :core:db:desktopTest :core:db:verifySqlDelightMigration
             :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
             :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest
-            :ui:app:desktopTest :player:android:testDebugUnitTest :desktopApp:test' || '' }}
-        run: ./gradlew $TESTS :androidApp:assembleRelease
+            :ui:app:desktopTest :player:android:testDebugUnitTest' || '' }}
+        run: |
+          if [ "${{ matrix.variant }}" = main ]; then ./gradlew :desktopApp:test; fi
+          ./gradlew $TESTS :androidApp:assembleRelease
 
       - name: Keep the APK
         uses: actions/upload-artifact@v5

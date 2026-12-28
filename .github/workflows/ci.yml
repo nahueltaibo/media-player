@@ -214,7 +214,9 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
-        run: ./gradlew :desktopApp:packageMsi
+        # Kotlin compiles inside Gradle. Its shared daemon could be one that a user of this machine started for
+        # their own build, and that one can't read the runner's files.
+        run: ./gradlew :desktopApp:packageMsi -Pkotlin.compiler.execution.strategy=in-process
 
       # jpackage, WiX and a crashed JVM write their errors to files, not to Gradle's output.
       - name: Show packaging logs

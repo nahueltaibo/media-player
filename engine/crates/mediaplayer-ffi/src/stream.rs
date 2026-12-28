@@ -1076,7 +1076,9 @@ mod tests {
             index("9_Huge.srt"),
         );
 
-        let listed = streamer.subtitles(hash.clone(), video).unwrap();
+        // Files come in the torrent's order, which here is the one the file system listed the folder in.
+        let mut listed = streamer.subtitles(hash.clone(), video).unwrap();
+        listed.sort_by_key(|s| s.language.is_none());
         assert_eq!(
             listed
                 .iter()

@@ -1,6 +1,9 @@
 package ca.taibo.mediaplayer.desktop.video
 
 import com.sun.jna.Pointer
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /** One mpv track as `track-list` lists it. */
 internal data class MpvTrack(
@@ -18,7 +21,8 @@ internal data class MpvTrack(
 
 /**
  * An mpv core that plays video for the app: it renders through [renderer] and reports events to
- * [onEvent] on its own thread. [extraOptions] are for tests, such as no audio device. Property and command calls may come from any thread.
+ * [onEvent] on its own thread. [extraOptions] are for tests, such as no audio device. Property and command
+ * calls may come from any thread, and do nothing once [close] has begun.
  */
 internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private val onEvent: (MpvEvent) -> Unit) {
     private val mpv = Mpv.library.getOrThrow()
@@ -52,6 +56,12 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
 
     @Volatile private var running = true
 
+    // Calls hold it to read, so none is still inside mpv when [close] destroys it: mpv aborts the app then.
+    private val gate = ReentrantReadWriteLock()
+    private var open = true
+
+    private fun <T> using(closed: T, call: () -> T): T = gate.read { if (open) call() else closed }
+
     private val events = Thread(::loop, "mpv-events").apply {
         isDaemon = true
         start()
@@ -61,15 +71,15 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
         mpv.mpv_observe_property(handle, TRACKS_CHANGED, "track-list", Mpv.FORMAT_NONE)
     }
 
-    fun command(vararg args: String): Int = mpv.command(handle, *args)
+    fun command(vararg args: String): Int = using(CLOSED) { mpv.command(handle, *args) }
 
-    fun set(name: String, value: String): Int = mpv.mpv_set_property_string(handle, name, value)
+    fun set(name: String, value: String): Int = using(CLOSED) { mpv.mpv_set_property_string(handle, name, value) }
 
-    fun string(name: String): String? = mpv.string(handle, name)
+    fun string(name: String): String? = using(null) { mpv.string(handle, name) }
 
-    fun double(name: String): Double? = mpv.double(handle, name)
+    fun double(name: String): Double? = using(null) { mpv.double(handle, name) }
 
-    fun flag(name: String): Boolean = mpv.flag(handle, name)
+    fun flag(name: String): Boolean = using(false) { mpv.flag(handle, name) }
 
     fun errorText(code: Int): String = mpv.mpv_error_string(code)
 
@@ -92,6 +102,7 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
     }
 
     fun close() {
+        gate.write { open = false }
         running = false
         renderer.close()
         mpv.mpv_wakeup(handle)
@@ -110,5 +121,8 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
     companion object {
         /** Userdata of the `track-list` change events. */
         const val TRACKS_CHANGED = 1L
+
+        /** mpv's MPV_ERROR_UNINITIALIZED, for calls after [close]. */
+        private const val CLOSED = -3
     }
 }

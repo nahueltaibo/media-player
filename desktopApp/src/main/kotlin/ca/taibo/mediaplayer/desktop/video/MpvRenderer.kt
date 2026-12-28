@@ -11,6 +11,8 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import javax.swing.SwingUtilities
@@ -40,9 +42,16 @@ internal class MpvRenderer(private val mpv: MpvLibrary, private val handle: Poin
     // Kept here so the garbage collector can't free it while mpv holds it.
     private val onUpdate = MpvLibrary.UpdateCallback { signal() }
 
+    private val ready = CountDownLatch(1)
+
     private val thread = Thread(::run, "mpv-render").apply {
         isDaemon = true
         start()
+    }
+
+    init {
+        // A file that loads before mpv has its renderer fails with no picture and no sound.
+        ready.await(READY_WAIT_SECS, TimeUnit.SECONDS)
     }
 
     /** The size, in pixels, the picture is shown at; mpv scales and letterboxes to it. */
@@ -100,7 +109,11 @@ internal class MpvRenderer(private val mpv: MpvLibrary, private val handle: Poin
         val apiType = cString("sw")
         val created = PointerByReference()
         val params = RenderParams(listOf(Mpv.RENDER_PARAM_API_TYPE to apiType))
-        val code = mpv.mpv_render_context_create(created, handle, params.memory)
+        val code = try {
+            mpv.mpv_render_context_create(created, handle, params.memory)
+        } finally {
+            ready.countDown()
+        }
         if (code < 0) {
             System.err.println("Video: mpv's renderer didn't start: ${mpv.mpv_error_string(code)}")
             return
@@ -156,5 +169,6 @@ internal class MpvRenderer(private val mpv: MpvLibrary, private val handle: Poin
         // 4K: past it, copying each frame costs more than the picture gains.
         const val MAX_SIDE = 4096
         const val MAX_PENDING = 2
+        const val READY_WAIT_SECS = 5L
     }
 }

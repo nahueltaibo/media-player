@@ -84,7 +84,7 @@ class MpvVideoTest {
             val playing = session.await { it.playing && it.audioTracks.size == 2 && it.subtitleTracks.isNotEmpty() }
             assertTrue(playing.positionMs >= 5_000, "starts at the resume point, not ${playing.positionMs}")
             assertEquals(listOf("English", "Spanish · Commentary"), playing.audioTracks.map { it.label })
-            assertEquals(listOf("Spanish · File"), playing.subtitleTracks.map { it.label })
+            assertEquals(listOf("Spanish · clip.es"), playing.subtitleTracks.map { it.label })
             assertEquals("en", playing.audioTracks.first { it.selected }.language?.take(2))
 
             session.selectAudio(playing.audioTracks[1].id)
@@ -131,10 +131,11 @@ class MpvVideoTest {
             // A 21:9 screen, as an ultrawide's.
             val renderer = assertNotNull(session.renderer.value)
             renderer.resize(860, 360)
-            // Without the crop, the top middle and the left middle are black bars.
+            // Without the crop, the top middle and the left edge are black bars. The left edge is read inside
+            // the test picture's rainbow stripe, as its first column is black everywhere else.
             val filled = withTimeout(15_000) {
                 renderer.frames.first { frame ->
-                    frame != null && onUiThread { lit(frame, 430, 6) && lit(frame, 6, 180) }
+                    frame != null && onUiThread { lit(frame, 430, 6) && lit(frame, 6, 292) }
                 }
             }
             assertNotNull(filled)

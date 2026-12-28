@@ -86,6 +86,11 @@ class LanMediaServer(private val random: SecureRandom = SecureRandom()) {
             } catch (e: IOException) {
                 return
             }
+            // One can still come through as the socket closes; nobody gets an answer after that.
+            if (server.isClosed) {
+                runCatching { client.close() }
+                return
+            }
             if (!slots.tryAcquire()) {
                 runCatching { client.close() }
                 continue

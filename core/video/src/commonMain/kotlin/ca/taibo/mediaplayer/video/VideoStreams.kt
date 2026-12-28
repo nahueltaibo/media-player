@@ -84,6 +84,7 @@ class StreamingVideoResolver(
         val id = idOf(target) ?: return null
         when (sources.playable(id)) {
             is PlaySource.Local -> return VideoAvailability.Downloaded
+            PlaySource.Server -> return VideoAvailability.OnServer
             is PlaySource.Stream -> return VideoAvailability.ReadyToStream
             null -> Unit
         }
@@ -102,12 +103,22 @@ class StreamingVideoResolver(
     override suspend fun resolve(target: VideoTarget): VideoAvailability? {
         if (ownFile(target)) return files.known(target)
         val id = idOf(target) ?: return null
+        // Asked now, so a server that went away gives way to a torrent.
+        if (sources.serverAnswers(id)) return VideoAvailability.OnServer
         return foreground {
             val started = now()
             if (sources.playable(id) == null && dueForPlay(id)) search(target, background = false, fresh = false)
             val result = known(target) ?: VideoAvailability.NotFound
             log("Resolved $id as $result in ${now() - started} ms")
             result
+        }
+    }
+
+    /** As [resolve], but only for a torrent, which a download needs even when the server has the video. */
+    suspend fun findTorrent(target: VideoTarget) {
+        val id = idOf(target) ?: return
+        foreground {
+            if (sources.playable(id, fromServer = false) == null && dueForPlay(id)) search(target, background = false, fresh = false)
         }
     }
 

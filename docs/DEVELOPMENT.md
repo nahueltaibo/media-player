@@ -29,7 +29,7 @@ Gradle also builds FFmpeg with Media3's FFmpeg extension (`player/ffmpeg/build-f
 Run the tests:
 
 ```powershell
-.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest :ui:app:desktopTest :desktopApp:test
+.\gradlew.bat :core:model:desktopTest :core:db:desktopTest :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest :core:jellyfin:desktopTest :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest :ui:app:desktopTest :desktopApp:test
 ```
 
 ```powershell
@@ -50,6 +50,8 @@ graph TD
     UI --> App
     App --> Music[core:music: album resolver, discovery, offline]
     App --> Video[core:video: video streams, TMDB browse, subtitles]
+    App --> Jellyfin[core:jellyfin: the user's Jellyfin server]
+    Jellyfin --> Streaming
     Music --> Streaming[core:streaming: sources, cache, playhead follower, books]
     Video --> Streaming
     Streaming --> Engine

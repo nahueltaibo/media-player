@@ -21,7 +21,7 @@ class LiveResolverTest {
         val library = openMediaLibrary(null)
         val engine = startStreaming(dir.resolve("engine").absolutePath)
         val catalog = openMusicCatalog()
-        val sources = SourceResolver(library, engine, FileCache(dir.resolve("cache")), System::currentTimeMillis)
+        val sources = SourceResolver(library, engine, FileCache(dir.resolve("cache")), now = System::currentTimeMillis)
         val resolver = AlbumResolver(library, engine, sources, System::currentTimeMillis)
         val artist = catalog.searchArtists(System.getenv("LIVE_ARTIST") ?: "Glenn Miller").first()
         val pattern = System.getenv("LIVE_ALBUM") ?: "Serenade"

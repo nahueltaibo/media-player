@@ -35,7 +35,7 @@ fun desktopUpdater(scope: CoroutineScope, exit: () -> Unit): Updater? {
 }
 
 // Written into the jar by the build: CI's run number, as in the MSI's version; 0 for local builds.
-private fun builtInBuildNumber(): Int =
+internal fun builtInBuildNumber(): Int =
     Thread.currentThread().contextClassLoader.getResourceAsStream("build.number")
         ?.use { it.readBytes().decodeToString().trim().toIntOrNull() } ?: 0
 

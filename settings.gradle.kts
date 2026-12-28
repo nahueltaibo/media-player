@@ -26,6 +26,7 @@ include(
     ":core:music",
     ":core:video",
     ":core:cast",
+    ":core:jellyfin",
     ":core:app",
     ":player:android",
     ":player:ffmpeg",

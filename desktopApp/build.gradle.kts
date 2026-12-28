@@ -1,6 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.net.URI
 import java.security.MessageDigest
+import java.time.Duration
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -24,6 +25,11 @@ dependencies {
     // The generated engine bindings expose JNA types.
     implementation(libs.jna)
     testImplementation(libs.kotlin.test)
+}
+
+// The tests drive libmpv, and a call stuck in there would hold up CI until its job runs out of time.
+tasks.test {
+    timeout = Duration.ofMinutes(15)
 }
 
 // The service keys ship in the jar as the APK ships them in BuildConfig.

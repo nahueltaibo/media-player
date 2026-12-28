@@ -658,6 +658,7 @@ private fun availabilityOf(target: VideoTarget, resolver: VideoResolver, vararg 
 private fun AvailabilityBadge(availability: VideoAvailability?) {
     val label = when (availability) {
         VideoAvailability.Downloaded -> "Downloaded"
+        VideoAvailability.OnServer -> "On your server"
         VideoAvailability.ReadyToStream -> "Ready to stream"
         VideoAvailability.NotFound -> "Not available"
         null -> return

@@ -94,7 +94,7 @@ class OfflineKeeper(
         val videos = library.keptVideos()
         findVideo?.let { find ->
             // A season pack found for the first episode gives the rest their sources.
-            videos.forEach { if (sources.playable(it) == null) runCatching { find(it) } }
+            videos.forEach { if (sources.playable(it, fromServer = false) == null) runCatching { find(it) } }
         }
         tracks.forEach { follower.fetch(it.id) }
         library.keptParts().forEach { follower.fetch(it.id) }

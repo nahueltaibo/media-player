@@ -379,7 +379,8 @@ class PlaybackService : MediaLibraryService() {
 private fun <T> List<T>.page(page: Int, size: Int): ImmutableList<T> =
     ImmutableList.copyOf(if (size <= 0 || size == Int.MAX_VALUE) this else drop(page * size).take(size))
 
-private const val STREAM_READ_TIMEOUT_MS = 60_000
+/** How long a read may wait: a torrent for its peers, a server for a conversion to start. Media3 gives up after 8 s. */
+internal const val STREAM_READ_TIMEOUT_MS = 60_000
 private const val SKIP_BACK_MS = 15_000L
 private const val SKIP_FORWARD_MS = 30_000L
 private const val CHAPTER_TICK_MS = 250L

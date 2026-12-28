@@ -50,8 +50,7 @@ class NextEpisodes(
     /** Finds [next] a source when it streams and has none yet, searching if needed. True when it can play. */
     suspend fun prepare(next: Episode): Boolean = guard("find a source for ${next.id}", false) {
         val target = TmdbIds.targetOf(next.id) ?: return@guard true
-        val found = resolver?.resolve(target)
-        found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
+        resolver?.resolve(target)?.plays == true
     }
 
     /** Readies [next] while the current episode ends: finds its source, then fetches its start. False when it can't play. */

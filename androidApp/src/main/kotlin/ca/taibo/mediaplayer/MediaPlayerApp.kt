@@ -3,6 +3,7 @@ package ca.taibo.mediaplayer
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import ca.taibo.mediaplayer.app.AppCore
 import ca.taibo.mediaplayer.app.Platform
@@ -12,6 +13,7 @@ import ca.taibo.mediaplayer.cast.DlnaFinder
 import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.openMediaLibrary
+import ca.taibo.mediaplayer.jellyfin.JellyfinApi
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.Media3ChapterReader
@@ -119,19 +121,20 @@ class MediaPlayerApp : Application(), LibraryHost {
                     subtitleDefaults = SubtitleLanguages.defaultsFor(locale.language, locale.country),
                     openSubtitlesKey = BuildConfig.OPENSUBTITLES_API_KEY,
                     subtitleDir = subtitleDir.absolutePath,
-                    sample = { sampleSource(it, ::sampleVideo) },
+                    sample = { uri, onServer -> sampleSource(uri, onServer, ::sampleVideo) },
                     // QA runs `adb shell run-as ca.taibo.mediaplayer.debug touch files/subtitles-quota-out` on a debug build.
                     forceQuotaOut = { BuildConfig.DEBUG && File(filesDir, "subtitles-quota-out").exists() },
                     today = { LocalDate.now().toEpochDay() },
                     session = { parts ->
                         VideoSession(
                             this, library, parts.music, parts.casting,
-                            streamUri = parts.streamUri, torrentSubtitles = parts.torrentSubtitles,
+                            streamUri = parts.streamUri, streamSubtitles = parts.streamSubtitles, server = parts.server,
                         ).also { video = it }
                     },
                     speechAudio = MediaCodecSpeechAudio(this) { Log.i("SpeechAudio", it) },
                     timingRecords = FileTimingRecords(File(subtitleDir, "timing.properties")),
                 ),
+                server = JellyfinApi(Build.MODEL ?: "Android", BuildConfig.VERSION_NAME, ::videoFormats),
                 log = { tag, message -> Log.i(tag, message) },
                 listenLog = ListenLog::log,
                 bookChapters = Media3ChapterReader(this),

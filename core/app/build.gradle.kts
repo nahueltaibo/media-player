@@ -15,6 +15,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":core:cast"))
+            api(project(":core:jellyfin"))
             api(project(":core:library"))
             api(project(":core:playback"))
             api(project(":core:streaming"))

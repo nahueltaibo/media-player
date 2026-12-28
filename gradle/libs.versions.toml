@@ -19,6 +19,7 @@ castFramework = "23.0.0"
 mediarouter = "1.9.0"
 androidxAnnotation = "1.9.1"
 checkerQual = "4.5.0"
+jellyfin = "1.9.2"
 
 [libraries]
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
@@ -37,6 +38,12 @@ coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" 
 # Loads catalog covers over HTTPS; Coil finds it on the classpath.
 coil-network = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
+# The user's Jellyfin server. Without jellyfin-core, which needs an Android context and adds only discovery.
+jellyfin-api = { module = "org.jellyfin.sdk:jellyfin-api", version.ref = "jellyfin" }
+jellyfin-model = { module = "org.jellyfin.sdk:jellyfin-model", version.ref = "jellyfin" }
+jellyfin-okhttp = { module = "org.jellyfin.sdk:jellyfin-api-okhttp", version.ref = "jellyfin" }
+# The SDK logs through slf4j, addresses and all, so it gets the version that writes nothing.
+slf4j-nop = "org.slf4j:slf4j-nop:2.0.20"
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 # Reads chapters and lengths of audiobook files without playing them.
 media3-inspector = { module = "androidx.media3:media3-inspector", version.ref = "media3" }
@@ -44,6 +51,8 @@ media3-decoder = { module = "androidx.media3:media3-decoder", version.ref = "med
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidxAnnotation" }
 checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checkerQual" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
+# A server's converted video comes as HLS.
+media3-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 cast-framework = { module = "com.google.android.gms:play-services-cast-framework", version.ref = "castFramework" }
 mediarouter = { module = "androidx.mediarouter:mediarouter", version.ref = "mediarouter" }

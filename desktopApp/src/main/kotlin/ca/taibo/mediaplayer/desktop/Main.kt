@@ -31,6 +31,7 @@ import ca.taibo.mediaplayer.cast.TrackPublisher
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.engine.loadStreamingEngine
 import ca.taibo.mediaplayer.engine.nativeStreamer
+import ca.taibo.mediaplayer.jellyfin.JellyfinApi
 import ca.taibo.mediaplayer.library.FileArtworkStore
 import ca.taibo.mediaplayer.library.FileFolderReader
 import ca.taibo.mediaplayer.library.JaudiotaggerChapterReader
@@ -129,17 +130,19 @@ fun main() {
                 subtitleDefaults = Locale.getDefault().let { SubtitleLanguages.defaultsFor(it.language, it.country) },
                 openSubtitlesKey = builtInKey("opensubtitles.key"),
                 subtitleDir = subtitleDir.absolutePath,
-                sample = { sampleSource(it, ::sampleFile) },
+                sample = { uri, onServer -> sampleSource(uri, onServer, ::sampleFile) },
                 today = { LocalDate.now().toEpochDay() },
                 session = { parts ->
                     MpvVideoSession(
                         library, parts.music, parts.casting,
-                        streamUri = parts.streamUri, torrentSubtitles = parts.torrentSubtitles,
+                        streamUri = parts.streamUri, streamSubtitles = parts.streamSubtitles, server = parts.server,
                     ).also { video = it }
                 },
                 speechAudio = MpvSpeechAudio { System.err.println("SpeechAudio: $it") },
                 timingRecords = FileTimingRecords(File(subtitleDir, "timing.properties")),
             ),
+            // mpv plays every kind of video.
+            server = JellyfinApi(System.getenv("COMPUTERNAME") ?: "Computer", "0.2.${builtInBuildNumber()}") { null },
             log = { tag, message -> System.err.println("$tag: $message") },
         ),
     )
@@ -264,7 +267,8 @@ private fun audioSource(sources: SourceResolver, id: MediaId): AudioSource? = wh
         }
         AudioSource.Stream(p.infoHash, p.file)
     }
-    null -> null
+    // The server plays movies and episodes only.
+    PlaySource.Server, null -> null
 }
 
 // Small text files only, such as a WireGuard configuration.

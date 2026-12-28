@@ -20,6 +20,8 @@ import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.SERVER_STOPPED
+import ca.taibo.mediaplayer.playback.ServerStream
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.subtitleTitle
 import ca.taibo.mediaplayer.playback.TrackChoice
@@ -29,6 +31,8 @@ import ca.taibo.mediaplayer.playback.VideoState
 import ca.taibo.mediaplayer.playback.VideoTrackPicks
 import ca.taibo.mediaplayer.playback.chooseAudio
 import ca.taibo.mediaplayer.playback.chooseSubtitle
+import ca.taibo.mediaplayer.playback.languageBase
+import ca.taibo.mediaplayer.playback.cutShort
 import ca.taibo.mediaplayer.ui.app.ZoomControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,10 +64,12 @@ class MpvVideoSession(
     private val library: MediaLibrary,
     private val music: Player,
     private val casting: Casting?,
-    /** Where a video with no file of the user's plays from: a cached file or a stream URL. Blocks. */
+    /** Where a video with no file of the user's plays from: a cached file, their server or a stream URL. Blocks. */
     private val streamUri: (MediaId) -> String? = { null },
-    /** The subtitle files the video's torrent holds for it, as they download. */
-    private val torrentSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
+    /** The subtitle files the video's torrent holds for it, as they download, or the user's server's. */
+    private val streamSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
+    /** The user's server, for the [streamUri]s that are its. */
+    private val server: ServerStream? = null,
     private val log: (String) -> Unit = { System.err.println("Video: $it") },
     /** mpv options over the player's own, for tests. */
     private val mpvOptions: Map<String, String> = emptyMap(),
@@ -84,10 +90,20 @@ class MpvVideoSession(
     private var requested: Playable? = null
     private var loaded = false
     private var error: String? = null
+    private var onServer = false
+
+    // The server's URL that plays, and the audio it can send when it converts the video.
+    private var serverUrl: String? = null
+    private var serverAudio: List<MediaTrackOption> = emptyList()
+
+    // Where the video is: mpv reports the end once its connection breaks. A seek counts as there until it lands.
+    private var spotMs = 0L
+    private var seekingToMs: Long? = null
     private var playJob: Job? = null
     private var subtitleJob: Job? = null
     private var ticker: Job? = null
     private var ticks = 0
+    private var lastSpot: Double? = null
     private val bars = BlackBars()
     private val _fill = MutableStateFlow(false)
 
@@ -111,6 +127,10 @@ class MpvVideoSession(
 
     // What each added subtitle was read from, by the path or URL mpv was given.
     private val added = mutableMapOf<String, Added>()
+
+    // The files mpv is still reading, by the userdata it answers with.
+    private val adding = mutableMapOf<Long, String>()
+    private var nextAsync = MpvCore.FIRST_ASYNC
 
     private class Added(val language: String?, val forced: Boolean, val preferred: Boolean)
 
@@ -142,14 +162,18 @@ class MpvVideoSession(
         playJob = scope.launch {
             // Finding a torrent's stream can take a while: the screen shows the new video loading
             // at once. The last spot of the one playing goes out first, so it is the one saved.
+            val wasServers = _state.value.item == item && onServer
             if (this@MpvVideoSession.item != item) {
                 refresh()
-                ticker?.cancel()
-                if (!onDevice) core?.command("stop")
-                this@MpvVideoSession.item = null
-                loaded = false
-                _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, buffering = true, castingTo = _state.value.castingTo)
+                core?.renderer?.clear()
+                onServer = wasServers
             }
+            ticker?.cancel()
+            // Also when the same one is tried again: mpv would keep it paused at the end it took it for.
+            if (!onDevice) core?.command("stop")
+            this@MpvVideoSession.item = null
+            loaded = false
+            _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, buffering = true, castingTo = _state.value.castingTo)
             stopMusic()
             streamed = emptyList()
             preference = TrackPreference()
@@ -160,25 +184,27 @@ class MpvVideoSession(
                 ?: TrackPreference()
             this@MpvVideoSession.item = item
             error = null
-            loaded = false
-            added.clear()
             sidecars = subtitles
+            spotMs = startMs
+            onServer = if (file == null) wasServers else server?.serves(file) == true
             val mpv = core() ?: return@launch
             if (file == null) {
                 dropCast(endDevice = true)
                 mpv.command("stop")
-                _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
+                error = if (onServer) SERVER_STOPPED else "This video can't stream right now. Check the connection, or choose another version."
+                _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, error = error, canRetry = onServer)
                 return@launch
             }
-            mpv.set("start", if (startMs > 0) "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
+            val url = if (onServer) withPreferredAudio(file) else file
+            serverUrl = url.takeIf { onServer }
+            serverAudio = if (onServer) server?.audio(url).orEmpty() else emptyList()
             mpv.set("speed", "1")
             mpv.set("sub-delay", "0")
             mpv.set("pause", "no")
             // A video opened while casting, such as the next episode, goes to the same device.
             val device = castDevice
             if (device != null) mpv.set("pause", "yes")
-            val code = mpv.command("loadfile", file, "replace")
-            if (code < 0) error = "This video can't play here (${mpv.errorText(code)})."
+            load(mpv, url, startMs)
             _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, buffering = error == null, error = error)
             if (device != null) {
                 // The old video's controller is gone: late subtitles wait for the new one.
@@ -190,11 +216,53 @@ class MpvVideoSession(
                 startCast(device, startMs, play = true)
             }
             subtitleJob = scope.launch {
-                torrentSubtitles(item.id).catch { e -> log("Torrent subtitles failed: $e") }.collect { addStreamed(item, it) }
+                streamSubtitles(item.id).catch { e -> log("Streamed subtitles failed: $e") }.collect { addStreamed(item, it) }
             }
             startTicker()
         }
     }
+
+    private fun load(mpv: MpvCore, url: String, startMs: Long) {
+        added.clear()
+        adding.clear()
+        loaded = false
+        spotMs = startMs
+        seekingToMs = null
+        mpv.set("start", if (startMs > 0) seconds(startMs) else "none")
+        val code = mpv.command("loadfile", url, "replace")
+        if (code < 0) error = "This video can't play here (${mpv.errorText(code)})."
+    }
+
+    private fun seconds(ms: Long) = "%.3f".format(java.util.Locale.ROOT, ms / 1000.0)
+
+    /** [url], or the one that has the server send the audio in the saved pick's language. */
+    private suspend fun withPreferredAudio(url: String): String {
+        val server = server ?: return url
+        val choice = chooseAudio(preference, server.audio(url)) as? TrackChoice.Select ?: return url
+        return withContext(Dispatchers.IO) { server.withAudio(url, choice.id) } ?: url
+    }
+
+    /** Has the server send the audio track [id] instead: the video loads again where it is. */
+    private fun switchServerAudio(id: String, positionMs: Long = spotMs) {
+        val server = server ?: return
+        val from = serverUrl ?: return
+        val item = item ?: return
+        if (serverAudio.firstOrNull { it.selected }?.id == id) return
+        playJob?.cancel()
+        playJob = scope.launch {
+            val url = withContext(Dispatchers.IO) { server.withAudio(from, id) } ?: return@launch showNotice("Your server couldn't change the audio.")
+            val mpv = core ?: return@launch
+            if (this@MpvVideoSession.item != item) return@launch
+            serverUrl = url
+            serverAudio = server.audio(url)
+            // The subtitle shown is found again by its language.
+            autoText = true
+            load(mpv, url, positionMs)
+            refresh()
+        }
+    }
+
+    private fun audioOptions(tracks: List<MpvTrack>): List<MediaTrackOption> = serverAudio.ifEmpty { options(tracks, "audio") }
 
     /** The mpv core, started on first use; null, with the reason shown, when libmpv is missing. */
     private fun core(): MpvCore? {
@@ -226,7 +294,14 @@ class MpvVideoSession(
                 autoSelect()
             }
             Mpv.EVENT_END_FILE -> if (event.endReason == Mpv.END_FILE_REASON_ERROR && item != null) {
-                error = "This video can't play here (${mpv.errorText(event.endError)})."
+                error = if (onServer) SERVER_STOPPED else "This video can't play here (${mpv.errorText(event.endError)})."
+            }
+            Mpv.EVENT_PLAYBACK_RESTART -> if (!mpv.flag("eof-reached")) seekingToMs = null
+            Mpv.EVENT_COMMAND_REPLY -> adding.remove(event.userdata)?.let { url ->
+                if (event.error < 0) {
+                    added.remove(url)
+                    log("A streamed subtitle didn't load (${mpv.errorText(event.error)})")
+                }
             }
             Mpv.EVENT_PROPERTY_CHANGE -> if (event.userdata == MpvCore.TRACKS_CHANGED && loaded) autoSelect()
         }
@@ -242,8 +317,12 @@ class MpvVideoSession(
             if (code >= 0) added[s.path] = Added(s.language, forced = false, preferred = false) else log("Subtitle ${s.path} didn't load")
         }
         streamed.filter { it.url !in added }.forEach { s ->
-            val code = mpv.command("sub-add", s.url, "auto", s.label, s.language ?: "")
-            if (code >= 0) added[s.url] = Added(s.language, s.forced, s.preferred) else log("Torrent subtitle $s didn't load")
+            // Not waited for: one that is slow to come would hold up every control.
+            val userdata = nextAsync++
+            if (mpv.commandAsync(userdata, "sub-add", s.url, "auto", s.label, s.language ?: "") >= 0) {
+                adding[userdata] = s.url
+                added[s.url] = Added(s.language, s.forced, s.preferred)
+            }
         }
     }
 
@@ -264,9 +343,9 @@ class MpvVideoSession(
     private fun autoSelect() {
         val mpv = core ?: return
         val tracks = mpv.tracks()
-        val audio = options(tracks, "audio")
-        var heard = audioLanguage(tracks)
-        if (autoAudio) {
+        val audio = audioOptions(tracks)
+        var heard = audio.firstOrNull { it.selected }?.language
+        if (autoAudio && serverAudio.isEmpty()) {
             val choice = chooseAudio(preference, audio)
             if (choice is TrackChoice.Select) {
                 mpv.set("aid", trackId(choice.id))
@@ -289,8 +368,6 @@ class MpvVideoSession(
             }
         }
     }
-
-    private fun audioLanguage(tracks: List<MpvTrack>): String? = tracks.firstOrNull { it.type == "audio" && it.selected }?.language
 
     // The menu's options for mpv's tracks of [type], with what the app knows of the files it added.
     private fun options(tracks: List<MpvTrack>, type: String): List<MediaTrackOption> {
@@ -340,7 +417,9 @@ class MpvVideoSession(
             publishCast()
             return@withCore
         }
-        mpv.command("seek", "%.3f".format(java.util.Locale.ROOT, to / 1000.0), "absolute")
+        seekingToMs = to
+        spotMs = to
+        mpv.command("seek", seconds(to), "absolute")
         // The screen shows the new spot at once; mpv reports it once it gets there.
         _state.value = _state.value.copy(positionMs = to, ended = false)
     }
@@ -357,9 +436,8 @@ class MpvVideoSession(
 
     override fun selectAudio(id: String) = withCore { mpv ->
         if (onDevice) return@withCore castSelect(audio = id)
-        val tracks = mpv.tracks()
-        mpv.set("aid", trackId(id))
-        val language = options(tracks, "audio").firstOrNull { it.id == id }?.language
+        val language = audioOptions(mpv.tracks()).firstOrNull { it.id == id }?.language
+        if (serverAudio.isEmpty()) mpv.set("aid", trackId(id)) else switchServerAudio(id)
         if (language == null) {
             autoAudio = false
         } else {
@@ -388,7 +466,7 @@ class MpvVideoSession(
     override suspend fun showSubtitle(path: String): Boolean = withContext(lane) {
         val current = item ?: return@withContext false
         val mpv = core ?: return@withContext false
-        val (_, subtitles) = playableSources(current)
+        val subtitles = subtitleFiles(current)
         if (item != current || !loaded) return@withContext false
         val subtitle = subtitles.firstOrNull { it.path == path } ?: return@withContext false
         sidecars = subtitles
@@ -434,6 +512,10 @@ class MpvVideoSession(
             item = null
             loaded = false
             added.clear()
+            adding.clear()
+            serverUrl = null
+            serverAudio = emptyList()
+            onServer = false
             sidecars = emptyList()
             streamed = emptyList()
             _state.value = VideoState()
@@ -466,9 +548,18 @@ class MpvVideoSession(
             while (isActive) {
                 delay(TICK_MS)
                 refresh()
+                nudgeIfStuck()
                 if (++ticks % BARS_EVERY_TICKS == 0 && loaded && !onDevice) core?.let(bars::check)
             }
         }
+    }
+
+    // Playing, yet at the same spot as a tick ago.
+    private fun nudgeIfStuck() {
+        val mpv = core ?: return
+        val at = mpv.double("time-pos")
+        if (loaded && !onDevice && at == lastSpot && !mpv.flag("pause") && !mpv.flag("eof-reached")) mpv.nudge()
+        lastSpot = at
     }
 
     private fun refresh() {
@@ -478,22 +569,31 @@ class MpvVideoSession(
         val item = item ?: return
         val tracks = if (loaded) mpv.tracks() else emptyList()
         val paused = mpv.flag("pause")
-        val ended = loaded && mpv.flag("eof-reached")
-        val waiting = mpv.flag("paused-for-cache") || mpv.flag("seeking") || (!loaded && error == null)
         val position = mpv.double("time-pos")?.let { (it * 1000).toLong() }
+        val duration = mpv.double("duration")?.let { (it * 1000).toLong() }
+        // Read after the position, which jumps to the end with it.
+        var ended = loaded && mpv.flag("eof-reached")
+        if (!ended && loaded && error == null) (seekingToMs ?: position)?.let { spotMs = it }
+        // mpv takes a connection that breaks for the end of the file; the next episode must not start.
+        if (ended && onServer && cutShort(spotMs, duration)) {
+            ended = false
+            error = SERVER_STOPPED
+        }
+        val waiting = mpv.flag("paused-for-cache") || mpv.flag("seeking") || (!loaded && error == null)
         _state.value = VideoState(
             item = item,
             playing = loaded && !paused && !ended && !waiting && error == null,
-            positionMs = position ?: _state.value.positionMs,
-            durationMs = mpv.double("duration")?.let { (it * 1000).toLong() } ?: item.durationMs,
+            positionMs = if (error != null || position == null) spotMs else position,
+            durationMs = duration ?: item.durationMs,
             buffering = waiting && error == null,
             ended = ended,
             error = error,
             speed = mpv.double("speed")?.toFloat() ?: 1f,
             subtitleDelayMs = mpv.double("sub-delay")?.let { Math.round(it * 1000) } ?: 0,
-            audioTracks = options(tracks, "audio"),
+            audioTracks = audioOptions(tracks),
             subtitleTracks = options(tracks, "sub"),
             notice = notice,
+            canRetry = error != null && onServer,
         )
     }
 
@@ -509,7 +609,7 @@ class MpvVideoSession(
             if (here) {
                 val tracks = mpv.tracks()
                 castText = shownTextKey(tracks)
-                castAudio = options(tracks, "audio").firstOrNull { it.selected }?.id
+                castAudio = audioOptions(tracks).firstOrNull { it.selected }?.id
             }
             val position = if (here) mpv.double("time-pos")?.let { (it * 1000).toLong() } ?: 0 else _state.value.positionMs
             val playing = if (here) !mpv.flag("pause") else _state.value.playing
@@ -578,8 +678,10 @@ class MpvVideoSession(
         val mpv = core ?: return
         if (wasOnDevice && item != null) {
             // The player here picks up where the device was, with the tracks picked there.
-            mpv.command("seek", "%.3f".format(java.util.Locale.ROOT, positionMs / 1000.0), "absolute")
-            audio?.let { mpv.set("aid", trackId(it)) }
+            seekingToMs = positionMs
+            spotMs = positionMs
+            mpv.command("seek", seconds(positionMs), "absolute")
+            if (serverAudio.isEmpty()) audio?.let { mpv.set("aid", trackId(it)) }
             if (text == null) {
                 mpv.set("sid", "no")
             } else {
@@ -587,6 +689,7 @@ class MpvVideoSession(
                 track?.let { mpv.set("sid", it.id.toString()) }
             }
             mpv.set("pause", if (playing) "no" else "yes")
+            if (serverAudio.isNotEmpty()) audio?.let { switchServerAudio(it, positionMs) }
         }
         refresh()
     }
@@ -650,7 +753,7 @@ class MpvVideoSession(
     private fun remap() {
         val media = castMedia ?: return
         val tracks = core?.tracks().orEmpty()
-        trackMap = TrackMap.build(options(tracks, "audio"), textOptionsWithFiles(tracks), media.subtitles, receiverTracks)
+        trackMap = TrackMap.build(audioOptions(tracks), textOptionsWithFiles(tracks), media.subtitles, receiverTracks)
         if (onDevice) publishCast()
     }
 
@@ -732,8 +835,12 @@ class MpvVideoSession(
         val sources = library.sources(item.id).map { it.source }
         val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }?.path
             ?: runCatching { streamUri(item.id) }.getOrNull()
-        // A downloaded file deleted since is left out.
-        file to sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
+        file to subtitleFiles(item)
+    }
+
+    // A downloaded file deleted since is left out.
+    private suspend fun subtitleFiles(item: Playable): List<MediaSource.Subtitle> = withContext(Dispatchers.IO) {
+        library.sources(item.id).map { it.source }.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
     }
 
     private companion object {
@@ -759,7 +866,7 @@ internal fun trackId(optionId: String): String = optionId.substringAfter(':')
 internal fun trackOptions(tracks: List<MpvTrack>, unnamed: String): List<MediaTrackOption> =
     tracks.mapIndexed { n, t ->
         val language = t.language?.takeIf { it.isNotBlank() && it != "und" }
-        val name = language?.let { java.util.Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) ?: it }
+        val name = language?.let { java.util.Locale.forLanguageTag(languageBase(it) ?: it).displayLanguage.takeIf(String::isNotBlank) ?: it }
         val label = listOfNotNull(name, t.title?.takeIf { it.isNotBlank() && it != name }).joinToString(" · ").ifEmpty { "$unnamed ${n + 1}" }
         MediaTrackOption("${t.type}:${t.id}", label, language, t.selected, forced = t.forced)
     }

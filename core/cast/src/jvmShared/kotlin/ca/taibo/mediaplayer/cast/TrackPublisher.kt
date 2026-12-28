@@ -108,6 +108,10 @@ class TrackPublisher(
             val file = File(p.path)
             SeekableMedia.file(file, mimeOf(file.name, video)) to file.name
         }
+        // The original, relayed, so the device never gets the user's token.
+        PlaySource.Server -> sources.serverFile(id)?.let { f ->
+            LoopbackMedia(f.url, mimeOf(f.name, video), f.sizeBytes) to f.name
+        }
         is PlaySource.Stream -> streaming?.let { engine ->
             val info = sources.ensureAdded(p.infoHash)
             val file = info.files.firstOrNull { it.index == p.file }

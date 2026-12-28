@@ -92,7 +92,7 @@ class ReleaseRankingTest {
     }
 
     @Test
-    fun onlyLoopbackUrlsAreFetched() {
+    fun noOtherRemoteUrlIsFetched() {
         var local: String? = null
         assertNull(sampleSource("http://example.com/movie.mkv") { local = it; null })
         assertEquals("http://example.com/movie.mkv", local)

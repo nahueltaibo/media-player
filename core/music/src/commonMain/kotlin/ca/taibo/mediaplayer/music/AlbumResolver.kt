@@ -304,7 +304,8 @@ class AlbumResolver(
             track.id to when (sources.playable(track.id)) {
                 is PlaySource.Local -> TrackAvailability.Downloaded
                 is PlaySource.Stream -> TrackAvailability.ReadyToStream
-                null -> TrackAvailability.NotFound
+                // The server plays movies and episodes only.
+                PlaySource.Server, null -> TrackAvailability.NotFound
             }
         },
     )

@@ -37,6 +37,8 @@ internal interface MpvLibrary : Library {
 
     fun mpv_observe_property(handle: Pointer, replyUserdata: Long, name: String, format: Int): Int
 
+    fun mpv_unobserve_property(handle: Pointer, userdata: Long): Int
+
     fun mpv_wait_event(handle: Pointer, timeout: Double): Pointer
 
     fun mpv_wakeup(handle: Pointer)
@@ -66,6 +68,7 @@ private interface LibC : Library {
 
 internal object Mpv {
     const val EVENT_SHUTDOWN = 1
+    const val EVENT_COMMAND_REPLY = 5
     const val EVENT_END_FILE = 7
     const val EVENT_FILE_LOADED = 8
     const val EVENT_PLAYBACK_RESTART = 21
@@ -92,8 +95,9 @@ internal object Mpv {
             }
             System.getenv("MPV_LIBRARY_DIR")?.let { dir -> names.forEach { NativeLibrary.addSearchPath(it, dir) } }
             var failure: Throwable? = null
+            // mpv takes UTF-8 everywhere; JNA would use the system's own encoding, which on Windows lacks most letters.
             for (name in names) {
-                val loaded = runCatching { Native.load(name, MpvLibrary::class.java) }
+                val loaded = runCatching { Native.load(name, MpvLibrary::class.java, mapOf(Library.OPTION_STRING_ENCODING to "UTF-8")) }
                 loaded.onSuccess { return@runCatching it }.onFailure { failure = failure ?: it }
             }
             throw IllegalStateException("libmpv isn't installed", failure)

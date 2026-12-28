@@ -75,7 +75,9 @@ class TorrentSubtitles(
         val torrent = stored.firstNotNullOfOrNull { it as? MediaSource.TorrentFile } ?: return null
         return try {
             // A cached video plays without its torrent; adding it back only for subtitles isn't worth the traffic.
-            if (streaming.added(torrent.infoHash) == null && sources.playable(id) !is PlaySource.Stream) return null
+            // The server's copy may be another release, which the torrent's subtitles don't fit.
+            val plays = sources.playable(id)
+            if (plays is PlaySource.Server || (streaming.added(torrent.infoHash) == null && plays !is PlaySource.Stream)) return null
             sources.ensureAdded(torrent.infoHash)
             torrent.infoHash to streaming.subtitles(torrent.infoHash, torrent.fileIndex)
         } catch (e: CancellationException) {

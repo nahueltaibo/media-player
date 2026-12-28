@@ -33,6 +33,10 @@ Plus, per ABI:
 
 The Java classes in `androidx.media3.decoder.ffmpeg` and the JNI wrapper `ffmpeg_jni.cc` are copyright The Android Open Source Project, under the Apache License 2.0. Source: [`decoder_ffmpeg` at commit `8c6678b`](https://github.com/androidx/media/tree/8c6678b657ede1e7883fc164ef73ed483c7796c3/libraries/decoder_ffmpeg) (Media3 1.11.1).
 
+## Jellyfin Kotlin SDK
+
+The Android and Windows apps talk to the user's Jellyfin server through the unmodified [Jellyfin Kotlin SDK](https://github.com/jellyfin/jellyfin-sdk-kotlin/tree/v1.9.2) 1.9.2 (LGPL-3.0), copyright the Jellyfin contributors, and [OkHttp](https://github.com/square/okhttp) (Apache-2.0). To use another version of the SDK, change `jellyfin` in [`gradle/libs.versions.toml`](gradle/libs.versions.toml) and build the app again.
+
 ## Replacing or relinking FFmpeg
 
 `libffmpegJNI.so` sits at `lib/<abi>/libffmpegJNI.so` in the APK, so you can swap in your own FFmpeg build, align the APK with `zipalign -P 16 -f 4 in.apk out.apk` and sign it again with `apksigner`. [`player/ffmpeg/build-ffmpeg.sh`](player/ffmpeg/build-ffmpeg.sh) builds it with this link command (arm64-v8a adds `-Wl,-Bsymbolic`):

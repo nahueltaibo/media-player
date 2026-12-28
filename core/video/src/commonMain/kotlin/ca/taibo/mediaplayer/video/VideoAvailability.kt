@@ -6,7 +6,18 @@ import ca.taibo.mediaplayer.db.TorrentCandidate
 import ca.taibo.mediaplayer.model.MediaSource
 
 /** Whether a movie or an episode plays, as its page's badge says. */
-enum class VideoAvailability { Downloaded, ReadyToStream, NotFound }
+enum class VideoAvailability {
+    Downloaded,
+
+    /** On the user's media server. */
+    OnServer,
+    ReadyToStream,
+    NotFound,
+    ;
+
+    /** Whether Play works at once. */
+    val plays get() = this != NotFound
+}
 
 /**
  * Finds out whether videos play, as [AlbumResolver] does for albums. [known] answers from what
@@ -21,7 +32,7 @@ interface VideoResolver {
     /** True when videos outside the library can play: pages then offer Play for them. */
     val streams: Boolean get() = false
 
-    /** What Play waits on: searches now unless a source is known. Ready or Downloaded means it plays. */
+    /** What Play waits on: searches now unless a source is known. */
     suspend fun resolve(target: VideoTarget): VideoAvailability? = known(target)
 
     /** The torrents considered for [target], in the order they are tried. */

@@ -63,7 +63,20 @@ data class VideoState(
     val notice: String? = null,
     /** How much later than their timing subtitles show; negative shows them earlier. */
     val subtitleDelayMs: Long = 0,
+    /** With an [error] that playing again from [positionMs] may get past, as when the user's server stopped answering. */
+    val canRetry: Boolean = false,
 )
+
+/** What the player says when the user's own server stops sending a video. */
+const val SERVER_STOPPED = "Your server stopped sending this video. Check that it's on and reachable, then retry."
+
+/**
+ * Whether a video that ended at [positionMs] was cut off, as when its server goes away: some
+ * players report that as the end. The last frames often come a little before the length says.
+ */
+fun cutShort(positionMs: Long, durationMs: Long?): Boolean = durationMs != null && positionMs < durationMs - CUT_SHORT_MS
+
+private const val CUT_SHORT_MS = 30_000L
 
 /**
  * Plays one movie or episode full screen. It is separate from the music [Player], whose queue

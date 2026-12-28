@@ -1,0 +1,20 @@
+-- What the user's media server held when it was last asked: movies, shows and episodes by their TMDB
+-- ids, such as tmdb:movie:603, and the server's own id for each. Replaced whole on each refresh.
+-- Episodes have no title here: only movies and shows are listed.
+CREATE TABLE server_item (
+    id TEXT NOT NULL PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    poster_url TEXT,
+    added_at INTEGER NOT NULL
+);
+
+serverItems:
+SELECT * FROM server_item;
+
+addServerItem:
+INSERT OR REPLACE INTO server_item(id, server_id, title, year, poster_url, added_at) VALUES ?;
+
+clearServerItems:
+DELETE FROM server_item;

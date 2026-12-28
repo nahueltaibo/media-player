@@ -389,10 +389,15 @@ fun VideoScreen(services: AppServices, navigator: Navigator) {
             )
         }
         state.error?.let {
-            Text(
-                it, color = Color.White, style = AppTheme.type.body,
-                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f)).padding(Space.l),
-            )
+            Column(
+                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f)).padding(Space.l),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                Text(it, color = Color.White, style = AppTheme.type.body, textAlign = TextAlign.Center)
+                if (state.canRetry) {
+                    Button(modifier = Modifier.focusRing(), onClick = { video.play(item, state.positionMs) }) { Text("Retry") }
+                }
+            }
         }
         // Passing messages, such as why a cast came back to the phone.
         (state.notice ?: WAITING_FOR_SPACE.takeIf { waitingForSpace(services) && state.buffering })?.let {

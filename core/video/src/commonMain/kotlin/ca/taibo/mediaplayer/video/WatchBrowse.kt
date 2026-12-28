@@ -126,6 +126,12 @@ class WatchBrowse(
         return interleave(lists.map { it.getOrDefault(emptyList()) }).map { hit -> entryOf(hit, owned) }
     }
 
+    /** [hits] with the library's own movie or show for each it has. */
+    suspend fun entriesFor(hits: List<VideoHit>): List<WatchEntry> {
+        val owned = libraryByTmdb()
+        return hits.map { entryOf(it, owned) }
+    }
+
     /** The library's movie or show for TMDB's [id], if it has one. */
     suspend fun localFor(kind: VideoKind, id: Long): VideoItem? = libraryByTmdb()[kind to id]
 

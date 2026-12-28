@@ -54,7 +54,8 @@ internal class StreamPlay(
     suspend fun refresh() {
         val id = TmdbIds.idOf(target) ?: return
         resumeMs = withContext(io) { VideoProgress.resumePoint(progress.progress(id)) }
-        hasVersions = withContext(io) { resolver.versions(target).isNotEmpty() }
+        // The server's copy plays before any torrent, so picking one would change nothing.
+        hasVersions = withContext(io) { resolver.known(target) != VideoAvailability.OnServer && resolver.versions(target).isNotEmpty() }
     }
 
     /** Finds a source, searching if none is known, then plays [item] from [startMs]; else says it's not available. */
@@ -71,7 +72,7 @@ internal class StreamPlay(
             } finally {
                 finding = false
             }
-            val plays = found == VideoAvailability.ReadyToStream || found == VideoAvailability.Downloaded
+            val plays = found?.plays == true
             failed = !plays
             revision++
             if (plays) open(item(), startMs)

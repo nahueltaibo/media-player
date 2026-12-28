@@ -80,6 +80,8 @@ class AppServices(
     val streaming get() = core.streaming
     val casting get() = core.casting
     val tmdb get() = core.tmdb
+    /** The user's media server; null where the app can't use one. */
+    val server get() = core.server
     val sleepTimer get() = core.sleepTimer
     /** Lives as long as the app, for work a closing screen leaves behind. */
     val background get() = core.scope

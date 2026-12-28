@@ -99,6 +99,7 @@ internal abstract class SqlStore(protected val rows: LibraryRows) {
     protected val queue get() = db.queueQueries
     protected val stream get() = db.streamQueries
     protected val settings get() = db.settingsQueries
+    protected val server get() = db.serverQueries
 
     protected fun Item.toItem(chapters: Boolean = true): CatalogItem = rows.toItem(this, chapters)
 

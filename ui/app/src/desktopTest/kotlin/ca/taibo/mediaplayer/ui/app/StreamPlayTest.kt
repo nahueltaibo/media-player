@@ -59,6 +59,15 @@ class StreamPlayTest {
     }
 
     @Test
+    fun playOpensWhatTheServerHas() = runTest {
+        val stream = stream(Resolver { VideoAvailability.OnServer })
+        stream.play(0) { movie }
+        advanceUntilIdle()
+        assertEquals(1, opened.size)
+        assertFalse(stream.failed)
+    }
+
+    @Test
     fun nothingFoundShowsNotAvailable() = runTest {
         val stream = stream(Resolver { VideoAvailability.NotFound })
         assertNull(stream.badge(null))

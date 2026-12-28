@@ -202,7 +202,8 @@ class StreamFollower(
      */
     suspend fun fetch(id: MediaId): Boolean {
         if (lock.withLock { id in pending }) return true
-        val stream = sources.playable(id) as? PlaySource.Stream ?: return false
+        // The server's copy plays, but a download comes from the torrent.
+        val stream = sources.playable(id, fromServer = false) as? PlaySource.Stream ?: return false
         if (lock.withLock { failedAt[id]?.let { now() - it < RETRY_MS } == true }) return false
         val started = runCatching {
             sources.ensureAdded(stream.infoHash)
@@ -287,7 +288,7 @@ class StreamFollower(
         val done = mutableListOf<MediaId>()
         var admitted = false
         for ((id, p) in pending) {
-            if (sources.playable(id) != p.stream) {
+            if (sources.playable(id, fromServer = false) != p.stream) {
                 done += id
                 continue
             }

@@ -176,7 +176,8 @@ class MediaLibrary private constructor(private val rows: LibraryRows) :
     QueueStore by SqlQueue(rows),
     SettingsStore by SqlSettings(rows),
     TorrentStore by SqlTorrents(rows),
-    DiscoveryStore by SqlDiscovery(rows) {
+    DiscoveryStore by SqlDiscovery(rows),
+    ServerStore by SqlServer(rows) {
     constructor(db: MediaDatabase) : this(LibraryRows(db))
 
     private val db get() = rows.db

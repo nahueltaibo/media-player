@@ -14,6 +14,8 @@ import ca.taibo.mediaplayer.engine.openSubtitleSearch
 import ca.taibo.mediaplayer.engine.openVideoCatalog
 import ca.taibo.mediaplayer.engine.startStreaming
 import ca.taibo.mediaplayer.engine.subtitleHash
+import ca.taibo.mediaplayer.jellyfin.MediaServer
+import ca.taibo.mediaplayer.jellyfin.ServerApi
 import ca.taibo.mediaplayer.library.ChapterReader
 import ca.taibo.mediaplayer.library.LibraryScanner
 import ca.taibo.mediaplayer.library.NoUserFiles
@@ -48,6 +50,7 @@ import ca.taibo.mediaplayer.video.SubtitleTimingFixer
 import ca.taibo.mediaplayer.video.TimingRecords
 import ca.taibo.mediaplayer.video.releaseNameOf
 import ca.taibo.mediaplayer.music.PreResolver
+import ca.taibo.mediaplayer.streaming.PlaySource
 import ca.taibo.mediaplayer.streaming.PrivacySettings
 import ca.taibo.mediaplayer.streaming.SecretStore
 import ca.taibo.mediaplayer.streaming.SourceResolver
@@ -56,6 +59,7 @@ import ca.taibo.mediaplayer.streaming.StreamFollower
 import ca.taibo.mediaplayer.streaming.StreamGate
 import ca.taibo.mediaplayer.streaming.StreamRules
 import ca.taibo.mediaplayer.video.StreamingVideoResolver
+import ca.taibo.mediaplayer.video.ServerVideoResolver
 import ca.taibo.mediaplayer.video.SubtitleLanguages
 import ca.taibo.mediaplayer.video.TmdbAccess
 import ca.taibo.mediaplayer.streaming.TmdbIds
@@ -73,6 +77,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlin.jvm.Synchronized
 import kotlinx.coroutines.launch
@@ -104,6 +110,8 @@ class Platform(
     val now: () -> Long,
     /** Movies and episodes; null where video can't play. */
     val video: VideoSetup? = null,
+    /** Reaches the user's own media server, which plays movies and episodes; null where the app can't use one. */
+    val server: ServerApi? = null,
     val log: (tag: String, message: String) -> Unit = { _, _ -> },
     val listenLog: (String) -> Unit = {},
     /** Starts the engine in a folder; tests swap it. */
@@ -124,7 +132,7 @@ class VideoSetup(
     val openSubtitlesKey: String,
     val subtitleDir: String,
     /** Reads both ends of a video file, for its subtitle hash. */
-    val sample: (String) -> FileSample?,
+    val sample: (uri: String, onServer: Boolean) -> FileSample?,
     val forceQuotaOut: () -> Boolean = { false },
     val today: () -> Long,
     val session: (VideoSessionParts) -> VideoPlayback,
@@ -139,7 +147,10 @@ class VideoSessionParts(
     val music: Player,
     val casting: Casting,
     val streamUri: (MediaId) -> String?,
-    val torrentSubtitles: (MediaId) -> Flow<List<StreamSubtitle>>,
+    /** The subtitle files the video's torrent or the user's server holds for it. */
+    val streamSubtitles: (MediaId) -> Flow<List<StreamSubtitle>>,
+    /** Whether a URL from [streamUri] is the user's server's. */
+    val fromServer: (String) -> Boolean,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */
@@ -165,7 +176,7 @@ class VideoServices(
     val subtitleLanguages: SubtitleLanguages,
     /** Null without an OpenSubtitles key. */
     val subtitles: OnlineSubtitles?,
-    /** Finds torrents for TMDB movies and episodes; null without the engine. */
+    /** Finds sources for TMDB movies and episodes; null with neither the engine nor a server to use. */
     val resolver: VideoResolver?,
     val nextEpisodes: NextEpisodes,
     /** Syncs subtitles to the video's voices; null where the platform can't decode audio. */
@@ -181,6 +192,8 @@ class AppCore(
     val casting: Casting,
     val sources: SourceResolver,
     val tmdb: TmdbAccess,
+    /** The user's media server; null where the app can't use one. */
+    val server: MediaServer?,
     /** Open Library, opened on first use, which may block; null while it can't open. */
     val books: () -> BookCatalog?,
     val sleepTimer: SleepTimer,
@@ -227,7 +240,11 @@ fun buildAppCore(p: Platform): AppCore {
     val engineError = started.exceptionOrNull()?.let { it.cause?.message ?: it.message ?: "unknown error" }
     // Without the engine no torrent plays, so browsing lists files on the device only.
     if (engine == null) library.setStreams(false)
-    val sources = SourceResolver(library, engine, p.files, now)
+    // It plays only video, so it is there only where video plays.
+    val server = p.server?.takeIf { p.video != null }?.let { api ->
+        MediaServer(library, p.secrets, api, p.unmetered, scope, log = { p.log("MediaServer", it) })
+    }
+    val sources = SourceResolver(library, engine, p.files, server, now)
     val local = p.localPlayer(sources, engine)
     val casting = Casting(local, p.castFinders(p.castScope), p.publisher(sources, engine), p.castScope)
     val player = casting.player
@@ -238,7 +255,11 @@ fun buildAppCore(p: Platform): AppCore {
             TorrentSubtitles(library, it, sources, subtitleLanguages!!::get, log = { m -> p.log("TorrentSubtitles", m) })
         }
         setup.session(
-            VideoSessionParts(player, casting, sources::uri) { torrentSubtitles?.forVideo(it) ?: emptyFlow() },
+            VideoSessionParts(
+                player, casting, sources::uri,
+                streamSubtitles = { id -> merge(torrentSubtitles?.forVideo(id) ?: emptyFlow(), server?.subtitles(id) ?: emptyFlow()) },
+                fromServer = { url -> server?.serves(url) == true },
+            ),
         )
     }
 
@@ -277,7 +298,7 @@ fun buildAppCore(p: Platform): AppCore {
         followerRef = follower
         val keeper = OfflineKeeper(
             library, resolver, follower, sources, bookResolver,
-            findVideo = { id -> TmdbIds.targetOf(id)?.let { videoResolver?.resolve(it) } },
+            findVideo = { id -> TmdbIds.targetOf(id)?.let { videoResolver?.findTorrent(it) } },
             now = now,
         )
         // Where mobile data can't be told from Wi-Fi, Wi-Fi only never pauses anything.
@@ -312,15 +333,16 @@ fun buildAppCore(p: Platform): AppCore {
     val video = p.video?.let { setup ->
         val subtitles = OnlineSubtitles(
             library, setup.openSubtitlesKey, ::openSubtitleSearch, subtitleLanguages!!, tmdb::catalog,
-            sample = setup.sample, hash = { subtitleHash(it.size, it.head, it.tail) },
+            sample = { setup.sample(it, server?.owns(it) == true) }, hash = { subtitleHash(it.size, it.head, it.tail) },
             dir = setup.subtitleDir, now = now, forceQuotaOut = setup.forceQuotaOut,
             // A torrent stream is hashed through its loopback URL, so OpenSubtitles can say which subtitles are in sync.
-            locate = { id -> sources.uri(id) },
-            releaseName = { id -> releaseNameOf(library, engine, id) },
+            locate = { id -> sources.fileUri(id) },
+            // The server's copy may be another release than the torrent's.
+            releaseName = { id -> if (sources.playable(id) is PlaySource.Server) null else releaseNameOf(library, engine, id) },
         )
         val videoPlayer = playback!!
         val sync = setup.speechAudio?.let { audio ->
-            val fixer = SubtitleTimingFixer(audio, locate = { id -> sources.uri(id) }, log = { m -> p.log("SubtitleTiming", m) })
+            val fixer = SubtitleTimingFixer(audio, locate = { id -> sources.fileUri(id) }, log = { m -> p.log("SubtitleTiming", m) })
             SubtitleSyncer(
                 fixer, setup.timingRecords, scope,
                 // The fixed file replaces the shown one where it plays; the video doesn't stop.
@@ -328,12 +350,14 @@ fun buildAppCore(p: Platform): AppCore {
                 log = { m -> p.log("SubtitleTiming", m) },
             )
         }
+        val resolver = videoResolver ?: server?.let { ServerVideoResolver(library, sources) { it.account.value != null } }
         val nextEpisodes = NextEpisodes(
-            library, setup.today, tmdb::catalog, videoResolver, streaming?.follower,
+            library, setup.today, tmdb::catalog, resolver, streaming?.follower,
             log = { m -> p.log("NextEpisodes", m) },
         )
         VideoProgress(library, now).follow(videoPlayer, scope)
-        VideoServices(videoPlayer, subtitleLanguages, subtitles.takeIf { it.available }, videoResolver, nextEpisodes, sync)
+        server?.follow(videoPlayer.state.map { it.item?.id })
+        VideoServices(videoPlayer, subtitleLanguages, subtitles.takeIf { it.available }, resolver, nextEpisodes, sync)
     }
 
     PlayHistory(library, now).follow(player, scope)
@@ -351,7 +375,7 @@ fun buildAppCore(p: Platform): AppCore {
         log = { p.log("MediaDeleter", it) },
     )
     return AppCore(
-        library, p.scanner, player, casting, sources, tmdb, bookCatalog, sleepTimer, streaming, video, engineError, scope, now, deleter,
+        library, p.scanner, player, casting, sources, tmdb, server, bookCatalog, sleepTimer, streaming, video, engineError, scope, now, deleter,
     )
 }
 

@@ -29,11 +29,11 @@ fun sampleFile(path: String): FileSample? =
 private const val STREAM_TIMEOUT_MS = 20_000
 
 /**
- * [sampleUrl] for a loopback stream URL, [local] for anything else. Only the app's own loopback
- * server is read, never a remote address.
+ * [sampleUrl] for a loopback stream URL or, when [onServer] says it is one, a file on the server the
+ * user signed in to; [local] for anything else. No other remote address is read.
  */
-fun sampleSource(uri: String, local: (String) -> FileSample?): FileSample? =
-    if (uri.startsWith("http://127.0.0.1:") || uri.startsWith("http://localhost:")) sampleUrl(uri) else local(uri)
+fun sampleSource(uri: String, onServer: Boolean = false, local: (String) -> FileSample?): FileSample? =
+    if (onServer || uri.startsWith("http://127.0.0.1:") || uri.startsWith("http://localhost:")) sampleUrl(uri) else local(uri)
 
 /**
  * The size and first and last 64 KiB of a stream served with byte ranges, such as a torrent's

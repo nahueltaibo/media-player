@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +42,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,7 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.taibo.mediaplayer.db.PlaybackProgress
 import ca.taibo.mediaplayer.engine.CatalogSupersededException
+import ca.taibo.mediaplayer.engine.VideoHit
 import ca.taibo.mediaplayer.engine.VideoKind
+import ca.taibo.mediaplayer.jellyfin.MediaServer
 import ca.taibo.mediaplayer.library.ScanState
 import ca.taibo.mediaplayer.model.CatalogItem
 import ca.taibo.mediaplayer.model.Episode
@@ -91,6 +95,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
@@ -152,6 +157,13 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
     LaunchedEffect(Unit) {
         trending = withContext(Dispatchers.IO) { runCatching { browse.trending() }.getOrDefault(emptyList()) }
     }
+    val titles by remember(services) { services.server?.recent ?: MutableStateFlow(emptyList()) }.collectAsState()
+    val onServer by produceState(emptyList<WatchEntry>(), titles) {
+        val hits = titles.map {
+            VideoHit(it.tmdbId, if (it.isShow) VideoKind.Show else VideoKind.Movie, it.title, null, it.year, null, it.posterUrl, null)
+        }
+        value = withContext(Dispatchers.IO) { browse.entriesFor(hits) }
+    }
 
     // Select all and Shift+click run over the movies, then the shows, as the shelves list them.
     SelectableItems(
@@ -161,7 +173,7 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
             m + sh
         },
     )
-    LazyColumn(contentPadding = padding) {
+    PullToRefreshServer(services.server) { LazyColumn(contentPadding = padding) {
         item { ScreenHeader("Watch", onSettings) }
         item { SearchBox(query, onChange = { query = it }, onSearch = { submitted = query.trim() }) }
         results?.let {
@@ -175,8 +187,9 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
             // What streamed and was left part watched comes first, as on a full library.
             continuing.firstOrNull()?.let { item { Hero(it, progress, services, navigator) } }
             videoShelf("Continue watching", continuing, progress, services, navigator)
+            posterShelf(ON_SERVER, onServer, WatchFilter.All, navigator)
             // Something already streamed, so saying no videos were found would be wrong; folders stay in Settings.
-            if (continuing.isEmpty()) item {
+            if (continuing.isEmpty() && onServer.isEmpty()) item {
                 FolderEmptyState(
                     services, FolderKind.Watch, Icons.Filled.Movie,
                     "Add your movies and shows",
@@ -185,7 +198,7 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
                     modifier = Modifier.padding(top = Space.xl),
                 )
             }
-            trendingShelf(trending, WatchFilter.All, navigator)
+            posterShelf(TRENDING, trending, WatchFilter.All, navigator)
             return@LazyColumn
         }
         val hero = continuing.firstOrNull() ?: recent.firstOrNull()
@@ -209,13 +222,37 @@ fun WatchHome(services: AppServices, navigator: Navigator, padding: PaddingValue
             videoShelf("Unwatched", unwatched, progress, services, navigator)
         } else {
             videoShelf("Continue watching", continuing.filter(::keep), progress, services, navigator)
+            posterShelf(ON_SERVER, onServer, filter, navigator)
             videoShelf("Recently added", recent.filter(::keep), progress, services, navigator)
             if (filter != WatchFilter.Shows) videoShelf("Movies", loadedMovies, progress, services, navigator)
             if (filter != WatchFilter.Movies) videoShelf("Shows", loadedShows, progress, services, navigator)
-            trendingShelf(trending, filter, navigator)
+            posterShelf(TRENDING, trending, filter, navigator)
         }
         item { Spacer(Modifier.padding(bottom = Space.xl)) }
-    }
+    } }
+}
+
+/** Pulling the page down asks the user's server what it holds now; nothing to pull without one. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PullToRefreshServer(server: MediaServer?, content: @Composable () -> Unit) {
+    val account by remember(server) { server?.account ?: MutableStateFlow(null) }.collectAsState()
+    if (server == null || account == null) return content()
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    PullToRefreshBox(
+        refreshing,
+        onRefresh = {
+            scope.launch {
+                refreshing = true
+                try {
+                    withContext(Dispatchers.IO) { server.refresh() }
+                } finally {
+                    refreshing = false
+                }
+            }
+        },
+    ) { content() }
 }
 
 // The newest unfinished item, or else the newest added, with a frame big enough to pick from.
@@ -476,7 +513,7 @@ private fun entryKind(entry: WatchEntry) = when (entry) {
     is WatchEntry.Catalog -> entry.hit.kind
 }
 
-private fun LazyListScope.trendingShelf(entries: List<WatchEntry>, filter: WatchFilter, navigator: Navigator) {
+private fun LazyListScope.posterShelf(title: String, entries: List<WatchEntry>, filter: WatchFilter, navigator: Navigator) {
     val shown = when (filter) {
         WatchFilter.All -> entries
         WatchFilter.Movies -> entries.filter { entryKind(it) == VideoKind.Movie }
@@ -484,8 +521,8 @@ private fun LazyListScope.trendingShelf(entries: List<WatchEntry>, filter: Watch
         WatchFilter.Unwatched -> emptyList()
     }
     if (shown.isEmpty()) return
-    item(key = "trending") {
-        Shelf("Trending this week") {
+    item(key = title) {
+        Shelf(title) {
             items(shown, key = { entryKey(it) }) { entry ->
                 MediaCard(
                     entry.title, entry.year?.toString(), CardStyle.Poster,
@@ -517,3 +554,5 @@ internal fun open(item: CatalogItem, navigator: Navigator) {
 }
 
 private const val SHELF_SIZE = 20
+private const val ON_SERVER = "On your server"
+private const val TRENDING = "Trending this week"

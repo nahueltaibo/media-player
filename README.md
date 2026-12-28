@@ -47,6 +47,7 @@ On an ultrawide monitor, Fill crops the black bars so the film reaches both edge
 ### Watch
 - Turns a folder of movies and shows into a library with posters, plots, seasons and episodes from TMDB.
 - Search for a movie or show and stream it, or download a whole season or the episodes you pick.
+- Sign in to your own [Jellyfin](https://jellyfin.org) server (version 12 or later) and its movies and shows play from there, at the quality you pick.
 - Continue watching, resume where you stopped, audio and subtitle tracks, playback speed.
 - Subtitles from your files or downloaded from OpenSubtitles, with automatic timing correction and a manual earlier/later control.
 - Fit or Fill on wide screens, with black bars baked into the video cropped away.

@@ -185,6 +185,8 @@ internal fun SettingsSheet(
                 }
             }
 
+            services.server?.let { ServerSection(it) }
+
             services.streaming?.let {
                 NetworkSettings(it.rules)
                 it.discovery?.let { d -> DiscoverySetting(d) }

@@ -25,7 +25,7 @@ class BookResolverTest {
     private val library = openMediaLibrary(null)
     private val engine = FakeStreaming()
     private var clock = 1_000L
-    private val sources = SourceResolver(library, engine, FakeFiles(), { clock })
+    private val sources = SourceResolver(library, engine, FakeFiles()) { clock }
     private val resolver = BookResolver(library, engine, sources, { clock }, opening = EmptyCoroutineContext)
     private val pride = Book(
         CatalogIds.book("OL66554W"), "Pride and Prejudice", "Jane Austen",

@@ -42,6 +42,7 @@ import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.SERVER_STOPPED
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.TrackChoice
 import ca.taibo.mediaplayer.playback.TrackPreference
@@ -82,10 +83,12 @@ class VideoSession(
     private val library: MediaLibrary,
     private val music: Player,
     private val casting: Casting?,
-    /** Where a video with no file of the user's plays from: a cached file or a stream URL. Blocks. */
+    /** Where a video with no file of the user's plays from: a cached file, their server or a stream URL. Blocks. */
     private val streamUri: (MediaId) -> String? = { null },
-    /** The subtitle files the video's torrent holds for it, as they download. */
-    private val torrentSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
+    /** The subtitle files the video's torrent holds for it, as they download, or the user's server's. */
+    private val streamSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
+    /** Whether a [streamUri] is the user's server's. */
+    private val fromServer: (String) -> Boolean = { false },
 ) : VideoPlayback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(VideoState())
@@ -103,6 +106,7 @@ class VideoSession(
     private var item: Playable? = null
     private var tracks: Tracks = Tracks.EMPTY
     private var error: String? = null
+    private var onServer = false
     private var ticker: Job? = null
 
     // The open in progress: it suspends for the cast handoff and the database, and close() cancels it.
@@ -163,7 +167,7 @@ class VideoSession(
         autoAudio = true
         autoText = true
         subtitleJob = scope.launch {
-            torrentSubtitles(item.id).catch { e -> Log.w(TAG, "Torrent subtitles failed: $e") }
+            streamSubtitles(item.id).catch { e -> Log.w(TAG, "Streamed subtitles failed: $e") }
                 .collect { addStreamed(item, it) }
         }
         playJob = scope.launch {
@@ -185,6 +189,7 @@ class VideoSession(
                 return@launch
             }
             this@VideoSession.file = file
+            onServer = fromServer(file)
             sidecars = subtitles
             val media = mediaItem(item, file, shown = null)
             val exo = playerBuilder()
@@ -222,7 +227,9 @@ class VideoSession(
                 }
 
                 override fun onPlayerError(e: PlaybackException) {
-                    error = "This video can't play here (${e.errorCodeName})."
+                    // Codes from 2000 are reading's; the rest are the file's or the decoder's.
+                    val reading = e.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                    error = if (onServer && reading) SERVER_STOPPED else "This video can't play here (${e.errorCodeName})."
                     refresh()
                 }
             })
@@ -748,6 +755,7 @@ class VideoSession(
             audioTracks = options(C.TRACK_TYPE_AUDIO),
             subtitleTracks = options(C.TRACK_TYPE_TEXT),
             notice = notice,
+            canRetry = error != null && onServer,
         )
         if (playing && ticker?.isActive != true) {
             ticker = scope.launch {

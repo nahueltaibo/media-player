@@ -1,0 +1,9 @@
+-- Schema 11: what the user's media server holds, by TMDB id.
+CREATE TABLE server_item (
+    id TEXT NOT NULL PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    poster_url TEXT,
+    added_at INTEGER NOT NULL
+);

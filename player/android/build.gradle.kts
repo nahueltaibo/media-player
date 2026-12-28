@@ -23,6 +23,8 @@ dependencies {
     api(project(":core:playback"))
     api(project(":core:cast"))
     implementation(libs.media3.exoplayer)
+    // DefaultMediaSourceFactory finds it by reflection, for .m3u8 URLs.
+    runtimeOnly(libs.media3.hls)
     // DefaultRenderersFactory finds FfmpegAudioRenderer by reflection.
     runtimeOnly(project(":player:ffmpeg"))
     implementation(libs.media3.session)

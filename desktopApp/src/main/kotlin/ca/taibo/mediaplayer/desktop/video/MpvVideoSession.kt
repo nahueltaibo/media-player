@@ -20,6 +20,7 @@ import ca.taibo.mediaplayer.model.Movie
 import ca.taibo.mediaplayer.model.Playable
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
+import ca.taibo.mediaplayer.playback.SERVER_STOPPED
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.subtitleTitle
 import ca.taibo.mediaplayer.playback.TrackChoice
@@ -29,6 +30,7 @@ import ca.taibo.mediaplayer.playback.VideoState
 import ca.taibo.mediaplayer.playback.VideoTrackPicks
 import ca.taibo.mediaplayer.playback.chooseAudio
 import ca.taibo.mediaplayer.playback.chooseSubtitle
+import ca.taibo.mediaplayer.playback.cutShort
 import ca.taibo.mediaplayer.ui.app.ZoomControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,10 +62,12 @@ class MpvVideoSession(
     private val library: MediaLibrary,
     private val music: Player,
     private val casting: Casting?,
-    /** Where a video with no file of the user's plays from: a cached file or a stream URL. Blocks. */
+    /** Where a video with no file of the user's plays from: a cached file, their server or a stream URL. Blocks. */
     private val streamUri: (MediaId) -> String? = { null },
-    /** The subtitle files the video's torrent holds for it, as they download. */
-    private val torrentSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
+    /** The subtitle files the video's torrent holds for it, as they download, or the user's server's. */
+    private val streamSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
+    /** Whether a [streamUri] is the user's server's. */
+    private val fromServer: (String) -> Boolean = { false },
     private val log: (String) -> Unit = { System.err.println("Video: $it") },
     /** mpv options over the player's own, for tests. */
     private val mpvOptions: Map<String, String> = emptyMap(),
@@ -84,6 +88,7 @@ class MpvVideoSession(
     private var requested: Playable? = null
     private var loaded = false
     private var error: String? = null
+    private var onServer = false
     private var playJob: Job? = null
     private var subtitleJob: Job? = null
     private var ticker: Job? = null
@@ -163,6 +168,7 @@ class MpvVideoSession(
             loaded = false
             added.clear()
             sidecars = subtitles
+            onServer = file != null && fromServer(file)
             val mpv = core() ?: return@launch
             if (file == null) {
                 dropCast(endDevice = true)
@@ -173,6 +179,8 @@ class MpvVideoSession(
             mpv.set("start", if (startMs > 0) "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
             mpv.set("speed", "1")
             mpv.set("sub-delay", "0")
+            // A torrent may wait long for peers; a server that is silent this long has gone away.
+            mpv.set("network-timeout", if (onServer) "30" else "60")
             mpv.set("pause", "no")
             // A video opened while casting, such as the next episode, goes to the same device.
             val device = castDevice
@@ -190,7 +198,7 @@ class MpvVideoSession(
                 startCast(device, startMs, play = true)
             }
             subtitleJob = scope.launch {
-                torrentSubtitles(item.id).catch { e -> log("Torrent subtitles failed: $e") }.collect { addStreamed(item, it) }
+                streamSubtitles(item.id).catch { e -> log("Streamed subtitles failed: $e") }.collect { addStreamed(item, it) }
             }
             startTicker()
         }
@@ -226,7 +234,7 @@ class MpvVideoSession(
                 autoSelect()
             }
             Mpv.EVENT_END_FILE -> if (event.endReason == Mpv.END_FILE_REASON_ERROR && item != null) {
-                error = "This video can't play here (${mpv.errorText(event.endError)})."
+                error = if (onServer) SERVER_STOPPED else "This video can't play here (${mpv.errorText(event.endError)})."
             }
             Mpv.EVENT_PROPERTY_CHANGE -> if (event.userdata == MpvCore.TRACKS_CHANGED && loaded) autoSelect()
         }
@@ -478,14 +486,20 @@ class MpvVideoSession(
         val item = item ?: return
         val tracks = if (loaded) mpv.tracks() else emptyList()
         val paused = mpv.flag("pause")
-        val ended = loaded && mpv.flag("eof-reached")
-        val waiting = mpv.flag("paused-for-cache") || mpv.flag("seeking") || (!loaded && error == null)
         val position = mpv.double("time-pos")?.let { (it * 1000).toLong() }
+        val duration = mpv.double("duration")?.let { (it * 1000).toLong() }
+        var ended = loaded && mpv.flag("eof-reached")
+        // mpv takes a connection that breaks for the end of the file; the next episode must not start.
+        if (ended && onServer && cutShort(position ?: _state.value.positionMs, duration)) {
+            ended = false
+            error = SERVER_STOPPED
+        }
+        val waiting = mpv.flag("paused-for-cache") || mpv.flag("seeking") || (!loaded && error == null)
         _state.value = VideoState(
             item = item,
             playing = loaded && !paused && !ended && !waiting && error == null,
             positionMs = position ?: _state.value.positionMs,
-            durationMs = mpv.double("duration")?.let { (it * 1000).toLong() } ?: item.durationMs,
+            durationMs = duration ?: item.durationMs,
             buffering = waiting && error == null,
             ended = ended,
             error = error,
@@ -494,6 +508,7 @@ class MpvVideoSession(
             audioTracks = options(tracks, "audio"),
             subtitleTracks = options(tracks, "sub"),
             notice = notice,
+            canRetry = error != null && onServer,
         )
     }
 

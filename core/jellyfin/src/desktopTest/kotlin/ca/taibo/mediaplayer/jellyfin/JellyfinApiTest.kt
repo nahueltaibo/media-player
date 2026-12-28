@@ -157,10 +157,10 @@ class JellyfinApiTest {
     fun aConvertedVideoOffersItsAudioAndSendsTheOneAskedFor() = runBlocking {
         answers["/Items/$ITEM/PlaybackInfo"] = 200 to source(
             directPlay = false,
-            ""","TranscodingUrl":"/videos/$ITEM/master.m3u8?ApiKey=k","DefaultAudioStreamIndex":1,"MediaStreams":[${audio(1, "ara", null)},${audio(2, "eng", "Commentary")}]""",
+            ""","TranscodingUrl":"/videos/$ITEM/master.m3u8?ApiKey=k","DefaultAudioStreamIndex":1,"MediaStreams":[${audio(1, "ara", null)},${audio(2, "eng", "Commentary")},${audio(3, "fra", null)}]""",
         )
         val plan = client().plan(ITEM, ServerQuality.P720)!!
-        assertEquals(listOf("Arabic", "English · Commentary"), plan.audio.map { it.label })
+        assertEquals(listOf("Arabic", "English · Commentary", "French"), plan.audio.map { it.label })
         assertEquals("server:1", plan.audio.single { it.selected }.id)
         val english = client().plan(ITEM, ServerQuality.P720, "server:2")!!
         assertEquals("server:2", english.audio.single { it.selected }.id)

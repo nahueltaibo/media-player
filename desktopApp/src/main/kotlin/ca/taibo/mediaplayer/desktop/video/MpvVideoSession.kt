@@ -31,6 +31,7 @@ import ca.taibo.mediaplayer.playback.VideoState
 import ca.taibo.mediaplayer.playback.VideoTrackPicks
 import ca.taibo.mediaplayer.playback.chooseAudio
 import ca.taibo.mediaplayer.playback.chooseSubtitle
+import ca.taibo.mediaplayer.playback.languageBase
 import ca.taibo.mediaplayer.playback.cutShort
 import ca.taibo.mediaplayer.ui.app.ZoomControl
 import kotlinx.coroutines.CoroutineScope
@@ -865,7 +866,7 @@ internal fun trackId(optionId: String): String = optionId.substringAfter(':')
 internal fun trackOptions(tracks: List<MpvTrack>, unnamed: String): List<MediaTrackOption> =
     tracks.mapIndexed { n, t ->
         val language = t.language?.takeIf { it.isNotBlank() && it != "und" }
-        val name = language?.let { java.util.Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) ?: it }
+        val name = language?.let { java.util.Locale.forLanguageTag(languageBase(it) ?: it).displayLanguage.takeIf(String::isNotBlank) ?: it }
         val label = listOfNotNull(name, t.title?.takeIf { it.isNotBlank() && it != name }).joinToString(" · ").ifEmpty { "$unnamed ${n + 1}" }
         MediaTrackOption("${t.type}:${t.id}", label, language, t.selected, forced = t.forced)
     }

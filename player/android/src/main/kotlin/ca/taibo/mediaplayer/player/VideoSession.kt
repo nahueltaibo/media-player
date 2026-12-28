@@ -54,6 +54,7 @@ import ca.taibo.mediaplayer.playback.VideoState
 import ca.taibo.mediaplayer.playback.VideoTrackPicks
 import ca.taibo.mediaplayer.playback.chooseAudio
 import ca.taibo.mediaplayer.playback.chooseSubtitle
+import ca.taibo.mediaplayer.playback.languageBase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -830,7 +831,7 @@ class VideoSession(
             Triple(language, format.label, format.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
         }
         val labels = trackLabels(
-            named.map { (language, label, _) -> language?.let { Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) } to label },
+            named.map { (language, label, _) -> language?.let { Locale.forLanguageTag(languageBase(it) ?: it).displayLanguage.takeIf(String::isNotBlank) } to label },
             if (type == C.TRACK_TYPE_AUDIO) "Track" else "Subtitles",
         )
         return found.mapIndexed { n, (g, i, group) ->

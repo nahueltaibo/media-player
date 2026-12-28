@@ -2,6 +2,7 @@ package ca.taibo.mediaplayer.jellyfin
 
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.StreamSubtitle
+import ca.taibo.mediaplayer.playback.languageBase
 import ca.taibo.mediaplayer.streaming.ServerFile
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
@@ -185,7 +186,7 @@ private class JellyfinClient(
         val sent = found.firstOrNull { audioId(it.index) == asked } ?: found.firstOrNull { it.index == source.defaultAudioStreamIndex } ?: found.firstOrNull()
         return found.mapIndexed { n, s ->
             val language = s.language?.takeIf { it.isNotBlank() && it != "und" }
-            val name = language?.let { Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
+            val name = language?.let { Locale.forLanguageTag(languageBase(it) ?: it).displayLanguage.ifBlank { it } }
             val label = listOfNotNull(name, s.title?.takeIf { it.isNotBlank() && it != name }).joinToString(" · ").ifEmpty { "Track ${n + 1}" }
             MediaTrackOption(audioId(s.index), label, language, selected = s === sent)
         }

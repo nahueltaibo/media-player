@@ -4,6 +4,8 @@ import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.languageBase
 import ca.taibo.mediaplayer.streaming.ServerFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
 import org.jellyfin.sdk.api.client.HttpMethod
@@ -233,8 +235,9 @@ private class JellyfinClient(
         }
     }
 
+    // The SDK reads answers on the caller's thread, and Android refuses that on its main one.
     private suspend fun <T> asking(refused: String? = null, call: suspend () -> T): T = try {
-        call()
+        withContext(Dispatchers.IO) { call() }
     } catch (e: InvalidStatusException) {
         when (e.status) {
             401 -> throw ServerException(refused ?: "The server refused this sign-in.", ServerException.Reason.SignIn, e)

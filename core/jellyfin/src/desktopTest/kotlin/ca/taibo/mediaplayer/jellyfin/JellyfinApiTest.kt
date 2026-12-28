@@ -3,9 +3,14 @@ package ca.taibo.mediaplayer.jellyfin
 import ca.taibo.mediaplayer.jellyfin.ServerException.Reason
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -172,6 +177,31 @@ class JellyfinApiTest {
         answers["/Videos/$ITEM/2/Stream.vtt"] = 200 to "WEBVTT"
         client().prepare(StreamSubtitle("$address/Videos/$ITEM/2/Stream.vtt?ApiKey=a%2Bk", "server:2", "eng", "English", forced = false, vtt = true))
         assertEquals("ApiKey=a%2Bk", asked.single().query)
+    }
+
+    @Test
+    fun theCallersThreadIsFreeWhileTheServerAnswers() {
+        // As Android's main thread must be. The answer's body comes late, after its headers.
+        val slow = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val answering = thread {
+            slow.accept().use {
+                it.getInputStream().read(ByteArray(4096))
+                it.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n".toByteArray()); flush() }
+                Thread.sleep(1_000)
+                it.getOutputStream().write("WEBVTT".toByteArray())
+            }
+        }
+        val at = "http://127.0.0.1:${slow.localPort}"
+        val client = JellyfinApi("Test", "0.2.0") { null }.connect(at, "device-1", "the-token", USER)
+        var ticks = 0
+        runBlocking {
+            val ticking = launch { while (true) { delay(20); ticks++ } }
+            client.prepare(StreamSubtitle("$at/2.vtt", "server:2", "eng", "English", forced = false, vtt = true))
+            ticking.cancel()
+        }
+        answering.join()
+        slow.close()
+        assertTrue(ticks > 25, "ticked $ticks times")
     }
 
     @Test

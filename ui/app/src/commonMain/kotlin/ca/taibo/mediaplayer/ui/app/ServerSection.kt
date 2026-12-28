@@ -194,7 +194,7 @@ private fun Search(server: MediaServer, enabled: Boolean, onPick: (String) -> Un
     val servers = found ?: return
     servers.forEach { s ->
         Column(
-            Modifier.fillMaxWidth().focusRing().clickable(enabled, role = Role.Button) { onPick(s.address) }.padding(vertical = Space.s),
+            Modifier.fillMaxWidth().focusRing().clickable(enabled, role = Role.Button) { onPick(s.address) }.padding(Space.s),
         ) {
             Text(s.name, style = AppTheme.type.body, color = c.text)
             Text(s.address, style = AppTheme.type.caption, color = c.muted)

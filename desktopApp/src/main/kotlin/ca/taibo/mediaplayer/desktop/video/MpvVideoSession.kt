@@ -180,8 +180,6 @@ class MpvVideoSession(
             mpv.set("start", if (startMs > 0) "%.3f".format(java.util.Locale.ROOT, startMs / 1000.0) else "none")
             mpv.set("speed", "1")
             mpv.set("sub-delay", "0")
-            // A torrent may wait long for peers; a server that is silent this long has gone away.
-            mpv.set("network-timeout", if (onServer) "30" else "60")
             mpv.set("pause", "no")
             // A video opened while casting, such as the next episode, goes to the same device.
             val device = castDevice

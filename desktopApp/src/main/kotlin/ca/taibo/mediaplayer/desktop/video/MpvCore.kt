@@ -46,6 +46,7 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
             "cache" to "yes",
             "demuxer-max-bytes" to "150MiB",
             "demuxer-readahead-secs" to "30",
+            // A torrent may wait for peers, and a server may take half a minute to start converting.
             "network-timeout" to "60",
             "ytdl" to "no",
             // Finds black bars stored in the picture, which BlackBars then crops.

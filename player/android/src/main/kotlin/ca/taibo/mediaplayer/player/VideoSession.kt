@@ -18,6 +18,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.text.TextRenderer
@@ -871,7 +873,8 @@ class VideoSession(
                 out.filterIsInstance<TextRenderer>().forEach { it.experimentalSetLegacyDecodingEnabled(true) }
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-        val sources = DefaultMediaSourceFactory(context).experimentalParseSubtitlesDuringExtraction(false)
+        val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(10_000).setReadTimeoutMs(STREAM_READ_TIMEOUT_MS)
+        val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).experimentalParseSubtitlesDuringExtraction(false)
         return ExoPlayer.Builder(context, renderers, sources)
     }
 

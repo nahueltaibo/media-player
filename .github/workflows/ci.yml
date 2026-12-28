@@ -151,7 +151,15 @@ jobs:
             :core:engine:desktopTest :core:library:desktopTest :core:playback:desktopTest :core:cast:desktopTest
             :core:jellyfin:desktopTest :core:streaming:desktopTest :core:music:desktopTest :core:video:desktopTest :core:app:desktopTest
             :ui:app:desktopTest :player:android:testDebugUnitTest :desktopApp:test' || '' }}
-        run: ./gradlew $TESTS :androidApp:assembleRelease
+        # Tests that still run after 15 minutes are stuck: their threads say where.
+        run: |
+          (
+            sleep 900
+            for pid in $(pgrep -f 'Gradle Test Executor'); do jstack -l "$pid" || true; done
+          ) &
+          watch=$!
+          trap 'pkill -P $watch || true; kill $watch 2>/dev/null || true' EXIT
+          ./gradlew $TESTS :androidApp:assembleRelease
 
       - name: Keep the APK
         uses: actions/upload-artifact@v5

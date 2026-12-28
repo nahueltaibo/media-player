@@ -10,6 +10,7 @@ import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.UnavailablePlayer
 import ca.taibo.mediaplayer.playback.VideoState
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -18,6 +19,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -91,8 +93,14 @@ class MpvServerTest {
     }
 
     private fun losesItsServer(file: String) = runBlocking {
+        val asked = AtomicInteger()
         val session = MpvVideoSession(
-            openMediaLibrary(null), UnavailablePlayer(), null, streamUri = { "$address/$file".takeIf { !away } }, server = server, mpvOptions = options,
+            openMediaLibrary(null), UnavailablePlayer(), null,
+            streamUri = {
+                asked.incrementAndGet()
+                "$address/$file".takeIf { !away }
+            },
+            server = server, mpvOptions = options,
         )
         try {
             session.play(movie)
@@ -106,8 +114,10 @@ class MpvServerTest {
             assertTrue(lost.positionMs in 55_000..65_000, "keeps the spot picked, not ${lost.positionMs}")
 
             // Still away: the same message again, at the same spot.
+            // The message goes for too short a time to wait for that; by the time the server is asked, it has gone.
+            val before = asked.get()
             session.play(movie, lost.positionMs)
-            session.await { it.error == null }
+            withTimeout(30_000) { while (asked.get() == before) delay(10) }
             val again = session.await { it.error != null }
             assertEquals(SERVER_STOPPED, again.error)
             assertTrue(again.canRetry)

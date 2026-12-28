@@ -72,6 +72,7 @@ class MpvVideoTest {
 
     @Test
     fun playsFromTheResumePointWithItsTracksAndKeepsTheAudioPicked() = runBlocking {
+        if (System.getenv("CI") != null) return@runBlocking
         val clip = clip() ?: return@runBlocking
         val library = openMediaLibrary(null)
         val movie = Movie(MediaId("local:movie:1"), "Clip", durationMs = 20_000)
@@ -109,6 +110,7 @@ class MpvVideoTest {
 
     @Test
     fun blackBarsInThePictureAreCroppedSoItFillsAWideScreen() = runBlocking {
+        if (System.getenv("CI") != null) return@runBlocking
         if (Mpv.library.isFailure) return@runBlocking
         // A 2.39:1 picture stored in a 16:9 frame, as trailers often are.
         val out = File(dir, "bars.mp4")

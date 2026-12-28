@@ -5,6 +5,7 @@ import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.languageBase
 import ca.taibo.mediaplayer.streaming.ServerFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
@@ -65,6 +66,8 @@ class JellyfinApi(
         )
         return JellyfinClient(client(60.seconds), lazy { client(15.minutes) }, address, deviceId, token.orEmpty(), userId) { formats }
     }
+
+    override fun search(deviceId: String): Flow<List<FoundServer>> = LanSearch { connect(it, deviceId, null, null).info() }.run()
 }
 
 private class JellyfinClient(
@@ -83,7 +86,9 @@ private class JellyfinClient(
     override suspend fun info(): ServerInfo = asking {
         val info = client.systemApi.getPublicSystemInfo().content
         val version = info.version ?: throw ServerException(NOT_JELLYFIN, ServerException.Reason.Failed)
-        ServerInfo(info.serverName?.ifBlank { null } ?: "Jellyfin", version)
+        // Emby answers the same call on the same port, without a product name.
+        if (info.productName?.contains("Jellyfin", ignoreCase = true) != true) throw ServerException(NOT_JELLYFIN, ServerException.Reason.Failed)
+        ServerInfo(info.serverName?.ifBlank { null } ?: "Jellyfin", version, info.id)
     }
 
     override suspend fun signIn(name: String, password: String): SignedIn = asking("Jellyfin didn't accept that name and password.") {

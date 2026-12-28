@@ -1,6 +1,8 @@
 package ca.taibo.mediaplayer.ui.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,8 +19,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import ca.taibo.mediaplayer.jellyfin.FoundServer
 import ca.taibo.mediaplayer.jellyfin.MediaServer
 import ca.taibo.mediaplayer.jellyfin.ServerAccount
 import ca.taibo.mediaplayer.jellyfin.ServerNetwork
@@ -135,6 +139,7 @@ private fun SignIn(server: MediaServer, last: ServerAccount?) {
         singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth().textEntry(),
     )
+    if (code == null) Search(server, enabled = !busy) { address = it }
     val shown = code
     if (shown != null) {
         Text("In Jellyfin, open your user menu, choose Quick Connect and type this code:", style = AppTheme.type.body, color = c.text)
@@ -162,4 +167,40 @@ private fun SignIn(server: MediaServer, last: ServerAccount?) {
         ) { Text("Use Quick Connect") }
     }
     message?.let { Text(it, style = AppTheme.type.body, color = c.accentInk) }
+}
+
+/** Looks for servers on this network, so nobody has to know an address; [onPick] gets the one picked. */
+@Composable
+private fun Search(server: MediaServer, enabled: Boolean, onPick: (String) -> Unit) {
+    val c = AppTheme.colors
+    val scope = rememberCoroutineScope()
+    var searching by remember { mutableStateOf(false) }
+    // Null until the first search.
+    var found by remember { mutableStateOf<List<FoundServer>?>(null) }
+    OutlinedButton(
+        modifier = Modifier.focusRing(), enabled = enabled && !searching,
+        onClick = {
+            searching = true
+            found = emptyList()
+            scope.launch {
+                try {
+                    server.search().collect { found = it }
+                } finally {
+                    searching = false
+                }
+            }
+        },
+    ) { Text(if (searching) "Looking on this network…" else "Find servers") }
+    val servers = found ?: return
+    servers.forEach { s ->
+        Column(
+            Modifier.fillMaxWidth().focusRing().clickable(enabled, role = Role.Button) { onPick(s.address) }.padding(vertical = Space.s),
+        ) {
+            Text(s.name, style = AppTheme.type.body, color = c.text)
+            Text(s.address, style = AppTheme.type.caption, color = c.muted)
+        }
+    }
+    if (servers.isEmpty() && !searching) {
+        Text("No Jellyfin server answered on this network. Type its address instead.", style = AppTheme.type.body, color = c.accentInk)
+    }
 }

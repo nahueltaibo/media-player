@@ -135,7 +135,7 @@ fun main() {
                 session = { parts ->
                     MpvVideoSession(
                         library, parts.music, parts.casting,
-                        streamUri = parts.streamUri, streamSubtitles = parts.streamSubtitles, fromServer = parts.fromServer,
+                        streamUri = parts.streamUri, streamSubtitles = parts.streamSubtitles, server = parts.server,
                     ).also { video = it }
                 },
                 speechAudio = MpvSpeechAudio { System.err.println("SpeechAudio: $it") },

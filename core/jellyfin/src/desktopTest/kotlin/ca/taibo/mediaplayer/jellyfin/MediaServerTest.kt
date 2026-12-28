@@ -2,10 +2,20 @@ package ca.taibo.mediaplayer.jellyfin
 
 import ca.taibo.mediaplayer.db.openMediaLibrary
 import ca.taibo.mediaplayer.jellyfin.ServerException.Reason
+import ca.taibo.mediaplayer.playback.MediaTrackOption
+import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.streaming.SecretStore
 import ca.taibo.mediaplayer.streaming.ServerFile
 import ca.taibo.mediaplayer.streaming.TmdbIds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -40,6 +50,9 @@ private class FakeServer : ServerApi, ServerClient {
     val planned = mutableListOf<Pair<String, ServerQuality>>()
     val ended = mutableListOf<String>()
     var signedOut = 0
+    var ready = CompletableDeferred(Unit)
+    var listing = CompletableDeferred(Unit)
+    val audioAsked = mutableListOf<String?>()
 
     override fun connect(address: String, deviceId: String, token: String?, userId: String?): ServerClient {
         connected += address to token
@@ -68,11 +81,20 @@ private class FakeServer : ServerApi, ServerClient {
 
     override suspend fun signOut() = answer { signedOut++; Unit }
 
-    override suspend fun videos() = answer { videos }
+    override suspend fun videos(): List<ServerVideo> {
+        listing.await()
+        return answer { videos }
+    }
 
-    override suspend fun plan(serverId: String, quality: ServerQuality) = answer {
+    override suspend fun plan(serverId: String, quality: ServerQuality, audio: String?) = answer {
         planned += serverId to quality
-        plan
+        audioAsked += audio
+        if (audio == null) plan else plan?.copy(url = "${plan?.url}?$audio", session = "session-$audio")
+    }
+
+    override suspend fun prepare(subtitle: StreamSubtitle) {
+        ready.await()
+        answer {}
     }
 
     override suspend fun original(serverId: String): ServerFile? = answer { ServerFile("http://homelab:8096/original/$serverId", "a.mkv", 5) }
@@ -211,6 +233,74 @@ class MediaServerTest {
         media.onPlaying(null)
         runCurrent()
         assertEquals(listOf("session-1"), server.ended)
+    }
+
+    @Test
+    fun theFirstListingOutlivesTheSignInScreen() = runBlocking {
+        server.videos = listOf(ServerVideo("m1", ServerVideoKind.Movie, "Movie", tmdbId = 10))
+        server.listing = CompletableDeferred()
+        val app = CoroutineScope(Dispatchers.Default)
+        val screen = CoroutineScope(Dispatchers.Default)
+        try {
+            val media = MediaServer(library, secrets, server, null, app)
+            screen.launch { media.signIn("homelab", "nahuel", "right") }
+            withTimeout(5_000) { media.account.first { it != null } }
+            // The screen shows the account now, and the sign-in form and its calls are gone.
+            screen.cancel()
+            server.listing.complete(Unit)
+            withTimeout(5_000) { media.recent.first { it.isNotEmpty() } }
+            assertTrue(media.holds(movie))
+        } finally {
+            app.cancel()
+        }
+    }
+
+    @Test
+    fun aRetryWhileTheServerIsAwayWaitsForItAndTheConversionGoesOn() = runTest {
+        val media = signedIn()
+        server.plan = PlayPlan("http://homelab:8096/hls", "session-1")
+        media.open(movie)
+        media.onPlaying(movie)
+        server.failure = gone
+        assertNull(media.open(movie))
+        assertTrue(media.keeps(movie))
+        runCurrent()
+        assertEquals(emptyList(), server.ended)
+        server.failure = null
+        assertEquals("http://homelab:8096/hls", media.open(movie))
+    }
+
+    @Test
+    fun anotherAudioTrackIsAnotherConversion() = runTest {
+        val media = signedIn()
+        val audio = listOf(MediaTrackOption("server:1", "Arabic", "ara", true), MediaTrackOption("server:2", "English", "eng", false))
+        server.plan = PlayPlan("http://homelab:8096/hls", "session-1", audio = audio)
+        val url = media.open(movie)!!
+        media.onPlaying(movie)
+        assertEquals(audio, media.audio(url))
+        assertEquals("http://homelab:8096/hls?server:2", media.withAudio(url, "server:2"))
+        runCurrent()
+        assertEquals(listOf(null, "server:2"), server.audioAsked.toList())
+        assertEquals(listOf("session-1"), server.ended)
+        assertFalse(media.serves(url))
+        assertTrue(media.serves("http://homelab:8096/hls?server:2"))
+        assertNull(media.withAudio(url, "server:1"))
+    }
+
+    @Test
+    fun subtitlesComeOnceTheServerHasThemReady() = runTest {
+        val media = signedIn()
+        val subtitle = StreamSubtitle("http://homelab:8096/2.vtt", "server:2", "eng", "English", forced = false, vtt = true)
+        server.plan = PlayPlan("http://homelab:8096/hls", "session-1", listOf(subtitle))
+        server.ready = CompletableDeferred()
+        val seen = mutableListOf<List<StreamSubtitle>>()
+        backgroundScope.launch { media.subtitles(movie).collect { seen += it } }
+        media.open(movie)
+        runCurrent()
+        assertEquals(emptyList(), seen.toList())
+        server.ready.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(listOf(subtitle)), seen.toList())
     }
 
     @Test

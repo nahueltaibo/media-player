@@ -53,9 +53,8 @@ internal fun profileFor(formats: List<VideoFormat>?, quality: ServerQuality): De
         ),
         containerProfiles = emptyList(),
         codecProfiles = limits,
-        // In the file when it comes unchanged, as a file beside a converted one, and burned in for pictures then.
+        // In the file when it comes unchanged, as a file beside a converted one, and left out for pictures then.
         subtitleProfiles = (TEXT_IN_FILE + PICTURES).map { SubtitleProfile(it, SubtitleDeliveryMethod.EMBED) } +
-            SubtitleProfile("vtt", SubtitleDeliveryMethod.EXTERNAL) +
-            PICTURES.map { SubtitleProfile(it, SubtitleDeliveryMethod.ENCODE) },
+            SubtitleProfile("vtt", SubtitleDeliveryMethod.EXTERNAL),
     )
 }

@@ -45,6 +45,7 @@ import ca.taibo.mediaplayer.model.profile
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.SERVER_STOPPED
+import ca.taibo.mediaplayer.playback.ServerStream
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.TrackChoice
 import ca.taibo.mediaplayer.playback.TrackPreference
@@ -89,8 +90,8 @@ class VideoSession(
     private val streamUri: (MediaId) -> String? = { null },
     /** The subtitle files the video's torrent holds for it, as they download, or the user's server's. */
     private val streamSubtitles: (MediaId) -> Flow<List<StreamSubtitle>> = { emptyFlow() },
-    /** Whether a [streamUri] is the user's server's. */
-    private val fromServer: (String) -> Boolean = { false },
+    /** The user's server, for the [streamUri]s that are its. */
+    private val server: ServerStream? = null,
 ) : VideoPlayback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(VideoState())
@@ -109,6 +110,10 @@ class VideoSession(
     private var tracks: Tracks = Tracks.EMPTY
     private var error: String? = null
     private var onServer = false
+
+    // The audio the server can send when it converts the video.
+    private var serverAudio: List<MediaTrackOption> = emptyList()
+    private var audioJob: Job? = null
     private var ticker: Job? = null
 
     // The open in progress: it suspends for the cast handoff and the database, and close() cancels it.
@@ -163,6 +168,7 @@ class VideoSession(
     override fun play(item: Playable, startMs: Long) {
         playJob?.cancel()
         subtitleJob?.cancel()
+        audioJob?.cancel()
         requested = item
         streamed = emptyList()
         preference = TrackPreference()
@@ -175,10 +181,12 @@ class VideoSession(
         playJob = scope.launch {
             stopMusic()
             val started = SystemClock.elapsedRealtime()
-            val (file, subtitles) = playableSources(item)
+            val (found, subtitles) = playableSources(item)
             preference = withContext(picksIo) {
                 runCatching { trackPicks.preferenceFor(item) }.onFailure { Log.w(TAG, "Track picks unreadable: $it") }.getOrNull()
             } ?: TrackPreference()
+            val wasServers = this@VideoSession.item == item && onServer
+            val file = if (found != null && server?.serves(found) == true) withPreferredAudio(found) else found
             release()
             this@VideoSession.item = item
             error = null
@@ -187,11 +195,15 @@ class VideoSession(
             if (file == null) {
                 subtitleJob?.cancel()
                 dropCast(endDevice = true)
-                _state.value = VideoState(item, error = "This video can't stream right now. Check the connection, or choose another version.")
+                // One the server was playing waits for it: a torrent never takes over alone.
+                onServer = wasServers
+                error = if (onServer) SERVER_STOPPED else "This video can't stream right now. Check the connection, or choose another version."
+                _state.value = VideoState(item, positionMs = startMs, durationMs = item.durationMs, error = error, canRetry = onServer)
                 return@launch
             }
             this@VideoSession.file = file
-            onServer = fromServer(file)
+            onServer = server?.serves(file) == true
+            serverAudio = if (onServer) server?.audio(file).orEmpty() else emptyList()
             sidecars = subtitles
             val media = mediaItem(item, file, shown = null)
             val exo = playerBuilder()
@@ -253,6 +265,33 @@ class VideoSession(
         }
     }
 
+    /** [url], or the one that has the server send the audio in the saved pick's language. */
+    private suspend fun withPreferredAudio(url: String): String {
+        val server = server ?: return url
+        val choice = chooseAudio(preference, server.audio(url)) as? TrackChoice.Select ?: return url
+        return withContext(Dispatchers.IO) { server.withAudio(url, choice.id) } ?: url
+    }
+
+    /** Has the server send the audio track [id] instead: the video loads again where it is. */
+    private fun switchServerAudio(id: String) {
+        val server = server ?: return
+        val from = file ?: return
+        val item = item ?: return
+        if (serverAudio.firstOrNull { it.selected }?.id == id) return
+        audioJob?.cancel()
+        audioJob = scope.launch {
+            val url = withContext(Dispatchers.IO) { server.withAudio(from, id) } ?: return@launch showNotice("Your server couldn't change the audio.")
+            val exo = _player.value ?: return@launch
+            if (this@VideoSession.item != item) return@launch
+            file = url
+            serverAudio = server.audio(url)
+            reloadKeepingText(exo, item)
+            refresh()
+        }
+    }
+
+    private fun audioOptions(): List<MediaTrackOption> = serverAudio.ifEmpty { options(C.TRACK_TYPE_AUDIO) }
+
     /**
      * Plays the open video on [device] from where it is, with the shown subtitle. Until the
      * device takes it, it plays on here; if the device can't, it stays here with a notice.
@@ -263,7 +302,7 @@ class VideoSession(
             val here = !onDevice
             if (here) {
                 castText = shownTextKey()
-                castAudio = options(C.TRACK_TYPE_AUDIO).firstOrNull { it.selected }?.id
+                castAudio = audioOptions().firstOrNull { it.selected }?.id
             }
             val position = if (here) exo.currentPosition else _state.value.positionMs
             val playing = if (here) exo.playWhenReady else _state.value.playing
@@ -355,9 +394,10 @@ class VideoSession(
         if (wasOnDevice) {
             // The same player picks up where the device was, with the tracks picked there.
             exo.seekTo(positionMs)
-            audio?.let { a -> find(a, C.TRACK_TYPE_AUDIO)?.let { (group, i) -> overrideTrack(exo, group, i) } }
+            if (serverAudio.isEmpty()) audio?.let { a -> find(a, C.TRACK_TYPE_AUDIO)?.let { (group, i) -> overrideTrack(exo, group, i) } }
             restoreText(text)
             exo.playWhenReady = playing && !returnPaused
+            if (serverAudio.isNotEmpty()) audio?.let(::switchServerAudio)
         }
         returnPaused = false
         refresh()
@@ -422,7 +462,7 @@ class VideoSession(
 
     private fun remap() {
         val media = castMedia ?: return
-        trackMap = TrackMap.build(options(C.TRACK_TYPE_AUDIO), textOptionsWithFiles(), media.subtitles, receiverTracks)
+        trackMap = TrackMap.build(audioOptions(), textOptionsWithFiles(), media.subtitles, receiverTracks)
         if (onDevice) publishCast()
     }
 
@@ -525,9 +565,9 @@ class VideoSession(
     /** Shows the saved pick's languages among the tracks just listed. True when it chose the text track, over [pending]. */
     private fun applyPick(pending: String?): Boolean {
         val exo = _player.value ?: return false
-        val audio = options(C.TRACK_TYPE_AUDIO)
+        val audio = audioOptions()
         var heard = audioLanguage()
-        if (autoAudio) {
+        if (autoAudio && serverAudio.isEmpty()) {
             val choice = chooseAudio(preference, audio)
             if (choice is TrackChoice.Select) {
                 find(choice.id, C.TRACK_TYPE_AUDIO)?.let { (group, i) -> overrideTrack(exo, group, i) }
@@ -600,9 +640,10 @@ class VideoSession(
         Log.i(TAG, if (off || language != null) "Saved subtitle ${language ?: "off"}" else "Subtitle of unknown language picked, not saved")
     }
 
-    private fun audioLanguage(): String? = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
-        (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
-    }
+    private fun audioLanguage(): String? = serverAudio.firstOrNull { it.selected }?.language
+        ?: tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.firstNotNullOfOrNull { group ->
+            (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it).language }
+        }
 
     /**
      * Rebuilds the item where it is, since Media3 takes subtitle files only with the item. The
@@ -651,6 +692,10 @@ class VideoSession(
 
     override fun selectAudio(id: String) = withPlayer { exo ->
         if (onDevice) return@withPlayer castSelect(audio = id)
+        if (serverAudio.isNotEmpty()) {
+            userPickedAudio(serverAudio.firstOrNull { it.id == id }?.language)
+            return@withPlayer switchServerAudio(id)
+        }
         val (group, index) = find(id, C.TRACK_TYPE_AUDIO) ?: return@withPlayer
         overrideTrack(exo, group, index)
         userPickedAudio(options(C.TRACK_TYPE_AUDIO).firstOrNull { it.id == id }?.language)
@@ -692,7 +737,8 @@ class VideoSession(
 
     override suspend fun showSubtitle(path: String): Boolean = withContext(Dispatchers.Main) {
         val current = item ?: return@withContext false
-        val (file, subtitles) = playableSources(current)
+        // Asking the server for the video again would end the conversion that plays.
+        val (file, subtitles) = if (onServer) this@VideoSession.file to subtitleFiles(current) else playableSources(current)
         val exo = _player.value
         // The video may have closed or changed while the sources loaded.
         if (exo == null || item != current || file == null || subtitles.none { it.path == path }) return@withContext false
@@ -712,6 +758,7 @@ class VideoSession(
     override fun close() {
         playJob?.cancel()
         subtitleJob?.cancel()
+        audioJob?.cancel()
         requested = null
         scope.launch {
             refresh()
@@ -720,6 +767,8 @@ class VideoSession(
             release()
             item = null
             file = null
+            onServer = false
+            serverAudio = emptyList()
             sidecars = emptyList()
             streamed = emptyList()
             _state.value = VideoState()
@@ -754,7 +803,7 @@ class VideoSession(
             ended = exo.playbackState == Media3.STATE_ENDED,
             error = error,
             speed = exo.playbackParameters.speed,
-            audioTracks = options(C.TRACK_TYPE_AUDIO),
+            audioTracks = audioOptions(),
             subtitleTracks = options(C.TRACK_TYPE_TEXT),
             notice = notice,
             canRetry = error != null && onServer,
@@ -805,9 +854,13 @@ class VideoSession(
             val sources = library.sources(item.id).map { it.source }
             val file = sources.firstNotNullOfOrNull { it as? MediaSource.UserFile }?.path
                 ?: runCatching { streamUri(item.id) }.getOrNull()
-            // A downloaded file deleted since, as by clearing app data, is left out.
-            file to sources.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
+            file to subtitleFiles(item)
         }
+
+    // A downloaded file deleted since, as by clearing app data, is left out.
+    private suspend fun subtitleFiles(item: Playable): List<MediaSource.Subtitle> = withContext(Dispatchers.IO) {
+        library.sources(item.id).map { it.source }.filterIsInstance<MediaSource.Subtitle>().filter { !it.online || File(it.path).isFile }
+    }
 
     private fun mediaItem(item: Playable, file: String, shown: String?): MediaItem =
         MediaItem.Builder().setUri(uriOf(file)).setMediaId(item.id.value)

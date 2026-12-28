@@ -1,6 +1,7 @@
 package ca.taibo.mediaplayer.jellyfin
 
 import ca.taibo.mediaplayer.jellyfin.ServerException.Reason
+import ca.taibo.mediaplayer.playback.StreamSubtitle
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
@@ -57,6 +58,11 @@ class JellyfinApiTest {
         "IsInterlaced":false,"IsDefault":false,"IsForced":false,"IsHearingImpaired":false,"IsOriginal":false,"Type":"Subtitle","Index":$index,
         "IsExternal":false,"IsTextSubtitleStream":true,"SupportsExternalStream":true,"DeliveryMethod":"$delivery","IsExternalUrl":false
         ${url?.let { ""","DeliveryUrl":"$it"""" }.orEmpty()}}"""
+
+    private fun audio(index: Int, language: String, title: String?) = """{"Codec":"aac","Language":"$language",
+        "IsInterlaced":false,"IsDefault":false,"IsForced":false,"IsHearingImpaired":false,"IsOriginal":false,"Type":"Audio","Index":$index,
+        "IsExternal":false,"IsTextSubtitleStream":false,"SupportsExternalStream":false
+        ${title?.let { ""","Title":"$it"""" }.orEmpty()}}"""
 
     @Test
     fun infoIsReadWithoutASignIn() = runBlocking {
@@ -139,9 +145,33 @@ class JellyfinApiTest {
         assertEquals("session-1", plan.session)
         assertEquals(listOf("$address/Videos/$ITEM/src/Subtitles/2/0/Stream.vtt?ApiKey=k"), plan.subtitles.map { it.url })
         assertTrue("\"MaxStreamingBitrate\":5000000" in asked.last().body)
+        // Else Jellyfin draws its default subtitle into the picture, for good.
+        assertTrue("\"SubtitleStreamIndex\":-1" in asked.last().body)
+        assertTrue("\"MediaSourceId\":\"${ITEM.replace("-", "")}\"" in asked.last().body)
         client.stopConversion("session-1")
         assertEquals("DELETE", asked.last().method)
         assertTrue("playSessionId=session-1" in asked.last().query && "deviceId=device-1" in asked.last().query)
+    }
+
+    @Test
+    fun aConvertedVideoOffersItsAudioAndSendsTheOneAskedFor() = runBlocking {
+        answers["/Items/$ITEM/PlaybackInfo"] = 200 to source(
+            directPlay = false,
+            ""","TranscodingUrl":"/videos/$ITEM/master.m3u8?ApiKey=k","DefaultAudioStreamIndex":1,"MediaStreams":[${audio(1, "ara", null)},${audio(2, "eng", "Commentary")}]""",
+        )
+        val plan = client().plan(ITEM, ServerQuality.P720)!!
+        assertEquals(listOf("Arabic", "English · Commentary"), plan.audio.map { it.label })
+        assertEquals("server:1", plan.audio.single { it.selected }.id)
+        val english = client().plan(ITEM, ServerQuality.P720, "server:2")!!
+        assertEquals("server:2", english.audio.single { it.selected }.id)
+        assertTrue("\"AudioStreamIndex\":2" in asked.last().body)
+    }
+
+    @Test
+    fun preparingASubtitleAsksForItOnce() = runBlocking {
+        answers["/Videos/$ITEM/2/Stream.vtt"] = 200 to "WEBVTT"
+        client().prepare(StreamSubtitle("$address/Videos/$ITEM/2/Stream.vtt?ApiKey=a%2Bk", "server:2", "eng", "English", forced = false, vtt = true))
+        assertEquals("ApiKey=a%2Bk", asked.single().query)
     }
 
     @Test

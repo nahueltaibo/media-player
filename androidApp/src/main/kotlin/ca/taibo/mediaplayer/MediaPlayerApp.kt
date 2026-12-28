@@ -128,7 +128,7 @@ class MediaPlayerApp : Application(), LibraryHost {
                     session = { parts ->
                         VideoSession(
                             this, library, parts.music, parts.casting,
-                            streamUri = parts.streamUri, streamSubtitles = parts.streamSubtitles, fromServer = parts.fromServer,
+                            streamUri = parts.streamUri, streamSubtitles = parts.streamSubtitles, server = parts.server,
                         ).also { video = it }
                     },
                     speechAudio = MediaCodecSpeechAudio(this) { Log.i("SpeechAudio", it) },

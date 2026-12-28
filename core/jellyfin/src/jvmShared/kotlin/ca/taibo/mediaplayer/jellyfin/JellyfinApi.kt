@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.jellyfin
 
+import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.streaming.ServerFile
 import org.jellyfin.sdk.api.client.ApiClient
@@ -31,8 +32,12 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlaybackInfoDto
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.jellyfin.sdk.model.serializer.toUUID
+import java.net.URLDecoder
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Locale
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** Talks to Jellyfin 12 and later through its Kotlin SDK. */
@@ -47,20 +52,22 @@ class JellyfinApi(
     private val formats by lazy(formats)
 
     override fun connect(address: String, deviceId: String, token: String?, userId: String?): ServerClient {
-        val client = factory.create(
+        fun client(patience: Duration) = factory.create(
             baseUrl = address,
             accessToken = token,
             clientInfo = ClientInfo("Media Player", appVersion),
             deviceInfo = DeviceInfo(deviceId, deviceName),
-            httpClientOptions = HttpClientOptions(requestTimeout = 60.seconds, connectTimeout = 5.seconds),
+            httpClientOptions = HttpClientOptions(requestTimeout = patience, connectTimeout = 5.seconds, socketTimeout = patience),
             socketConnectionFactory = factory,
         )
-        return JellyfinClient(client, address, deviceId, token.orEmpty(), userId) { formats }
+        return JellyfinClient(client(60.seconds), lazy { client(15.minutes) }, address, deviceId, token.orEmpty(), userId) { formats }
     }
 }
 
 private class JellyfinClient(
     private val client: ApiClient,
+    /** For what takes the server minutes. */
+    patient: Lazy<ApiClient>,
     private val address: String,
     private val deviceId: String,
     private val token: String,
@@ -68,6 +75,7 @@ private class JellyfinClient(
     private val formats: () -> List<VideoFormat>?,
 ) : ServerClient {
     private val user = userId?.toUUID()
+    private val patient by patient
 
     override suspend fun info(): ServerInfo = asking {
         val info = client.systemApi.getPublicSystemInfo().content
@@ -147,13 +155,18 @@ private class JellyfinClient(
         )
     }
 
-    override suspend fun plan(serverId: String, quality: ServerQuality): PlayPlan? = asking {
+    override suspend fun plan(serverId: String, quality: ServerQuality, audio: String?): PlayPlan? = asking {
         val answer = client.mediaInfoApi.getPostedPlaybackInfo(
             serverId.toUUID(),
             PlaybackInfoDto(
                 userId = user,
                 maxStreamingBitrate = bitrateOf(quality),
                 deviceProfile = profileFor(formats(), quality),
+                // Jellyfin heeds the track numbers only with the file named, by its item's id. Without a
+                // subtitle ruled out, it would draw its default one into a converted picture for good.
+                mediaSourceId = serverId.replace("-", ""),
+                audioStreamIndex = audio?.substringAfter(':')?.toIntOrNull(),
+                subtitleStreamIndex = -1,
                 enableDirectPlay = true,
                 enableTranscoding = true,
             ),
@@ -162,8 +175,29 @@ private class JellyfinClient(
         val converted = source.transcodingUrl
         when {
             source.supportsDirectPlay -> PlayPlan(originalUrl(serverId, source), session = null, subtitlesOf(source))
-            converted != null -> PlayPlan(address + converted, answer.playSessionId, subtitlesOf(source))
+            converted != null -> PlayPlan(address + converted, answer.playSessionId, subtitlesOf(source), audioOf(source, audio))
             else -> null
+        }
+    }
+
+    private fun audioOf(source: MediaSourceInfo, asked: String?): List<MediaTrackOption> {
+        val found = source.mediaStreams.orEmpty().filter { it.type == MediaStreamType.AUDIO }
+        val sent = found.firstOrNull { audioId(it.index) == asked } ?: found.firstOrNull { it.index == source.defaultAudioStreamIndex } ?: found.firstOrNull()
+        return found.mapIndexed { n, s ->
+            val language = s.language?.takeIf { it.isNotBlank() && it != "und" }
+            val name = language?.let { Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
+            val label = listOfNotNull(name, s.title?.takeIf { it.isNotBlank() && it != name }).joinToString(" · ").ifEmpty { "Track ${n + 1}" }
+            MediaTrackOption(audioId(s.index), label, language, selected = s === sent)
+        }
+    }
+
+    private fun audioId(index: Int) = "server:$index"
+
+    override suspend fun prepare(subtitle: StreamSubtitle) {
+        asking {
+            val (path, query) = subtitle.url.removePrefix(address).split('?', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+            val parameters = query.split('&').filter { '=' in it }.associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+            patient.request(HttpMethod.GET, path, queryParameters = parameters)
         }
     }
 

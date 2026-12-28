@@ -12,6 +12,9 @@ interface ServerSource {
     /** Whether [id] plays from the server now: it holds it and answered when last asked, or plays it already. */
     fun holds(id: MediaId): Boolean
 
+    /** Whether a player has [id] open from the server: nothing else may take over, even while the server is away. */
+    fun keeps(id: MediaId): Boolean
+
     /** As [holds], asking the server first; false within seconds when it can't be reached. */
     suspend fun answers(id: MediaId): Boolean
 

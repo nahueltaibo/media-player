@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The order a video's sources are tried in: a file, the user's server, a torrent. */
@@ -22,6 +23,10 @@ class ServerOrderTest {
         var url: String? = "http://homelab/file"
 
         override fun holds(id: MediaId) = up && id == movie
+
+        var open = false
+
+        override fun keeps(id: MediaId) = open && id == movie
 
         override suspend fun answers(id: MediaId) = holds(id)
 
@@ -61,5 +66,8 @@ class ServerOrderTest {
         assertEquals("http://127.0.0.1:1/s/hash/0", sources.uri(movie))
         server.up = false
         assertEquals(PlaySource.Stream("hash", 0), sources.playable(movie))
+        // Except for the video it is playing, which waits for it.
+        server.open = true
+        assertNull(sources.uri(movie))
     }
 }

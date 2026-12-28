@@ -26,7 +26,7 @@ Someone using the app should put in one address, see everything their server alr
 3. When the server fails during a movie, stop with a message and Retry. Never move to a torrent alone.
 4. Tell Jellyfin what the device plays. It sends the original when it can, and converts only when it must or a lower quality is chosen.
 5. Match by TMDB id. Items without one don't appear.
-6. Text subtitles can be picked. Picture subtitles are burned in only when the server converts.
+6. Text subtitles can be picked. Picture subtitles show only when the original plays: burned into a converted video, they could not be turned off (changed on 2026-12-28, after testing).
 7. Casting sends the original file through the phone or PC, as today.
 8. The sign-in token goes in the protected storage that holds the TMDB key. The password is never saved. Server traffic doesn't use the torrent proxy or VPN.
 9. Nothing on the server is ever deleted.

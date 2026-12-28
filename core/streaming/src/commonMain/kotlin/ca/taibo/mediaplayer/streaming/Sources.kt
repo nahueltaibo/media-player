@@ -57,12 +57,14 @@ class SourceResolver(
 
     /**
      * A URI a player opens: the file's path, the server's URL or a loopback stream URL. Blocks while
-     * the server answers or a torrent is added. A server that doesn't answer gives way to the torrent.
+     * the server answers or a torrent is added. A server that doesn't answer gives way to the torrent,
+     * except for the video it is playing: that is null until it answers again.
      */
     fun uri(id: MediaId): String? {
         val best = playable(id, fromServer = false)
         if (best is PlaySource.Local) return best.path
         server?.open(id)?.let { return it }
+        if (server?.keeps(id) == true) return null
         return best?.let(::uriOf)
     }
 

@@ -1,5 +1,6 @@
 package ca.taibo.mediaplayer.jellyfin
 
+import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.streaming.ServerFile
 
@@ -49,8 +50,14 @@ data class ServerVideo(
 /**
  * How the server plays one video on this device. [url] holds the user's token: never log it.
  * [session] names the conversion to end once the video closes; null when the file comes unchanged.
+ * [audio] is what a conversion can send, the one it does selected; empty when the file comes unchanged.
  */
-data class PlayPlan(val url: String, val session: String?, val subtitles: List<StreamSubtitle> = emptyList()) {
+data class PlayPlan(
+    val url: String,
+    val session: String?,
+    val subtitles: List<StreamSubtitle> = emptyList(),
+    val audio: List<MediaTrackOption> = emptyList(),
+) {
     override fun toString() = "PlayPlan(${if (session == null) "original" else "converted"}, ${subtitles.size} subtitles)"
 }
 
@@ -78,8 +85,14 @@ interface ServerClient {
     /** Every movie, show and episode the user may watch. */
     suspend fun videos(): List<ServerVideo>
 
-    /** Null when the server has no way to play it here. */
-    suspend fun plan(serverId: String, quality: ServerQuality): PlayPlan?
+    /** Null when the server has no way to play it here. [audio] is the id of the track to convert, else the server picks. */
+    suspend fun plan(serverId: String, quality: ServerQuality, audio: String? = null): PlayPlan?
+
+    /**
+     * Asks for [subtitle] once, so players get it at once later. The server may read the whole video to
+     * take it out, which can take minutes.
+     */
+    suspend fun prepare(subtitle: StreamSubtitle)
 
     suspend fun original(serverId: String): ServerFile?
 

@@ -28,6 +28,7 @@ import ca.taibo.mediaplayer.playback.PlayHistory
 import ca.taibo.mediaplayer.playback.Player
 import ca.taibo.mediaplayer.playback.QueueSaver
 import ca.taibo.mediaplayer.playback.SleepTimer
+import ca.taibo.mediaplayer.playback.ServerStream
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.playback.VideoPlayback
 import ca.taibo.mediaplayer.playback.VideoProgress
@@ -149,8 +150,8 @@ class VideoSessionParts(
     val streamUri: (MediaId) -> String?,
     /** The subtitle files the video's torrent or the user's server holds for it. */
     val streamSubtitles: (MediaId) -> Flow<List<StreamSubtitle>>,
-    /** Whether a URL from [streamUri] is the user's server's. */
-    val fromServer: (String) -> Boolean,
+    /** The user's server, for the URLs from [streamUri] that are its; null where the app can't use one. */
+    val server: ServerStream?,
 )
 
 /** The online side: the catalog, the engine and what ties them to the library. */
@@ -258,7 +259,7 @@ fun buildAppCore(p: Platform): AppCore {
             VideoSessionParts(
                 player, casting, sources::uri,
                 streamSubtitles = { id -> merge(torrentSubtitles?.forVideo(id) ?: emptyFlow(), server?.subtitles(id) ?: emptyFlow()) },
-                fromServer = { url -> server?.serves(url) == true },
+                server = server,
             ),
         )
     }

@@ -74,6 +74,9 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
 
     fun command(vararg args: String): Int = using(CLOSED) { mpv.command(handle, *args) }
 
+    /** As [command], without waiting for it: an event with the same [userdata] says how it went. */
+    fun commandAsync(userdata: Long, vararg args: String): Int = using(CLOSED) { mpv.mpv_command_async(handle, userdata, arrayOf(*args, null)) }
+
     fun set(name: String, value: String): Int = using(CLOSED) { mpv.mpv_set_property_string(handle, name, value) }
 
     fun string(name: String): String? = using(null) { mpv.string(handle, name) }
@@ -134,6 +137,9 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
         /** Userdata of the `track-list` change events. */
         const val TRACKS_CHANGED = 1L
         private const val NUDGE = 2L
+
+        /** The first userdata free for [commandAsync]. */
+        const val FIRST_ASYNC = 100L
 
         /** mpv's MPV_ERROR_UNINITIALIZED, for calls after [close]. */
         private const val CLOSED = -3

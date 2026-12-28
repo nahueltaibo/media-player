@@ -3,6 +3,8 @@ package ca.taibo.mediaplayer.jellyfin
 import ca.taibo.mediaplayer.db.MediaLibrary
 import ca.taibo.mediaplayer.db.ServerItem
 import ca.taibo.mediaplayer.model.MediaId
+import ca.taibo.mediaplayer.playback.MediaTrackOption
+import ca.taibo.mediaplayer.playback.ServerStream
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.streaming.SecretStore
 import ca.taibo.mediaplayer.streaming.ServerFile
@@ -11,6 +13,7 @@ import ca.taibo.mediaplayer.streaming.TmdbIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -18,8 +21,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -57,8 +62,15 @@ class MediaServer(
     /** Runs what nobody waits for, such as ending a conversion. */
     private val scope: CoroutineScope,
     private val log: (String) -> Unit = {},
-) : ServerSource {
-    private class Opened(val id: MediaId, val client: ServerClient, val plan: PlayPlan, var played: Boolean)
+) : ServerSource, ServerStream {
+    private class Opened(
+        val id: MediaId,
+        val serverId: String,
+        val quality: ServerQuality,
+        val client: ServerClient,
+        val plan: PlayPlan,
+        @Volatile var played: Boolean,
+    )
 
     private val lock = Mutex()
     private val _account = MutableStateFlow(savedAccount())
@@ -91,14 +103,23 @@ class MediaServer(
     @Volatile
     private var unplayable: Set<MediaId> = emptySet()
 
-    /** Refreshes now and every [REFRESH_MS], and ends a conversion once [video] is no longer the one playing. */
+    /**
+     * Refreshes now and every [REFRESH_MS], or as soon as a server that was away answers, and ends a
+     * conversion once [video] is no longer the one playing.
+     */
     fun follow(video: Flow<MediaId?>) {
         scope.launch { video.distinctUntilChanged().collect(::onPlaying) }
         scope.launch(Dispatchers.IO) {
             publishRecent(library.serverItems())
             while (isActive) {
                 if (_account.value != null) refresh()
-                delay(REFRESH_MS)
+                var waited = 0L
+                while (waited < REFRESH_MS) {
+                    delay(LOOK_AGAIN_MS)
+                    waited += LOOK_AGAIN_MS
+                    val account = _account.value
+                    if (account != null && !account.answers && !account.signInAgain && reach()) break
+                }
             }
         }
     }
@@ -188,8 +209,9 @@ class MediaServer(
         }
         close()
         _account.value = ServerAccount(address, info.name, user.userName)
+        // On its own scope: the sign-in screen goes away once there is an account, and its call with it.
         // The sign-in stands even if the first listing fails; it is tried again later.
-        refresh()?.let { log("First refresh failed: $it") }
+        scope.launch(Dispatchers.IO) { refresh()?.let { log("First refresh failed: $it") } }.join()
     }
 
     private suspend fun telling(block: suspend () -> Unit): String? = try {
@@ -210,10 +232,12 @@ class MediaServer(
 
     override fun holds(id: MediaId): Boolean {
         // What plays from the server stays there if the server stops answering: a torrent never takes over alone.
-        if (opened.value?.id == id) return true
+        if (keeps(id)) return true
         val account = _account.value ?: return false
         return account.answers && !account.signInAgain && id in index() && id !in unplayable
     }
+
+    override fun keeps(id: MediaId): Boolean = opened.value?.id == id
 
     override suspend fun answers(id: MediaId): Boolean {
         val account = _account.value ?: return false
@@ -224,8 +248,12 @@ class MediaServer(
     override fun open(id: MediaId): String? {
         val serverId = index()[id] ?: return null
         return runBlocking {
+            if (!answers(id)) {
+                // The one playing stays open, so a retry asks the server again.
+                if (!keeps(id)) close()
+                return@runBlocking null
+            }
             close()
-            if (!answers(id)) return@runBlocking null
             val client = client() ?: return@runBlocking null
             val quality = quality(if (unmetered?.value == false) ServerNetwork.Mobile else ServerNetwork.Wifi)
             val plan = asking { client.plan(serverId, quality) }
@@ -236,7 +264,7 @@ class MediaServer(
                 return@runBlocking null
             }
             log("Playing $id from the server: $plan, up to ${quality.label}")
-            opened.value = Opened(id, client, plan, played = id == playing)
+            opened.value = Opened(id, serverId, quality, client, plan, played = id == playing)
             plan.url
         }
     }
@@ -246,15 +274,46 @@ class MediaServer(
         return runBlocking { client()?.let { c -> asking { c.original(serverId) } } }
     }
 
-    /** Whether [url] is the one a video plays from the server with. */
-    fun serves(url: String): Boolean = opened.value?.plan?.url == url
+    override fun serves(url: String): Boolean = at(url) != null
+
+    override fun audio(url: String): List<MediaTrackOption> = at(url)?.plan?.audio.orEmpty()
+
+    override fun withAudio(url: String, id: String): String? {
+        val o = at(url) ?: return null
+        return runBlocking {
+            val plan = asking { o.client.plan(o.serverId, o.quality, id) } ?: return@runBlocking null
+            opened.value = Opened(o.id, o.serverId, o.quality, o.client, plan, o.played)
+            end(o)
+            plan.url
+        }
+    }
+
+    private fun at(url: String): Opened? = opened.value?.takeIf { it.plan.url == url }
 
     /** Whether [url] is an address on the server the user is signed in to. */
     fun owns(url: String): Boolean = _account.value?.let { url.startsWith(it.address + "/") } == true
 
-    /** The subtitle files the server has for [id], once it is opened from there. */
+    /**
+     * The subtitle files the server has for [id], once it is opened from there and they are ready:
+     * a player would stop and wait for one that isn't. All at once, as some players reload for each.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun subtitles(id: MediaId): Flow<List<StreamSubtitle>> =
-        opened.filterNotNull().map { o -> o.plan.subtitles.takeIf { o.id == id } }.filterNotNull().distinctUntilChanged()
+        opened.filterNotNull().filter { it.id == id }.distinctUntilChangedBy { it.plan.subtitles }
+            .mapLatest { o -> o.plan.subtitles.filter { prepared(o.client, it) } }
+
+    private suspend fun prepared(client: ServerClient, subtitle: StreamSubtitle): Boolean {
+        repeat(PREPARE_TRIES) { n ->
+            if (n > 0) delay(PREPARE_AGAIN_MS)
+            try {
+                client.prepare(subtitle)
+                return true
+            } catch (e: ServerException) {
+                log("${subtitle.id} isn't ready: ${e.message}")
+            }
+        }
+        return false
+    }
 
     fun quality(network: ServerNetwork): ServerQuality =
         ServerQuality.entries.firstOrNull { it.name == library.setting(network.key) } ?: network.default
@@ -271,6 +330,10 @@ class MediaServer(
     private fun close() {
         val o = opened.value ?: return
         opened.value = null
+        end(o)
+    }
+
+    private fun end(o: Opened) {
         val session = o.plan.session ?: return
         scope.launch { withTimeoutOrNull(CALL_MS) { runCatching { o.client.stopConversion(session) } } }
     }
@@ -358,6 +421,11 @@ class MediaServer(
 
     internal companion object {
         const val REFRESH_MS = 15 * 60_000L
+
+        /** How often a server that doesn't answer is asked again. */
+        const val LOOK_AGAIN_MS = 20_000L
+        const val PREPARE_TRIES = 3
+        const val PREPARE_AGAIN_MS = 10_000L
 
         /** How long a server that doesn't answer holds up Play before a torrent takes over. */
         const val ANSWER_MS = 3_000L

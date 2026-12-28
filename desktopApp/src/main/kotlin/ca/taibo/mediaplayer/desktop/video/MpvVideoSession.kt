@@ -93,6 +93,7 @@ class MpvVideoSession(
     private var subtitleJob: Job? = null
     private var ticker: Job? = null
     private var ticks = 0
+    private var lastSpot: Double? = null
     private val bars = BlackBars()
     private val _fill = MutableStateFlow(false)
 
@@ -474,9 +475,18 @@ class MpvVideoSession(
             while (isActive) {
                 delay(TICK_MS)
                 refresh()
+                nudgeIfStuck()
                 if (++ticks % BARS_EVERY_TICKS == 0 && loaded && !onDevice) core?.let(bars::check)
             }
         }
+    }
+
+    // Playing, yet at the same spot as a tick ago.
+    private fun nudgeIfStuck() {
+        val mpv = core ?: return
+        val at = mpv.double("time-pos")
+        if (loaded && !onDevice && at == lastSpot && !mpv.flag("pause") && !mpv.flag("eof-reached")) mpv.nudge()
+        lastSpot = at
     }
 
     private fun refresh() {

@@ -83,6 +83,17 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
 
     fun errorText(code: Int): String = mpv.mpv_error_string(code)
 
+    /**
+     * Makes mpv's player loop run once more. It can miss the wake-up it waits for when a new crop or
+     * zoom arrives as a frame ends, and then the picture freezes. Observing a property wakes it, and
+     * changes nothing.
+     */
+    fun nudge() = using(Unit) {
+        mpv.mpv_observe_property(handle, NUDGE, "pause", Mpv.FORMAT_NONE)
+        mpv.mpv_unobserve_property(handle, NUDGE)
+        Unit
+    }
+
     fun tracks(): List<MpvTrack> {
         val count = string("track-list/count")?.toIntOrNull() ?: return emptyList()
         return (0 until count).mapNotNull { n ->
@@ -121,6 +132,7 @@ internal class MpvCore(extraOptions: Map<String, String> = emptyMap(), private v
     companion object {
         /** Userdata of the `track-list` change events. */
         const val TRACKS_CHANGED = 1L
+        private const val NUDGE = 2L
 
         /** mpv's MPV_ERROR_UNINITIALIZED, for calls after [close]. */
         private const val CLOSED = -3

@@ -37,6 +37,8 @@ internal interface MpvLibrary : Library {
 
     fun mpv_observe_property(handle: Pointer, replyUserdata: Long, name: String, format: Int): Int
 
+    fun mpv_unobserve_property(handle: Pointer, userdata: Long): Int
+
     fun mpv_wait_event(handle: Pointer, timeout: Double): Pointer
 
     fun mpv_wakeup(handle: Pointer)

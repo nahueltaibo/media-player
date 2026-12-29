@@ -9,6 +9,7 @@ import ca.taibo.mediaplayer.model.MediaId
 import ca.taibo.mediaplayer.model.MediaSource
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
@@ -48,7 +49,8 @@ class TorrentSubtitles(
         val served = mutableListOf<StreamSubtitle>()
         coroutineScope {
             // The downloads block their threads, so the scope only ends once the engine lets them go.
-            val release = launch {
+            // It starts at once: cancelled before it ran, it would tell the engine nothing.
+            val release = launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     awaitCancellation()
                 } finally {

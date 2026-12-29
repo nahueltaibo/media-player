@@ -72,12 +72,15 @@ class JellyfinApiTest {
     @Test
     fun infoIsReadWithoutASignIn() = runBlocking {
         answers["/System/Info/Public"] = 200 to """{"ServerName":"Homelab","Version":"12.2.0","ProductName":"Jellyfin Server","Id":"abc"}"""
-        assertEquals(ServerInfo("Homelab", "12.2.0"), client(token = null).info())
+        assertEquals(ServerInfo("Homelab", "12.2.0", "abc"), client(token = null).info())
     }
 
     @Test
     fun somethingElseAtTheAddressIsNotJellyfin() = runBlocking {
         answers["/System/Info/Public"] = 200 to "<html>A router</html>"
+        assertEquals(Reason.Failed, assertFailsWith<ServerException> { client(token = null).info() }.reason)
+        // As Emby says it.
+        answers["/System/Info/Public"] = 200 to """{"ServerName":"Homelab","Version":"4.9.1.80","Id":"abc"}"""
         assertEquals(Reason.Failed, assertFailsWith<ServerException> { client(token = null).info() }.reason)
         answers.clear()
         assertEquals(Reason.Failed, assertFailsWith<ServerException> { client(token = null).info() }.reason)

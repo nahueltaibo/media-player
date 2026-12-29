@@ -22,8 +22,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -125,6 +128,9 @@ class MediaServer(
     }
 
     // Signing in
+
+    /** Jellyfin servers on this network, as they answer. Finds none away from home or over Tailscale. */
+    fun search(): Flow<List<FoundServer>> = flow { emitAll(api.search(deviceId())) }.flowOn(Dispatchers.IO)
 
     /** Signs in and reads what the server holds. Null once done, else a sentence to show. */
     suspend fun signIn(typed: String, name: String, password: String): String? = telling {

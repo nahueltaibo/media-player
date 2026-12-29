@@ -3,6 +3,8 @@ package ca.taibo.mediaplayer.jellyfin
 import ca.taibo.mediaplayer.playback.MediaTrackOption
 import ca.taibo.mediaplayer.playback.StreamSubtitle
 import ca.taibo.mediaplayer.streaming.ServerFile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** Why the server didn't do as asked. [message] is a sentence to show. */
 class ServerException(message: String, val reason: Reason, cause: Throwable? = null) : Exception(message, cause) {
@@ -18,7 +20,10 @@ class ServerException(message: String, val reason: Reason, cause: Throwable? = n
     }
 }
 
-data class ServerInfo(val name: String, val version: String)
+data class ServerInfo(val name: String, val version: String, val id: String? = null)
+
+/** A Jellyfin server that answered on this device's network. */
+data class FoundServer(val name: String, val address: String)
 
 data class SignedIn(val token: String, val userId: String, val userName: String) {
     override fun toString() = "SignedIn($userName)"
@@ -65,6 +70,9 @@ data class PlayPlan(
 fun interface ServerApi {
     /** A client for the server at [address], signed in when there is a [token]. Asks nothing yet. */
     fun connect(address: String, deviceId: String, token: String?, userId: String?): ServerClient
+
+    /** Looks for servers on this device's network: the list so far each time one answers. Ends within seconds. */
+    fun search(deviceId: String): Flow<List<FoundServer>> = emptyFlow()
 }
 
 /** What the app asks of one server. Every call may throw [ServerException]. */
